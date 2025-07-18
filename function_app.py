@@ -734,8 +734,59 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
             f"Error updating feedback: {str(e)}",
             status_code=500
         )
+    
+
+@app.function_name(name="PromptHistoryTitle")
+@app.route(route="PromptHistoryTitle", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
+def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        # Get user email from query string
+        user_email = req.params.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                "Missing required query parameter: user_email",
+                status_code=400
+            )
+
+        # Connect to SQL
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        # Query to fetch titles for given user
+        query = """
+            SELECT * FROM PromptHistoryTitle
+            WHERE UserEmail = ?
+            ORDER BY TimeDate DESC
+        """
+        cursor.execute(query, user_email)
+        rows = cursor.fetchall()
+
+        if not rows:
+            return func.HttpResponse(
+                json.dumps({"error": f"No records found for user_email: {user_email}"}),
+                status_code=404,
+                mimetype="application/json"
+            )
 
 
+        columns = [column[0] for column in cursor.description]
+
+        # Convert result to JSON
+        result = [dict(zip(columns, row)) for row in rows]
+
+        return func.HttpResponse(
+            json.dumps(result, default=str),  # default=str for datetime serialization
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as e:
+        logging.exception("Error fetching prompt titles")
+        return func.HttpResponse(
+            json.dumps({"error": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
 
 def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
     """Upload chat responses to blob storage in plain text format with fixed filenames"""
@@ -789,17 +840,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
     activity = req.get_json().get("parameters", {})
     logging.info('Python HTTP trigger function processed a request.')
-    if "chat_history" not in activity:
-     activity["chat_history"] = [
-        {
-            "inputs": {
-                "query": "Hello!"
-            },
-            "outputs": {
-                "reply": "Hello, How can I assist you today?"
-            }
-        }
-    ]
+    
     chat_history = activity["chat_history"]
     Partitionkey="c837d785-89ac-51d0-a16e-27c9b2d7u3e0"
     row_key =activity["row_key"]
@@ -872,7 +913,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             And the assistant's response:
             \"{response_unformatted}\"
 
-            Generate 3 brief follow-up questions. Each should include:
+            Generate 3 brief follow-up questions related to the details. Each should include:
             - A short descriptive title (3–5 words)
             - A concise question (max 2 lines)
 
@@ -948,6 +989,56 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         conn.commit()
 
 
+#         generated_title = generate_prompt_title_llm(
+#             query=query,
+#             response_text=response_unformatted,
+#             model_selected=model_selected,
+#             audience_row_key=audience_row_key
+# )
+
+        title_prompt = f"""
+            Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic:
+
+            Conversation :{chat_history}
+
+            Return only the title without any prefix or formatting.
+            """
+
+        res_title = run_marketingMessagesRAGSimple(
+                model_selected=model_selected,
+                audience_row_key=audience_row_key,
+                query=title_prompt,
+                conversation=chat_history,
+                no_of_iterations=1
+            )
+
+        generated_title = res_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
+
+        #generated_title = generated_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
+
+        # Step X: Insert or update PromptTile table
+        upsert_prompttile = """
+        MERGE PromptHistoryTitle AS target
+        USING (SELECT ? AS ChatSessionID) AS source
+        ON (target.ChatSessionID = source.ChatSessionID)
+        WHEN MATCHED THEN
+            UPDATE SET 
+                UserEmail = ?, 
+                Title = ?, 
+                TimeDate = ?
+        WHEN NOT MATCHED THEN
+            INSERT (ChatSessionID, UserEmail, Title, TimeDate)
+            VALUES (?, ?, ?, ?);
+        """
+
+        current_timestamp = datetime.datetime.now(datetime.timezone.utc)
+        cursor.execute(upsert_prompttile, (
+            chat_session_id, user_email, generated_title, current_timestamp,  # For UPDATE
+            chat_session_id, user_email, generated_title, current_timestamp   # For INSERT
+        ))
+        conn.commit()
+        logging.info(f"Title generated and upserted to PromptTile: {generated_title}")
+        
         # Step 5: Upload to blob storage
         upload_success = upload_to_blob_storage(
             raw_reply=str(response_unformatted),
@@ -974,6 +1065,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             "chat_session_id":chat_session_id
         }
 
+        
         cursor.close()
         conn.close()
         return func.HttpResponse(
@@ -1010,6 +1102,36 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json"
         )
 
+def generate_prompt_title_llm(query: str, response_text: str, model_selected: str, audience_row_key: str):
+    """
+    Generates a short (max 5 words) title for the conversation using your LLM wrapper.
+    """
+    # Use existing function to get LLM instance
+    llm, _ = get_llm_messaging(model_selected=model_selected, curr_persona_entity=audience_row_key, maxTokens=100)
+
+    title_prompt = f"""
+    Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic.
+
+    CUser query: "{query}"
+    Assistant response: "{response_text}"
+    
+    Only return the title. Do not include quotation marks, prefixes, or formatting.
+    """
+
+    try:
+        response = llm.chat.completions.create(
+            messages=[
+                {"role": "system", "content": "You are a helpful assistant that summarizes conversations."},
+                {"role": "user", "content": title_prompt}
+            ]
+        )
+
+        generated_title = response.choices[0].message.content.strip()
+        return generated_title
+
+    except Exception as e:
+        logging.exception("Failed to generate prompt title.")
+        return "Untitled"
 
 
 @app.function_name(name="test_sql_connection")
@@ -1691,6 +1813,7 @@ def format_conversation(history: list, model_selected: str) -> str:
 
 
 ####utils_prompt
+##qa_prompt_messageTesting_followup_simplify=
 v0 = ''' 
 ## On your profile and general capabilities:
 You are Audience "{audience_name}", and your perspective is guided by your unique characteristics and needs.
