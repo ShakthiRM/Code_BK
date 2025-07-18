@@ -55,6 +55,7 @@ from llama_index.core import VectorStoreIndex
 from llama_index.core.response_synthesizers import TreeSummarize
 import markdown
 import tiktoken
+import re
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
@@ -311,9 +312,10 @@ def audience_load(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="FetchPrompts")
 @app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
-    """Fetch all prompts from PromptTable and return as structured JSON."""
+  
     try:
-        # Step 1: Connect to Azure SQL
+        user_email = req.params.get("user_email", "").strip().lower()
+        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
         conn = get_sql_connection()
         cursor = conn.cursor()
 
@@ -325,7 +327,11 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         # Step 3: Format results
         grouped_result = {}
         for row in rows:
+            task_name = row[2].strip()
             tile = row[1]  # TileName
+            if task_name == "Blank Workbook" and user_email not in allowed_emails:
+                continue
+           
             item = {
                 "id": row[0],
                 "title": row[2],
@@ -362,7 +368,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
 def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
  
     try:
-        # Step 1: Connect to Azure SQL Database using the dedicated function
+        user_email = req.params.get("user_email", "").strip().lower()
+        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
         conn = get_sql_connection()
         cursor = conn.cursor()
 
@@ -446,9 +453,12 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
 
         grouped_output = []
         for audience_type, group in df.groupby("AudienceType"):
+                    
+            if audience_type == "Policy Insiders" and user_email not in allowed_emails:
+                logging.info(f"Audience 'Pol' skipped for email: {user_email}")
+                continue  # skip this audience group
+
             subaudiences = []
-            # Sort subaudiences by 'audienceOrder' if it's available and numeric
-            # Ensure 'audienceOrder' is numeric before sorting
             if "audienceOrder" in group.columns:
                 try:
                     group['audienceOrder'] = pd.to_numeric(group['audienceOrder'], errors='coerce')
@@ -531,9 +541,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "user_email",
             "start_time",
             "audience_selected",
-            "business_impact",
-            "project_description",
-            "project_name",
             "query",
             "reply_formatted",
             "reply_unformatted",
@@ -608,20 +615,19 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.function_name(name="OverallFeedback")
 @app.route(route="OverallFeedback", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
+def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
     
     try:
         # Parse input JSON
         req_json = req.get_json()
         params = req_json.get("parameters", {})
-        ChatSessionID = params.get("ChatSessionID") 
-        User_Email=params.get("User_Email")
-        Session_Feedback = params.get("Session_Feedback")    
-        Feedback_Rating= params.get("Feedback_Rating")   
+        user_email=params.get("user_email")
+        session_feedback = params.get("session_feedback")    
+        feedback_rating= params.get("feedback_rating")   
 
-        if not ChatSessionID or User_Email is None:
+        if user_email is None:
             return func.HttpResponse(
-                "Missing 'ChatSessionID' or 'User_Email' in request.",
+                "Missing 'User_Email' in request.",
                 status_code=400
             )
 
@@ -631,11 +637,11 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 
         insert_query = """
             INSERT INTO OverallFeedback (
-            ChatSessionID, User_Email, Session_Time, Session_Feedback, Feedback_Rating
-            ) VALUES (?, ?, ?, ?, ?)
+             User_Email, Session_Time, Session_Feedback, Feedback_Rating
+            ) VALUES (?, ?, ?, ?)
             """
         cursor.execute(insert_query, (
-            ChatSessionID,User_Email,datetime.datetime.now(datetime.timezone.utc),Session_Feedback,Feedback_Rating
+            user_email,datetime.datetime.now(datetime.timezone.utc),session_feedback,feedback_rating
         ))
         conn.commit()
 
@@ -643,7 +649,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         conn.close()
         output = {
             "status": "success",
-            "message": f"Feedback inserted for ChatSessionID: {ChatSessionID}"
+            "message": f"Feedback inserted for User: {user_email}"
         }
         return func.HttpResponse(
             body=json.dumps(output),
@@ -653,7 +659,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 
 
     except Exception as e:
-        logging.exception("Error in promptflow")
+        logging.exception("Error in OverallFeedback")
 
         if 'cursor' in locals() and cursor:
             cursor.close()
@@ -680,10 +686,11 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         # Parse input JSON
         req_json = req.get_json()
         params = req_json.get("parameters", {})
-        RowKey = params.get("RowKey")        
-        Feedback =params.get("Feedback")  
+        chat_session_id =params.get("chat_session_id")   
+        row_key = params.get("row_key")        
+        feedback =params.get("feedback")  
 
-        if not RowKey or Feedback is None:
+        if not row_key or feedback is None:
             return func.HttpResponse(
                 "Missing 'RowKey' or 'Feedback' in request.",
                 status_code=400
@@ -694,30 +701,30 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
 
         # Check if record exists
-        query = "SELECT COUNT(*) FROM GAI_Responses WHERE RowKey = ?"
-        cursor.execute(query, (RowKey,))
+        query = "SELECT COUNT(*) FROM GAI_Responses WHERE RowKey = ? And  ChatSessionID =?"
+        cursor.execute(query, (row_key,chat_session_id))
         row_exists = cursor.fetchone()[0]
 
         if row_exists == 0:
             cursor.close()
             conn.close()
             return func.HttpResponse(
-                f"No record found with RowKey = {RowKey}",
+                f"No record found with RowKey = {row_key} or ChatSessionID ={chat_session_id}",
                 status_code=404
             )
 
         # Update the feedback column
-        update_query = "UPDATE GAI_Responses SET Feedback = ? WHERE RowKey = ?"
-        cursor.execute(update_query, (Feedback, RowKey))
+        update_query = "UPDATE GAI_Responses SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
+        cursor.execute(update_query, (feedback, row_key, chat_session_id ))
         conn.commit()
 
         # Clean up
         cursor.close()
         conn.close()
 
-        logging.info(f"Successfully updated feedback for RowKey = {RowKey}")
+        logging.info(f"Successfully updated feedback for RowKey = {row_key} and ChatSessionID={chat_session_id }")
         return func.HttpResponse(
-            f"Successfully updated feedback for RowKey = {RowKey}",
+            f"Successfully updated feedback for RowKey = {row_key} and ChatSessionId ={chat_session_id }",
             status_code=200
         )
 
@@ -795,11 +802,11 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     ]
     chat_history = activity["chat_history"]
     Partitionkey="c837d785-89ac-51d0-a16e-27c9b2d7u3e0"
-    RowKey=activity["RowKey"]
+    row_key =activity["row_key"]
     query = activity["query"]
     audience_row_key = activity["audience_row_key"]
     model_selected = activity["model_selected"]
-    row_id = activity["chat_session_id"]
+    chat_session_id = activity["chat_session_id"]
     user_email = activity["user_email"]
     no_of_iterations = activity["no_of_iterations"]
     task_type = activity["task_type"]
@@ -825,7 +832,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?)
             """
         cursor.execute(insert_query, (
-            Partitionkey,RowKey,row_id, user_email, model_selected, audience_row_key, 
+            Partitionkey,row_key ,chat_session_id, user_email, model_selected, audience_row_key, 
             query,trimmed_conversation, datetime.datetime.now(datetime.timezone.utc),
             feedback, task_type, audience_selected, tasks
         ))
@@ -848,12 +855,70 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         WHERE ChatSessionID = ?
         """
         cursor.execute(update_query_1, (
-            response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations, row_id
+            response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations, chat_session_id
         ))
         conn.commit()
 
         # Step 4: Format reply and update again
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
+        
+        # Step 4.1: Generate follow-up questions
+        followup_prompt = f"""
+            Based on the user's query:
+            \"{query}\"
+
+            And the assistant's response:
+            \"{response_unformatted}\"
+
+            Generate 3 brief follow-up questions. Each should include:
+            - A short descriptive title (3–5 words)
+            - A concise question (max 2 lines)
+
+            Format:
+            1. Title: <Title 1>
+            Question: <Question 1>
+
+            2. Title: <Title 2>
+            Question: <Question 2>
+
+            3. Title: <Title 3>
+            Question: <Question 3>
+            """
+
+
+# Send to GPT model (you can reuse run_marketingMessagesRAGSimple or call OpenAI/Azure OpenAI directly)
+        res_followup = run_marketingMessagesRAGSimple(
+            model_selected=model_selected,
+            audience_row_key=audience_row_key,
+            query=followup_prompt,
+            conversation=[],  # no need to send chat history here
+            no_of_iterations=1
+            )
+
+# Extract follow-up questions from response
+        followup_text = res_followup.get("reply", "")
+#         followup_qs = []
+#         for line in followup_questions.split('\n'):
+#             if line.strip() and any(line.strip().startswith(f"{i}.") for i in range(1, 4)):
+#                 followup_qs.append(line.strip().split(":", 1)[1].strip() if ":" in line else line.strip())
+
+# # Ensure 3 slots even if model returns fewer
+#         while len(followup_qs) < 3:
+#             followup_qs.append("")
+
+        #followup_questions = []
+        question_blocks = re.findall(r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\d+\.|$)", followup_text, re.DOTALL)
+        followup_questions = []
+        for title, question in question_blocks:
+            followup_questions.append({
+                "title": title.strip(),
+                "Question": question.strip()
+            })
+
+        # Ensure 3 follow-up entries
+        while len(followup_questions) < 3:
+            followup_questions.append({"title": "", "Question": ""})
+
 
         update_query_2 = """
         UPDATE GAI_Responses
@@ -861,31 +926,50 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         WHERE ChatSessionID = ?
         """
         cursor.execute(update_query_2, (
-            res_format_reply, datetime.datetime.now(datetime.timezone.utc), row_id
+            res_format_reply, datetime.datetime.now(datetime.timezone.utc), chat_session_id
         ))
         conn.commit()
+
+        update_query_3 = """UPDATE GAI_Responses
+            SET 
+            Followup_Title1 = ?, Followup_Question1 = ?,
+            Followup_Title2 = ?, Followup_Question2 = ?,
+            Followup_Title3 = ?, Followup_Question3 = ?
+            WHERE ChatSessionID = ?
+            """
+        cursor.execute(update_query_3, (
+            followup_questions[0]["title"], followup_questions[0]["Question"],
+            followup_questions[1]["title"], followup_questions[1]["Question"],
+            followup_questions[2]["title"], followup_questions[2]["Question"],
+            chat_session_id
+        ))
+        conn.commit()
+
 
         # Step 5: Upload to blob storage
         upload_success = upload_to_blob_storage(
             raw_reply=str(response_unformatted),
             formatted_reply=str(res_format_reply),
-            chat_key=row_id
+            chat_key=chat_session_id
         )
 
         if upload_success:
-            print(f"Successfully uploaded chat response to blob storage for chat key: {row_id}")
+            print(f"Successfully uploaded chat response to blob storage for chat key: {chat_session_id}")
         else:
-            print(f"Failed to upload chat response to blob storage for chat key: {row_id}")
+            print(f"Failed to upload chat response to blob storage for chat key: {chat_session_id}")
 
         output = {
             "current_msg_intent": "",
             "reply": res_format_reply,
             "reply_unformatted": response_unformatted,
+            "followup_questions": followup_questions,
             "search_intents": "",
             "selected_retriever": retriever_type,
             "source_docs": "[]",
             "source_docs_all": "{\"retrieved_memory\": []}",
-            "source_ids": []
+            "source_ids": [],
+            "row_key":row_key,
+            "chat_session_id":chat_session_id
         }
 
         cursor.close()
@@ -913,7 +997,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             "selected_retriever": "MarketingMessageSimplify",
             "source_docs": "[]",
             "source_docs_all": "{\"retrieved_memory\": []}",
-            "source_ids": []
+            "source_ids": [],
+            "row_key":"",
+            "chat_session_id":""
         }
 
         return func.HttpResponse(
