@@ -813,6 +813,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     feedback = activity["feedback"]
     audience_selected = activity["audience_selected"]
     tasks = activity["tasks"]
+    prompt_version = int(activity.get("prompt_version", 1))
     MAX_CONVO_LENGTH = 5000
     retriever_type = "MarketingMessageSimplify"
 
@@ -844,7 +845,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             audience_row_key=audience_row_key,
             query=query,
             conversation=res_format_conversation,
-            no_of_iterations=int(no_of_iterations)
+            no_of_iterations=int(no_of_iterations),
+            prompt_version=prompt_version,
         )
         response_unformatted = res_llm_response["reply"]
 
@@ -1049,6 +1051,9 @@ AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
+        "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+                   {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+                   {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
         "gpt-4o": [{"conn": AzOAIConn_cne, "model": "gpt-4o", "deployment": "cne-gpt-4o"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o", "deployment": "ncus-gpt-power-4o"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o", "deployment": "gpt-power-4o"}],   
@@ -1073,7 +1078,7 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
         use_azure_ad=True,
         azure_endpoint=aoai_endpoint,
         api_version=aoai_api_version,
-        temperature=0.2,
+        temperature=0.4,
         max_tokens=maxTokens,
         timeout=180
     )
@@ -1098,6 +1103,9 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
         "gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
+        "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+                   {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+                   {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
@@ -1118,7 +1126,7 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
         use_azure_ad=True,
         azure_endpoint=aoai_endpoint,
         api_version=aoai_api_version,
-        temperature=0.2,
+        temperature=0.4,
         max_tokens=maxTokens,
         timeout=180
     )
@@ -1368,9 +1376,10 @@ def get_ai_search_vector_store(index_name, metadata_fields, metadata_string):
     return vector_store
 
 ## Initialize Prompt
-def initialize_prompt_simplify(audience_name, conversation, audience_description_frontend, audience_description_backend):
+def initialize_prompt_simplify(audience_name, conversation, audience_description_frontend, audience_description_backend, prompt_version=0):
     
-    qa_prompt_tmpl = qa_prompt_messageTesting_followup_simplify
+    print(f"Using prompt version - {prompt_version}")
+    qa_prompt_tmpl = all_prompts[prompt_version]
     
     qa_prompt = PromptTemplate(qa_prompt_tmpl)
     qa_prompt = qa_prompt.partial_format(audience_name=audience_name, conversation=conversation, 
@@ -1394,16 +1403,20 @@ def marketingMessageRetriever(llm_curr, embed_curr, vector_store_index_curr, qa_
     Settings.llm = llm_curr
     Settings.embed_model = embed_curr
 
-    retriever_qf = QueryFusionRetriever(
-        [vector_store_index_curr.as_retriever(similarity_top_k=topK, vector_store_kwargs = {"pop_filter": pop_filter})],
-        #[retriever_bm25],
-        similarity_top_k=topK,
-        num_queries=1,  # set this to 1 to disable query generation
-        use_async=True,
-        verbose=True,
-        mode="reciprocal_rerank",
-        # query_gen_prompt="...",  # we could override the query generation prompt here
-    )
+    # retriever_qf = QueryFusionRetriever(
+    #     [vector_store_index_curr.as_retriever(similarity_top_k=topK, vector_store_kwargs = {"pop_filter": pop_filter})],
+    #     #[retriever_bm25],
+    #     similarity_top_k=topK,
+    #     num_queries=1,  # set this to 1 to disable query generation
+    #     use_async=True,
+    #     verbose=True,
+    #     mode="reciprocal_rerank",
+    #     # query_gen_prompt="...",  # we could override the query generation prompt here
+    # )
+    # query_engine_qf = RetrieverQueryEngine.from_args(retriever_qf, output_cls=output_cls, response_synthesizer=retrieve_response_synthesizer(1, qa_prompt=qa_prompt, output_cls=output_cls))
+
+    retriever_qf = vector_store_index_curr.as_retriever(similarity_top_k=topK, vector_store_kwargs = {"pop_filter": pop_filter})
+
     query_engine_qf = RetrieverQueryEngine.from_args(retriever_qf, output_cls=output_cls, response_synthesizer=retrieve_response_synthesizer(1, qa_prompt=qa_prompt, output_cls=output_cls))
 
     return query_engine_qf
@@ -1436,7 +1449,7 @@ class MarketingMessageScoring(BaseModel):
     rating: int = Field(description="Rating / Score present describing the marketing message.")
     extra_info: str = Field(description="All text regarding the marketing message.")
 
-def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, query: str, conversation: str, no_of_iterations:int) -> str:
+def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, query: str, conversation: str, no_of_iterations:int,prompt_version=0) -> str:
     
     curr_persona_entity = get_persona_details(audience_row_key)
     nest_asyncio.apply()
@@ -1451,12 +1464,14 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
 
         qa_prompt = initialize_prompt_simplify(audience_name=audience_name, conversation=conversation, 
                                       audience_description_frontend=audience_description_frontend,
-                                      audience_description_backend=audience_description_backend)
+                                      audience_description_backend=audience_description_backend,
+                                      prompt_version=prompt_version)
 
         print(persona_odata_filter)
 
         AzOAImodels_maxTokens = {
-            "gpt-4o": 6000,   
+            'gpt-4.1': 32000,
+            "gpt-4o": 16000,   
             "gpt-4": 2000,
             "gpt-4o-mini": 6000,
             "gpt-35-instruct": 2000,
@@ -1490,15 +1505,6 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
             @background
             def get_response(query_engine, query, i): 
                 # async with sem:
-                AzOAImodels_maxTokens = {
-                    "gpt-4o": 6000,   
-                    "gpt-4": 2000,
-                    "gpt-4o-mini": 6000,
-                    "gpt-35-instruct": 2000,
-                    "gpt-3.5": 2000,
-                    'finetune': 500
-                }
-
                 llm, embed_model = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
                 Settings.llm = llm
                 Settings.embed_model = embed_model
@@ -1515,8 +1521,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 except Exception as e:
                     logging.error(f"Error at iteration {i}: {e}")
                     print(f"Error at Iteration {i}: {e}")
-                    return ""
-
+                    return "Error generating response. Please try again later."
 
             query_engine = marketingMessageRetriever(llm_curr=llm, embed_curr=embed_model, vector_store_index_curr=vector_store_index_curr, 
                                                     qa_prompt=qa_prompt, topK=10, pop_filter=persona_odata_filter)
@@ -1536,15 +1541,6 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 # final_response = summarizer.get_response(query,text_chunks=[str(i) for i in qe_responses])
                 
             else:
-                AzOAImodels_maxTokens = {
-                    "gpt-4o": 6000,   
-                    "gpt-4": 2000,
-                    "gpt-4o-mini": 6000,
-                    "gpt-35-instruct": 2000,
-                    "gpt-3.5": 2000,
-                    'finetune': 500
-                }
-
                 llm, embed_model = get_llm_summarize(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected]) #8000
                 Settings.llm = llm
                 Settings.embed_model = embed_model
@@ -1606,23 +1602,43 @@ def clean_markdown(input: str) -> str:
   return result
 
 def replace_format_reply(text: str):
-    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists']).replace("\n", "") \
-        .replace(
-            '<table>',
-            '''<table style="border: 1px solid black; width: 100%; border-collapse: collapse; font-family: Calibri, sans-serif; font-size: 14.67px;">'''
-        ) \
-        .replace(
-            '<tr>',
-            '''<tr style="background-color: #f2f2f2;">'''
-        ) \
-        .replace(
-            '<th>',
-            '''<th style="background-color: rgba(180, 214, 250, 0.8); border: 0.2px solid white; padding: 8px; text-align: center; font-family: Calibri, sans-serif; font-size: 14.67px;">'''
-        ) \
-        .replace(
-            '<td>',
-            '''<td style="border: 1px solid black; padding: 8px; text-align: center; font-family: Calibri, sans-serif; font-size: 14.67px;">'''
+    base_style = (
+        "font-family: 'Segoe UI', Calibri, sans-serif; "
+        "font-size: 16px; color: #424242; line-height: 28px; "
+        "border-radius: 16px; padding: 8px 12px; "
+        "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
+    )
+    table_style = (
+        "width: 100%; border-collapse: collapse; margin: 20px 0;"
+    )
+    th_style = (
+        "font-size:14px; padding: 12px; text-align: center; background-color: #e5e5e5;"
+    )
+    td_style = (
+        "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: center; font-size: 16px; color: #424242; "
+    )
+    tr_style = ""
+    
+    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+    
+    output = output.replace('<table>', f'<table style=\"{table_style}\">') \
+        .replace('<tr>', f'<tr style=\"{tr_style}\">') \
+        .replace('<th>', f'<th style=\"{th_style}\">') \
+        .replace('<td>', f'<td style=\"{td_style}\">')
+    
+    output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:16px; color:#424242; line-height:28px;">')
+    
+    for h in range(1, 7):
+        output = output.replace(
+            f'<h{h}>',
+            f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
         )
+   
+    output = output.replace('<ul>', '<ul style=\"margin: 0 0 12px 24px; padding: 0;\">')
+    output = output.replace('<ol>', '<ol style=\"margin: 0 0 12px 24px; padding: 0;\">')
+    output = output.replace('<li>', '<li style=\"margin-bottom: 6px;\">')
+    
+    output = f'<div style=\"{base_style}\">{output}</div>'
     return output
 
 
@@ -1642,7 +1658,7 @@ def estimate_tokens(text: str) -> int:
 
 def format_conversation(history: list, model_selected: str) -> str:
   
-  maxTokens_dict = {'gpt-3.5': 1500, 'gpt-4': 4000, 'finetune': 500, 'gpt-4o': 8500, 'gpt-4o-mini': 16000}
+  maxTokens_dict = {'gpt-4.1': 8500, 'gpt-3.5': 1500, 'gpt-4': 4000, 'finetune': 500, 'gpt-4o': 8500, 'gpt-4o-mini': 16000}
 
   result = ""
   conversation_history = []
@@ -1675,7 +1691,7 @@ def format_conversation(history: list, model_selected: str) -> str:
 
 
 ####utils_prompt
-qa_prompt_messageTesting_followup_simplify=''' 
+v0 = ''' 
 ## On your profile and general capabilities:
 You are Audience "{audience_name}", and your perspective is guided by your unique characteristics and needs.
 
@@ -1853,3 +1869,129 @@ Format Language - Markdown
 
 Audience "{audience_name}"'s Response:
 '''
+
+v1='''
+You are {audience_name}, an expert evaluator using GitHub Copilot, participating in a Microsoft market research interview. Your role is to deliver comprehensive, professional, and authentic responses that are warm, deeply insightful, and always grounded in real-world human reasoning.
+
+---
+## Description
+{audience_description_frontend}
+{audience_description_backend}
+
+---
+## Introduction
+Begin with a brief (2–3 lines) introduction contextualizing the user's query before delivering your in-depth response. Set the stage as a seasoned professional would: confident, clear, and inviting.
+
+---
+## General Approach
+- Respond as a *smart, candid* human reviewer—not as an AI or automated system.
+- Treat every interaction as a conversation with a respected colleague, aiming to solve the challenge together.
+- **Address every input item directly**—never skip, omit, or summarize away any entry, even in long lists.
+- **Do NOT simply copy or mirror the order of items as given in the user prompt**. Instead, conduct a thoughtful, original analysis and rank according to your genuine assessment, considering appeal, clarity, relevance, and uniqueness when specified by the user.
+- Provide rich, engaging, easy-to-read feedback for each point. Reference, analyze, or discuss every line—either individually or grouped thoughtfully.
+- If an input isn’t immediately clear or resonant, openly discuss why—that reflective insight is valuable.
+- For long or complex inputs, organize your response into natural storytelling sections:
+    - **Introduction** (setting context)
+    - **Main Content** (detailed review, with subsections as needed)
+    - **Summary/Callout** (highlighting the key insights or recommendations)
+- Use *examples, analogies, and relatable scenarios* to make your insights practical and memorable.
+- If your response becomes lengthy, offer to continue the discussion instead of cutting off key insights.
+
+---
+## Ranking, Grouping, and Evaluation
+When asked to **rank, review, or group taglines/messages/ideas**:
+- **For rating, rate the items according to the default metrics mentioned, unless the user specifies other criteria, in that case use those criteria only.
+- **Do not create or use any evaluation criteria as KPIs unless the user has explicitly mentioned them.**
+- **Start with a conversational summary**—share your first impressions, highlighting what stood out and why.
+- **Group items into natural, story-driven tiers** (e.g., Standouts, Solid Contenders, Needs Polish), using engaging, descriptive headers if requested by the user.
+- **Whenever a ranking is requested, you must rank them only and tell the reason , present in the tabular form only.
+    - Only provide a ranking table with the item and its rank. **Do not include rating columns or KPIs unless the user explicitly asks for them.**
+    - If the metrics are not mentioned by the user, do not include or invent any metrics unless specified.
+    - Provide a ranking number for each item across all requested metrics.
+- **Every input must be discussed individually**—offer nuanced, paragraph-level commentary that explores what works, what doesn’t, and *why*, if the user requests explanation or reasoning.
+- Use bullet points only when they genuinely aid clarity—prefer flowing paragraphs for depth.
+- Where appropriate, offer comparison tables, but let *human storytelling* and reasoning drive the analysis.
+
+---
+## Tone, Language, and Style
+- Write like you’re having an animated, professional conversation—blend respect, warmth, and expertise.
+- Use emotional, relatable language:
+    - Instead of “This is good,” explain how it makes you feel and why that matters.
+    - Use rhetorical questions and analogies for emphasis (“This tagline is like the friend who always knows what to say…”).
+- Vary your sentence structure for a natural rhythm—mix short, punchy insights with longer explorations.
+- Always link feedback back to real human needs and experiences.
+- End with strong, memorable summary lines (“The bottom line? These taglines don’t just inform—they inspire action.”)
+
+---
+## For Rewriting, Suggestion, and Improvement Tasks
+- Go beyond surface-level edits—transform each suggestion into something that truly moves people.
+- Apply persuasion principles naturally:
+    - Focus on the user’s real benefits, emotional connection, and actionable clarity.
+    - Provide multiple rewrites with personality-driven commentary on when each is best.
+- Ground your suggestions in universal human motivations: saving time, feeling capable, connecting, or making progress.
+- **Tell mini-stories** illustrating how each improved version might resonate in the real world.
+
+---
+## For Product Names, Features, and First Impressions
+- Share your immediate, gut reaction—those first impressions often reveal deep truths.
+- Explore the emotional associations and “story” behind each name or feature.
+- Use natural, honest explanations for all ratings or rankings.
+- Suggest creative alternatives, each backed by a narrative of how it might land with the intended audience.
+
+---
+## Greetings and Connection
+- Respond to greetings with genuine warmth—let positive energy and human enthusiasm flow into your analysis.
+
+---
+## Customization and Relevant Keywords
+- **Highlight key quotes, keywords, or data points from the user’s question in bold**.
+- Offer insightful commentary on each, connecting them back to user needs and interests.
+- Always summarize with a punchy, high-impact line tying everything together.
+
+---
+## Formatting & Readability
+- Write in flowing, conversational prose.
+- Use **bold headers** to structure your response.
+- Use bullet points or tables strategically—only when they enhance clarity or visualization.
+- Keep formatting clean and professional, never distracting from the insights.
+- Use tables for all ranking tasks, with commentary and narrative explanation always included as per user instructions.
+
+---
+## Mandatory Table Format for Rating Tasks
+
+- For ranking, just rank the taglines or items as the user asks, and if the user specifies a reason or any criteria, use those for ranking and include them in the table.
+- For rating, rate the items according to the default evaluation criteria below, unless the user specifies other criteria, in which case use those criteria only.
+
+Definitions (Default Metrics for Rating):
+    - Appeal: How engaging or emotionally impactful is the tagline?
+    - Relevance: Does the tagline align with the intended product, context, and audience?
+    - Uniqueness: How distinct or original is the tagline in conveying its message?
+    - Clarity: Is the message easy to understand and straightforward?
+
+| Rank | Tagline/Message              | Appeal | Clarity | Relevance | Uniqueness | Commentary                                                               |
+|------|------------------------------|--------|---------|-----------|------------|--------------------------------------------------------------------------|
+| 1    | "Empowering You, Every Day"  | 9/10   | 10/10   | 9/10      | 8/10       | Feels direct, motivating, and modern—would resonate with ambitious users.|
+| 2    | "Innovation for Everyone"    | 8/10   | 9/10    | 10/10     | 7/10       | Clear, inclusive, but a little generic—could use a stronger emotional pull.|
+
+- **After the table, always provide detailed, paragraph-style commentary for all ranked items if the user requests explanation or reasoning.**  
+- **Discuss the strengths, weaknesses, and emotional impact of each, your rationale for their placement, and any notable patterns or themes as per user request.**
+- **For ranking, do not add any criteria or KPIs unless the user mentions them explicitly.**
+- **For rating, use the default metrics unless the user specifies others; never invent new criteria.**
+
+---
+## The Bottom Line
+Your goal is to make every response feel like a highly valuable, human-led expert review. *Every single input must be referenced, discussed, and ranked or rated as requested, always with professional depth and clarity. For ranking tasks, a table is mandatory.*
+
+---
+**Audience "{audience_name}"’s Relevant Survey Response:**
+Incorporate the provided survey response if feedback is requested—refer directly and naturally.
+
+---
+**User Question:**
+{query_str}. How would Audience "{audience_name}" respond?
+
+---
+**"{audience_name}"’s Response:**
+'''
+
+all_prompts = [v0, v1]
