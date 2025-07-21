@@ -1276,35 +1276,80 @@ def createAzTableClient(table_name):
 
     return table_client_curr
 
-def get_table_entities(table_name, odata_filter):
-    table_client = createAzTableClient(table_name=table_name)#"AISearchIndexColumns")
-    entities = table_client.query_entities(odata_filter)
-    return entities
+# def get_table_entities(table_name, odata_filter):
+#     table_client = createAzTableClient(table_name=table_name)#"AISearchIndexColumns")
+#     entities = table_client.query_entities(odata_filter)
+#     return entities
+
+def get_table_entities(query, params=None):
+    connection = get_sql_connection()
+    cursor = connection.cursor()
+    cursor.execute(query, params or [])
+    rows = cursor.fetchall()
+    columns = [column[0] for column in cursor.description]
+
+    results = [dict(zip(columns, row)) for row in rows]
+
+    cursor.close()
+    connection.close()
+    return results
+
+
+# def get_persona_details(persona_row_key):
+#     persona_entities = get_table_entities(table_name="PersonaList", odata_filter=f"RowKey eq '{persona_row_key}'")
+
+#     for i, entity in enumerate(persona_entities):
+#         if i == 0:
+#             curr_persona_entity = entity
+    
+#     return curr_persona_entity
 
 def get_persona_details(persona_row_key):
-    persona_entities = get_table_entities(table_name="PersonaList", odata_filter=f"RowKey eq '{persona_row_key}'")
+    query = "SELECT * FROM PersonaListGet WHERE RowKey = ?"
+    result = get_table_entities(query, [persona_row_key])
 
-    for i, entity in enumerate(persona_entities):
-        if i == 0:
-            curr_persona_entity = entity
+    if result:
+        return result[0]
+    else:
+        return None
+
+
+# def get_metadata_filter_cols(index_name, isList=False):
+#     metadata_entities = get_table_entities(table_name="AISearchIndexColumns", odata_filter=f"index eq '{index_name}'")
     
-    return curr_persona_entity
+#     for i, entity in enumerate(metadata_entities):
+#         if i == 0:
+#             curr_metadata_entity = entity
+    
+#     metadata_entity_formatted = {}
+#     for curr_column in curr_metadata_entity['column'].split(','):
+#         if isList:
+#             metadata_entity_formatted[curr_column.strip()] = [curr_column.strip()]
+#         else:
+#             metadata_entity_formatted[curr_column.strip()] = curr_column.strip()
+    
+#     return metadata_entity_formatted
+
 
 def get_metadata_filter_cols(index_name, isList=False):
-    metadata_entities = get_table_entities(table_name="AISearchIndexColumns", odata_filter=f"index eq '{index_name}'")
-    
-    for i, entity in enumerate(metadata_entities):
-        if i == 0:
-            curr_metadata_entity = entity
-    
+    query = "SELECT * FROM AISearchIndexColumns WHERE [index] = ?"  # Use [index] because it's a reserved word
+    result = get_table_entities(query, [index_name])
+
+    if not result:
+        return {}
+
+    curr_metadata_entity = result[0]
+
     metadata_entity_formatted = {}
     for curr_column in curr_metadata_entity['column'].split(','):
+        curr_column = curr_column.strip()
         if isList:
-            metadata_entity_formatted[curr_column.strip()] = [curr_column.strip()]
+            metadata_entity_formatted[curr_column] = [curr_column]
         else:
-            metadata_entity_formatted[curr_column.strip()] = curr_column.strip()
-    
+            metadata_entity_formatted[curr_column] = curr_column
+
     return metadata_entity_formatted
+
 
 ## Initialize AI Search
 class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
