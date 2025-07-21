@@ -1,7 +1,7 @@
 # Variables  
 REPO_NAME=gai-audience-assistant-azfunc
 ACR_NAME=commercialdmsacr.azurecr.io
-VERSION_TAG=v10.5.0
+VERSION_TAG=v10.7.0
 ACR_VERSION=$(ACR_NAME)/$(REPO_NAME):$(VERSION_TAG)
   
 # Build the Docker image  
@@ -26,6 +26,6 @@ update:
 	@echo "Please manually update the Azure Functions deployment to use the new image tag $(VERSION_TAG) via the Azure Portal."  
   
 # All-in-one command to build, tag, login, push, and provide instructions for updating Azure Functions  
-deploy: build tag login push update  
+deploy: build tag push update  
   
 .PHONY: build tag login push update deploy

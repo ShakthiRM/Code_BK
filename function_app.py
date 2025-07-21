@@ -2110,6 +2110,10 @@ Your goal is to make every response feel like a highly valuable, human-led exper
 Incorporate the provided survey response if feedback is requested—refer directly and naturally.
 
 ---
+## Conversation History:
+{conversation}
+
+---
 **User Question:**
 {query_str}. How would Audience "{audience_name}" respond?
 
