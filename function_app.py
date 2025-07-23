@@ -244,8 +244,8 @@ def audience_load(req: func.HttpRequest) -> func.HttpResponse:
             "Developers": ["Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV Developer"],
             "Gaming": ["General Gamers", "Xbox Gamers"],
             "ITDM": ["ITDM"],
-            "IWorker":["IWorker"],
-            "Microsoft 365": ["Microsoft 365"],
+            "iWorker":["iWorker"],
+            "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
             "Policy Insiders": ["EU Total", "US Democrat", "US Republican", "US Total"],
             "Security Decision Maker": ["Security Decision Maker", "CISO", "C - 1", "Other C-Suite", "Risk and Privacy DM"],
             "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
@@ -420,8 +420,8 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "Developers": ["Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV Developer"],
             "Gaming": ["General Gamers", "Xbox Gamers"],
             "ITDM": ["ITDM"],
-            "IWorker":["IWorker"],
-            "Microsoft 365": ["Microsoft 365"],
+            "iWorker":["iWorker"],
+            "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
             "Policy Insiders": ["EU Total", "US Democrat", "US Republican", "US Total"],
             "Security Decision Maker": ["Security Decision Maker", "CISO", "C - 1", "Other C-Suite", "Risk and Privacy DM"],
             "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
@@ -905,19 +905,59 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         # Step 4: Format reply and update again
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
         
-        # Step 4.1: Generate follow-up questions
         followup_prompt = f"""
-            Based on the user's query:
-            \"{query}\"
+            You are a task-specific assistant that generates **high-quality, actionable follow-up prompts** and a **concise prompt title** based on a user’s query and the assistant's previous response.
 
-            And the assistant's response:
-            \"{response_unformatted}\"
+            ---
 
-            Generate 3 brief follow-up questions related to the details. Each should include:
-            - A short descriptive title (3–5 words)
-            - A concise question (max 2 lines)
+            ###  Inputs
+            - **User Query:** "{query}"
+            - **Assistant Response:** "{response_unformatted}"
+            - **Audience Type:** "{audience_selected}"
+            - **Task Type:** "{task_type}" (e.g., Headline Review, CTA Evaluation, Message Rewrite)
 
-            Format:
+            ---
+
+            ###  Objective
+            Your job is to:
+            1. Generate a **prompt title** that summarizes the overall exchange in **≤ 5 words**.
+            2. Generate **3 actionable follow-up prompts**, each with:
+            - A **Title** (3–5 words)
+            - A **Prompt** (in exactly 2 lines)
+
+            ---
+
+            ###  Instructions for Follow-up Prompts
+            - Each follow-up must be:
+            - Context-aware (based on query, assistant response, audience, and task type)
+            - Actionable and **non-generic**
+            - Directly related to improving or extending the task
+
+            - The 3 follow-ups must **strictly follow this order**: The examples are just for refrence you can create your own prompts related to this content.
+            1. **Rewriting**  
+                (e.g., “Rewrite the lower-performing {task_type} to increase engagement”)
+
+            2. **Tone Adjustment**  
+                (e.g., “Adjust the tone to match the voice preferred by {audience_selected}?”)
+
+            3. **Formatting Change**  
+                (e.g., “Can you reformat and add 2 more {task_type} entries for better presentation?”)
+
+            ---
+
+            ###  Output Format (Strict)
+            Return the result using this **exact structure**, with **no extra content**:
+
+
+            ### Strict Output Format
+            Return the result in the following **exact** format. Do **not** include any commentary, explanation, or reasoning. Only follow the format below:
+            The Question can be like a question or a prompt.
+            (eg:Can you add 2 more (tasks)? / Add 2 more (tasks))
+            
+            Format :
+
+            Prompt Title: <Summarized title here>
+
             1. Title: <Title 1>
             Question: <Question 1>
 
@@ -926,20 +966,58 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
             3. Title: <Title 3>
             Question: <Question 3>
-            """
+            """     
 
-
-# Send to GPT model (you can reuse run_marketingMessagesRAGSimple or call OpenAI/Azure OpenAI directly)
+        
         res_followup = run_marketingMessagesRAGSimple(
             model_selected=model_selected,
             audience_row_key=audience_row_key,
             query=followup_prompt,
             conversation=[],  # no need to send chat history here
-            no_of_iterations=1
+            no_of_iterations=1,
+            prompt_version=prompt_version,
             )
+        print("GPT followup response:\n", res_followup)
+        
+
+        res_followup_str = res_followup.get("reply", "")
+
+# Initialize variables
+        generated_title = ""
+        followup_questions = []
+
+        try:
+            # Extract Prompt Title
+            title_match = re.search(r"(?:Prompt Title:)?\s*(.*?)\n+1\.\s*Title:", res_followup_str, re.DOTALL)
+            if title_match:
+                generated_title = title_match.group(1).strip() if title_match else ""
+            else:
+                print("Prompt title not found in the response.")
+        except Exception as e:
+            print(f"Error extracting prompt title: {e}")
+            generated_title = ""
+
+        try:
+            # Extract Follow-Up Questions using regex
+            pattern = r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\n\d+\.|$)"
+            matches = re.findall(pattern, res_followup_str, re.DOTALL)
+
+            for title, question in matches:
+                followup_questions.append({
+                    "title": title.strip(),
+                    "Question": question.strip()
+                })
+        except Exception as e:
+            print(f"Error extracting follow-up questions: {e}")
+            followup_questions = []
+
+        # Ensure exactly 3 follow-up entries (fill with blanks if needed)
+        while len(followup_questions) < 3:
+            followup_questions.append({"title": "", "Question": ""})
+
 
 # Extract follow-up questions from response
-        followup_text = res_followup.get("reply", "")
+       ##lineofcode ##followup_text = res_followup.get("reply", "")
 #         followup_qs = []
 #         for line in followup_questions.split('\n'):
 #             if line.strip() and any(line.strip().startswith(f"{i}.") for i in range(1, 4)):
@@ -950,17 +1028,19 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 #             followup_qs.append("")
 
         #followup_questions = []
-        question_blocks = re.findall(r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\d+\.|$)", followup_text, re.DOTALL)
-        followup_questions = []
-        for title, question in question_blocks:
-            followup_questions.append({
-                "title": title.strip(),
-                "Question": question.strip()
-            })
 
-        # Ensure 3 follow-up entries
-        while len(followup_questions) < 3:
-            followup_questions.append({"title": "", "Question": ""})
+        ##lineofcode
+        # question_blocks = re.findall(r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\d+\.|$)", followup_text, re.DOTALL)
+        # followup_questions = []
+        # for title, question in question_blocks:
+        #     followup_questions.append({
+        #         "title": title.strip(),
+        #         "Question": question.strip()
+        #     })
+
+        # # Ensure 3 follow-up entries
+        # while len(followup_questions) < 3:
+        #     followup_questions.append({"title": "", "Question": ""})
 
 
         update_query_2 = """
@@ -995,24 +1075,24 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 #             model_selected=model_selected,
 #             audience_row_key=audience_row_key
 # )
+        ###lineofcode
+        # title_prompt = f"""
+        #     Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic:
 
-        title_prompt = f"""
-            Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic:
+        #     Conversation :{chat_history}
 
-            Conversation :{chat_history}
+        #     Return only the title without any prefix or formatting.
+        #     """
 
-            Return only the title without any prefix or formatting.
-            """
+        # res_title = run_marketingMessagesRAGSimple(
+        #         model_selected=model_selected,
+        #         audience_row_key=audience_row_key,
+        #         query=title_prompt,
+        #         conversation=chat_history,
+        #         no_of_iterations=1
+        #     )
 
-        res_title = run_marketingMessagesRAGSimple(
-                model_selected=model_selected,
-                audience_row_key=audience_row_key,
-                query=title_prompt,
-                conversation=chat_history,
-                no_of_iterations=1
-            )
-
-        generated_title = res_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
+        # generated_title = res_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
 
         #generated_title = generated_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
 
@@ -1086,6 +1166,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         error_output = {
             "current_msg_intent": "",
             "reply": "Please try again!",
+            "status":"Failed",
             "reply_unformatted": "Please try again!",
             "search_intents": "",
             "selected_retriever": "MarketingMessageSimplify",
@@ -1770,45 +1851,43 @@ def clean_markdown(input: str) -> str:
 
 def replace_format_reply(text: str):
     base_style = (
-        "font-family: 'Segoe UI', Calibri, sans-serif; "
-        "font-size: 16px; color: #424242; line-height: 28px; "
-        "border-radius: 16px; padding: 8px 12px; "
-        "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
-    )
-    table_style = (
-        "width: 100%; border-collapse: collapse; margin: 20px 0;"
-    )
-    th_style = (
-        "font-size:14px; padding: 12px; text-align: center; background-color: #e5e5e5;"
-    )
-    td_style = (
-        "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: center; font-size: 16px; color: #424242; "
-    )
-    tr_style = ""
-    
-    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
-    
-    output = output.replace('<table>', f'<table style=\"{table_style}\">') \
-        .replace('<tr>', f'<tr style=\"{tr_style}\">') \
-        .replace('<th>', f'<th style=\"{th_style}\">') \
-        .replace('<td>', f'<td style=\"{td_style}\">')
-    
-    output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:16px; color:#424242; line-height:28px;">')
-    
-    for h in range(1, 7):
-        output = output.replace(
-            f'<h{h}>',
-            f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
+            "font-family: 'Segoe UI', Calibri, sans-serif; "
+            "font-size: 14px; color: #424242; line-height: 28px; "
+            "border-radius: 16px; padding: 8px 12px; "
+            "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
         )
-   
+    table_style = (
+            "width: 100%; border-collapse: collapse; margin: 20px 0;"
+        )
+    th_style = (
+            "font-size:14px; padding: 12px; text-align: center; background-color: #e5e5e5;"
+        )
+    td_style = (
+            "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: center; font-size: 14px; color: #424242; "
+        )
+    tr_style = ""
+        
+    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+        
+    output = output.replace('<table>', f'<table style=\"{table_style}\">') \
+            .replace('<tr>', f'<tr style=\"{tr_style}\">') \
+            .replace('<th>', f'<th style=\"{th_style}\">') \
+            .replace('<td>', f'<td style=\"{td_style}\">')
+        
+    output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:14px; color:#424242; line-height:28px;">')
+        
+    for h in range(1, 7):
+            output = output.replace(
+                f'<h{h}>',
+                f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
+            )
+    
     output = output.replace('<ul>', '<ul style=\"margin: 0 0 12px 24px; padding: 0;\">')
     output = output.replace('<ol>', '<ol style=\"margin: 0 0 12px 24px; padding: 0;\">')
     output = output.replace('<li>', '<li style=\"margin-bottom: 6px;\">')
-    
+        
     output = f'<div style=\"{base_style}\">{output}</div>'
     return output
-
-
 
 ###FormatConversation
 def num_tokens_from_string(string: str, encoding_name: str = "cl100k_base") -> int:
@@ -2154,6 +2233,9 @@ Your goal is to make every response feel like a highly valuable, human-led exper
 **Audience "{audience_name}"’s Relevant Survey Response:**
 Incorporate the provided survey response if feedback is requested—refer directly and naturally.
 
+
+## Conversation History:
+{conversation}
 ---
 ## Conversation History:
 {conversation}
@@ -2167,3 +2249,6 @@ Incorporate the provided survey response if feedback is requested—refer direct
 '''
 
 all_prompts = [v0, v1]
+
+
+
