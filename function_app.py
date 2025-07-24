@@ -304,8 +304,6 @@ def audience_load(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=500
         )
-    
-
 
     
 ####New SQL Table
@@ -525,6 +523,8 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         
         user_name = parameters.get('user_name')
         user_email = user_name 
+        chat_session_id = parameters.get('chat_session_id')
+
 
         if not user_email:
             return func.HttpResponse(
@@ -538,7 +538,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
         columns_to_fetch = [
             "RowKey",
-            "user_email",
             "start_time",
             "audience_selected",
             "query",
@@ -552,21 +551,21 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         columns_str = ", ".join(columns_to_fetch)
 
         # Use parameterized query to prevent SQL injection for user_email
-        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE user_email = ?"
+        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on GAI_Responses for user_email: {user_email}")
-        cursor.execute(sql_query, user_email)
+        logging.info(f"Executing SQL query on GAI_Responses for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
+        cursor.execute(sql_query, user_email,chat_session_id)
         
         rows = cursor.fetchall()
         column_names = [column[0] for column in cursor.description]
 
         # Convert fetched rows to a list of dictionaries
         input_data_from_sql = [dict(zip(column_names, row)) for row in rows]
-        df = pd.DataFrame(input_data_from_sql)
-        df_filtered = df.loc[((df['user_email'] == user_email))]
-        df_sorted = df_filtered.sort_values(by=['start_time'], ascending=[False])
-        output_dict = df_sorted.to_dict(orient='records')
-        output_str = json.dumps(output_dict, ensure_ascii=False)  # use ensure_ascii here
+        #df = pd.DataFrame(input_data_from_sql)
+        #df_filtered = df.loc[((df['user_email'] == user_email))]
+        #df_sorted = df_filtered.sort_values(by=['start_time'], ascending=[False])
+        #output_dict = df_sorted.to_dict(orient='records')
+        output_str = json.dumps(input_data_from_sql, ensure_ascii=False)  # use ensure_ascii here
 
 
         logging.info("Successfully processed and generated prompt history output.")
@@ -736,8 +735,8 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         )
     
 
-@app.function_name(name="PromptHistoryTitle")
-@app.route(route="PromptHistoryTitle", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
+@app.function_name(name="MyTask")
+@app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
 def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
     try:
         # Get user email from query string
@@ -752,12 +751,21 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         conn = get_sql_connection()
         cursor = conn.cursor()
 
+        columns_to_fetch = [
+            "ChatSessionID",
+            "Title",
+            "TimeDate"
+        ]
+        columns_str = ", ".join(columns_to_fetch)
+
         # Query to fetch titles for given user
-        query = """
-            SELECT * FROM PromptHistoryTitle
+        query = f"""
+            SELECT {columns_str}
+            FROM PromptHistoryTitle
             WHERE UserEmail = ?
             ORDER BY TimeDate DESC
-        """
+        """ 
+
         cursor.execute(query, user_email)
         rows = cursor.fetchall()
 
