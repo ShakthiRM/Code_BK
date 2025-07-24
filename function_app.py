@@ -45,6 +45,7 @@ from llama_index.core.retrievers import QueryFusionRetriever
 from llama_index.core.query_engine import RetrieverQueryEngine
 import logging
 from typing import Any, Optional, List
+from azure.communication.email import EmailClient
 import random
 import datetime
 import asyncio
@@ -56,6 +57,7 @@ from llama_index.core.response_synthesizers import TreeSummarize
 import markdown
 import tiktoken
 import re
+import threading
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
@@ -733,7 +735,74 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
             f"Error updating feedback: {str(e)}",
             status_code=500
         )
+
+def send_email(user_email,user_name, query,audience_selected, start_time,end_time,reply_formatted,model_selected,no_of_iterations):
+    logging.info("Processing email sending request.")
+
+    try:
+
+        client = EmailClient(
+            endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com", 
+            credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+            )
+        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        latency = (end_time - start_time).total_seconds()
+
+
+        html_content = f"""
+        <p>Hi {user_name},</p>
+
+        <h2 style="color:#1e8449;">Question :</h2>
+        <p>{query}</p>
+
+        <h2 style="color:#1e8449;">Response :</h2>
+        <p>{reply_formatted}</p>
+
+        <h2 style="color:#1e8449;">Other Details :</h2>
+        <ul>
+          <li>Audience Name - {audience_selected}</li>
+          <li>Query Time - {start_time}</li>
+          <li>Response Time - {end_time}</li>
+          <li>Response Latency - {latency} sec </li>
+          <li>Model - {model_selected}</li>
+          <li>No of iterations - {no_of_iterations}</li>
+        </ul>
+
+        <br>
+        Thanks,<br>
+        Microsoft R+I Team
+        """
+        # Construct email message
+        message = {
+            "senderAddress": "DoNotReply@mail.ama.microsoft.com",
+            "recipients": {
+                "to": [{"address": user_email}]
+            },
+            "content": {
+                "subject": f"AI Messaging Assistant - Chat - Responses {audience_selected} - {now}",
+                "html": html_content
+            },
+        }
+
+        poller = client.begin_send(message)
+        result = poller.result()
+
+        logging.info("Email sent successfully.")
+        return func.HttpResponse(
+            json.dumps({"status": "Email sent successfully."}),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as ex:
+        logging.error(f"Exception occurred: {str(ex)}")
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to send email.", "details": str(ex)}),
+            mimetype="application/json",
+            status_code=500
+        )
     
+
 
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
@@ -857,6 +926,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     model_selected = activity["model_selected"]
     chat_session_id = activity["chat_session_id"]
     user_email = activity["user_email"]
+    user_name = activity["user_name"]
     no_of_iterations = activity["no_of_iterations"]
     task_type = activity["task_type"]
     feedback = activity["feedback"]
@@ -872,7 +942,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
-
+        starttime=datetime.datetime.now(datetime.timezone.utc)
         # Step 1: Insert initial metadata
         insert_query = """
             INSERT INTO GAI_Responses (
@@ -912,7 +982,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         # Step 4: Format reply and update again
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
-        
+        endtime=datetime.datetime.now(datetime.timezone.utc)
         followup_prompt = f"""
             You are a task-specific assistant that generates **high-quality, actionable follow-up prompts** and a **concise prompt title** based on a user’s query and the assistant's previous response.
 
@@ -1156,6 +1226,14 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         
         cursor.close()
         conn.close()
+
+        email_thread = threading.Thread(
+        target=send_email,
+        args=(user_email,user_name,query, audience_selected,starttime,endtime,res_format_reply,model_selected, no_of_iterations)
+        )
+        email_thread.start()
+
+
         return func.HttpResponse(
             body=json.dumps(output),
             status_code=200,
@@ -1859,43 +1937,45 @@ def clean_markdown(input: str) -> str:
 
 def replace_format_reply(text: str):
     base_style = (
-            "font-family: 'Segoe UI', Calibri, sans-serif; "
-            "font-size: 14px; color: #424242; line-height: 28px; "
-            "border-radius: 16px; padding: 8px 12px; "
-            "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
-        )
+        "font-family: 'Segoe UI', Calibri, sans-serif; "
+        "font-size: 14px; color: #424242; line-height: 28px; "
+        "border-radius: 16px; padding: 8px 12px; "
+        "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
+    )
     table_style = (
-            "width: 100%; border-collapse: collapse; margin: 20px 0;"
-        )
+        "width: 100%; border-collapse: collapse; margin: 20px 0;"
+    )
     th_style = (
-            "font-size:14px; padding: 12px; text-align: center; background-color: #e5e5e5;"
-        )
+        "font-size:14px; padding: 12px; text-align: left; background-color: #e5e5e5;"
+    )
     td_style = (
-            "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: center; font-size: 14px; color: #424242; "
-        )
+        "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: left; font-size: 14px; color: #424242; "
+    )
     tr_style = ""
-        
-    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
-        
-    output = output.replace('<table>', f'<table style=\"{table_style}\">') \
-            .replace('<tr>', f'<tr style=\"{tr_style}\">') \
-            .replace('<th>', f'<th style=\"{th_style}\">') \
-            .replace('<td>', f'<td style=\"{td_style}\">')
-        
-    output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:14px; color:#424242; line-height:28px;">')
-        
-    for h in range(1, 7):
-            output = output.replace(
-                f'<h{h}>',
-                f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
-            )
     
+    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+    
+    output = output.replace('<table>', f'<table style=\"{table_style}\">') \
+        .replace('<tr>', f'<tr style=\"{tr_style}\">') \
+        .replace('<th>', f'<th style=\"{th_style}\">') \
+        .replace('<td>', f'<td style=\"{td_style}\">')
+    
+    output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:14px; color:#424242; line-height:28px;">')
+    
+    for h in range(1, 7):
+        output = output.replace(
+            f'<h{h}>',
+            f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
+        )
+   
     output = output.replace('<ul>', '<ul style=\"margin: 0 0 12px 24px; padding: 0;\">')
     output = output.replace('<ol>', '<ol style=\"margin: 0 0 12px 24px; padding: 0;\">')
     output = output.replace('<li>', '<li style=\"margin-bottom: 6px;\">')
-        
+    
     output = f'<div style=\"{base_style}\">{output}</div>'
     return output
+
+
 
 ###FormatConversation
 def num_tokens_from_string(string: str, encoding_name: str = "cl100k_base") -> int:
