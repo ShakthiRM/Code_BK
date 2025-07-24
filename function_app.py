@@ -315,7 +315,9 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
   
     try:
         user_email = req.params.get("user_email", "").strip().lower()
-        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
+        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com",
+                          "v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"
+                          "kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com"]
         conn = get_sql_connection()
         cursor = conn.cursor()
 
@@ -562,11 +564,26 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         column_names = [column[0] for column in cursor.description]
 
         # Convert fetched rows to a list of dictionaries
-        input_data_from_sql = [dict(zip(column_names, row)) for row in rows]
+        #input_data_from_sql = [dict(zip(column_names, row)) for row in rows]
         #df = pd.DataFrame(input_data_from_sql)
         #df_filtered = df.loc[((df['user_email'] == user_email))]
         #df_sorted = df_filtered.sort_values(by=['start_time'], ascending=[False])
         #output_dict = df_sorted.to_dict(orient='records')
+
+        input_data_from_sql = [
+                {
+                    "row_key": row[0],
+                    "start_time": row[1],
+                    "audience_selected": row[2],
+                    "query": row[3],
+                    "reply": row[4],
+                    "reply_unformatted": row[5],
+                    "status": row[6],
+                    "tasks": row[7],
+                    "task_type": row[8]
+                }
+                for row in rows
+            ]
         output_str = json.dumps(input_data_from_sql, ensure_ascii=False)  # use ensure_ascii here
 
 
@@ -758,19 +775,11 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
         <h2 style="color:#1e8449;">Response :</h2>
         <p>{reply_formatted}</p>
 
-        <h2 style="color:#1e8449;">Other Details :</h2>
-        <ul>
-          <li>Audience Name - {audience_selected}</li>
-          <li>Query Time - {start_time}</li>
-          <li>Response Time - {end_time}</li>
-          <li>Response Latency - {latency} sec </li>
-          <li>Model - {model_selected}</li>
-          <li>No of iterations - {no_of_iterations}</li>
-        </ul>
+        <p> Kindly contact (tentative: ama_support@microsoft.com) for any queries and feedback. </p>
 
         <br>
         Thanks,<br>
-        Microsoft R+I Team
+        AI Messaging Assistant Team. 
         """
         # Construct email message
         message = {
@@ -779,7 +788,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
                 "to": [{"address": user_email}]
             },
             "content": {
-                "subject": f"AI Messaging Assistant - Chat - Responses {audience_selected} - {now}",
+                "subject": f"AI Messaging Assistant -  {audience_selected} - {now}",
                 "html": html_content
             },
         }
@@ -849,7 +858,14 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         columns = [column[0] for column in cursor.description]
 
         # Convert result to JSON
-        result = [dict(zip(columns, row)) for row in rows]
+        result = [
+            {
+                "chat_session_id": row[0],
+                "title": row[1],
+                "time_date": row[2]
+            }
+            for row in rows
+        ]
 
         return func.HttpResponse(
             json.dumps(result, default=str),  # default=str for datetime serialization
