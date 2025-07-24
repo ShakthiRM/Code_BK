@@ -315,9 +315,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
   
     try:
         user_email = req.params.get("user_email", "").strip().lower()
-        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com",
-                          "v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"
-                          "kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com"]
+        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com","kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com"]
         conn = get_sql_connection()
         cursor = conn.cursor()
 
