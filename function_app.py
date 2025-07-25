@@ -523,7 +523,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         req_json = req.get_json()
         parameters = req_json["parameters"]
         
-        user_name = parameters.get('user_name')
+        user_name = parameters.get('user_email')
         user_email = user_name 
         chat_session_id = parameters.get('chat_session_id')
 
@@ -560,6 +560,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         
         rows = cursor.fetchall()
         column_names = [column[0] for column in cursor.description]
+        first_row_dict = dict(zip(column_names, rows[0]))
 
         # Convert fetched rows to a list of dictionaries
         #input_data_from_sql = [dict(zip(column_names, row)) for row in rows]
@@ -568,22 +569,48 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         #df_sorted = df_filtered.sort_values(by=['start_time'], ascending=[False])
         #output_dict = df_sorted.to_dict(orient='records')
 
-        input_data_from_sql = [
-                {
-                    "row_key": row[0],
-                    "start_time": row[1],
-                    "audience_selected": row[2],
-                    "query": row[3],
-                    "reply": row[4],
-                    "reply_unformatted": row[5],
-                    "status": row[6],
-                    "tasks": row[7],
-                    "task_type": row[8]
-                }
-                for row in rows
-            ]
-        output_str = json.dumps(input_data_from_sql, ensure_ascii=False)  # use ensure_ascii here
+        # input_data_from_sql = [
+        #         {
+        #             "row_key": row[0],
+        #             "start_time": row[1],
+        #             "audience_selected": row[2],
+        #             "query": row[3],
+        #             "reply": row[4],
+        #             "reply_unformatted": row[5],
+        #             "status": row[6],
+        #             "tasks": row[7],
+        #             "task_type": row[8]
+        #         }
+        #         for row in rows
+        #     ]
+        # output_str = json.dumps(input_data_from_sql, ensure_ascii=False)  # use ensure_ascii here
+        audience_row_key = first_row_dict["RowKey"]
+        task_type = first_row_dict["task_type"]
+        audience_selected = first_row_dict["audience_selected"]
+        tasks = first_row_dict["tasks"]
+        # Construct chat_history list
+        chat_history = [
+            {
+                "row_key": first_row_dict["RowKey"],
+                "start_time": first_row_dict["start_time"],
+                "query": first_row_dict["query"],
+                "reply": first_row_dict["reply_formatted"],
+                "reply_unformatted": first_row_dict["reply_unformatted"]
+            }
+            for row in rows
+            for row_dict in [dict(zip(column_names, row))] 
+        ]
 
+        # Final output structure
+        final_output = {
+            "audience_row_key": audience_row_key,
+            "task_type": task_type,
+            "audience_selected": audience_selected,
+            "tasks": tasks,
+            "chat_history": chat_history
+        }
+
+        output_str = json.dumps(final_output, ensure_ascii=False)
 
         logging.info("Successfully processed and generated prompt history output.")
         logging.debug(f"Output JSON (first 500 chars): {output_str[:500]}...")
@@ -1002,69 +1029,73 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         # Step 4: Format reply and update again
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
         endtime=datetime.datetime.now(datetime.timezone.utc)
+
+        is_new_session = chat_history == [] or chat_history == " " 
+
+
         followup_prompt = f"""
-            You are a task-specific assistant that generates **high-quality, actionable follow-up prompts** and a **concise prompt title** based on a user’s query and the assistant's previous response.
 
-            ---
+        You are a task-specific assistant that generates **high-quality, actionable follow-up prompts** and a **concise prompt title** based on a user’s query and the assistant's previous response.
 
-            ###  Inputs
-            - **User Query:** "{query}"
-            - **Assistant Response:** "{response_unformatted}"
-            - **Audience Type:** "{audience_selected}"
-            - **Task Type:** "{task_type}" (e.g., Headline Review, CTA Evaluation, Message Rewrite)
+        ChatSessionStatus: {"New" if is_new_session else "Existing"}
 
-            ---
+        ---
 
-            ###  Objective
-            Your job is to:
-            1. Generate a **prompt title** that summarizes the overall exchange in **≤ 5 words**.
-            2. Generate **3 actionable follow-up prompts**, each with:
+        ### Inputs
+        - **User Query:** "{query}"
+        - **Assistant Response:** "{response_unformatted}"
+        - **Audience Type:** "{audience_selected}"
+        - **Task Type:** "{task_type}"
+        -**Conversation:** "{trimmed_conversation}
+
+        ---
+
+        ### Objective
+        Your job is to:
+        1. Generate a **prompt title** that summarizes the overall exchange in **≤ 5 words**.
+        2. Generate **3 actionable follow-up prompts**, each with:
             - A **Title** (3–5 words)
-            - A **Prompt** (in exactly 2 lines)
+            - A **Prompt** (exactly 2 lines)
 
-            ---
+        ---
 
-            ###  Instructions for Follow-up Prompts
-            - Each follow-up must be:
-            - Context-aware (based on query, assistant response, audience, and task type)
-            - Actionable and **non-generic**
-            - Directly related to improving or extending the task
+        ### Follow-up Rules
+         
+        Based on whether the conversation is new or ongoing, your output format and logic must change:
 
-            - The 3 follow-ups must **strictly follow this order**: The examples are just for refrence you can create your own prompts related to this content.
-            1. **Rewriting**  
-                (e.g., “Rewrite the lower-performing {task_type} to increase engagement”)
+        ### If `chat_history` is empty (new session):
+        - Generate 3 **simple follow-up prompts ** **exactly 2 lines** based on:
+        1. **Rewriting** — Rewrite the assistant response to improve clarity, accuracy, or impact.
+        2. **Tone Adjustment** — Change tone to match expectations of "{audience_selected}".
+        3. **Formatting / Expansion** — Add 2 more {task_type}
 
-            2. **Tone Adjustment**  
-                (e.g., “Adjust the tone to match the voice preferred by {audience_selected}?”)
+        Each follow-up must:
+        - Be relevant to "{task_type}"
+        - Reflect the language style or tone preferred by "{audience_selected}"
+        - Mention the **product context** if relevant (inferred from query or assistant response)
 
-            3. **Formatting Change**  
-                (e.g., “Can you reformat and add 2 more {task_type} entries for better presentation?”)
+        ### If `chat_history` is **not empty** (existing session):
+        - Generate 3 **simple follow-up prompts** **exactly 2 lines** that:
+        - Are **actionable, context-aware**, and clearly related to the conversation so far
+        - Encourage **further refinement or expansion** of the previous response
+        - Are **non-generic** and framed using terminology from the assistant's prior answer and user query
+        - Align with **task type**, **audience expectations**, and inferred **product or use case**
 
-            ---
+        ---
 
-            ###  Output Format (Strict)
-            Return the result using this **exact structure**, with **no extra content**:
+        ### Output Format
+        Prompt Title: <Title>
 
+        1. Title: <Title 1>
+        Question: <Prompt 1>
 
-            ### Strict Output Format
-            Return the result in the following **exact** format. Do **not** include any commentary, explanation, or reasoning. Only follow the format below:
-            The Question can be like a question or a prompt.
-            (eg:Can you add 2 more (tasks)? / Add 2 more (tasks))
-            
-            Format :
+        2. Title: <Title 2>
+        Question: <Prompt 2>
 
-            Prompt Title: <Summarized title here>
+        3. Title: <Title 3>
+        Question: <Prompt 3>
 
-            1. Title: <Title 1>
-            Question: <Question 1>
-
-            2. Title: <Title 2>
-            Question: <Question 2>
-
-            3. Title: <Title 3>
-            Question: <Question 3>
-            """     
-
+            """
         
         res_followup = run_marketingMessagesRAGSimple(
             model_selected=model_selected,
@@ -2011,7 +2042,7 @@ def estimate_tokens(text: str) -> int:
 
 def format_conversation(history: list, model_selected: str) -> str:
   
-  maxTokens_dict = {'gpt-4.1': 16000, 'gpt-3.5': 1500, 'gpt-4': 4000, 'finetune': 500, 'gpt-4o': 8500, 'gpt-4o-mini': 16000}
+  maxTokens_dict = {'gpt-4.1': 32000, 'gpt-3.5': 1500, 'gpt-4': 4000, 'finetune': 500, 'gpt-4o': 8500, 'gpt-4o-mini': 16000}
 
   result = ""
   conversation_history = []
