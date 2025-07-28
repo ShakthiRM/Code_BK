@@ -939,16 +939,16 @@ def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
 def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
 
     try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
         req_json = req.get_json()
         parameters = req_json["parameters"]
         
-        user_email = parameters.get('user_email')
-        share_session_id = parameters.get('share_session_id')
-        chat_session_id = parameters.get('chat_session_id')
-        row_key = parameters.get('row_key')
-
-        conn = get_sql_connection()
-        cursor = conn.cursor()
+        user_email = parameters['user_email']
+        share_session_id = parameters['share_session_id']
+        chat_session_id = parameters['chat_session_id']
+        row_key = parameters['row_key']
 
         insert_query = """
             WITH NumberedResults AS (  
@@ -981,16 +981,40 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
             status_code=200
         )
 
-    except Exception as e:
-        logging.exception(f"Error in share_session_id_mapping - {e}")
-
-        if 'cursor' in locals() and cursor:
-            cursor.close()
-        if 'conn' in locals() and conn:
-            conn.close()
-
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {str(e)}")
         return func.HttpResponse(
-            json.dumps({"error": "Failed to map share session ID.", "details": str(e)}))
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except KeyError as e:
+        logging.error(f"Missing parameter in request: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": f"Missing required parameter in request: {str(e)}"}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in main function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for share_session_id_mapping function.")
 
 @app.function_name(name="share_session_history")
 @app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
