@@ -945,20 +945,33 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
         user_email = parameters.get('user_email')
         share_session_id = parameters.get('share_session_id')
         chat_session_id = parameters.get('chat_session_id')
+        row_key = parameters.get('row_key')
 
         conn = get_sql_connection()
         cursor = conn.cursor()
 
         insert_query = """
+            WITH NumberedResults AS (  
+                SELECT   
+                    ChatSessionID,   
+                    RowKey,   
+                    ? as ShareSessionID,
+                    user_email,  
+                    ROW_NUMBER() OVER (ORDER BY start_time ASC) as RowNum  
+                FROM GAI_Responses  
+                WHERE ChatSessionID = ? 
+                AND user_email = ?
+            )  
+
             INSERT INTO ShareChatSessionMapping (
             ChatSessionID, RowKey, ShareSessionID, user_email
             )
-            SELECT ChatSessionID, RowKey, ?, user_email
-            FROM GAI_Responses
-            WHERE ChatSessionID = ? AND user_email = ?
+            SELECT ChatSessionID, RowKey, ShareSessionID, user_email 
+            FROM NumberedResults  
+            WHERE RowNum <= (SELECT RowNum FROM NumberedResults WHERE RowKey = ?)  
             """
         cursor.execute(insert_query, (
-            share_session_id, chat_session_id, user_email
+            share_session_id, chat_session_id, user_email, row_key
         ))
         conn.commit()
 
@@ -1006,7 +1019,7 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             "reply_unformatted",
             "status",
             "tasks",
-            "task_type"
+            "task_type",
             "audience_row_key"
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -1157,10 +1170,10 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         update_query_1 = """
         UPDATE GAI_Responses
         SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?
-        WHERE ChatSessionID = ?
+        WHERE RowKey = ?
         """
         cursor.execute(update_query_1, (
-            response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations, chat_session_id
+            response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations, row_key
         ))
         conn.commit()
 
@@ -1312,10 +1325,10 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         update_query_2 = """
         UPDATE GAI_Responses
         SET reply_formatted = ?, end_time = ?, status = 'DONE'
-        WHERE ChatSessionID = ?
+        WHERE RowKey = ?
         """
         cursor.execute(update_query_2, (
-            res_format_reply, datetime.datetime.now(datetime.timezone.utc), chat_session_id
+            res_format_reply, datetime.datetime.now(datetime.timezone.utc), row_key
         ))
         conn.commit()
 
@@ -1324,13 +1337,13 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?
-            WHERE ChatSessionID = ?
+            WHERE RowKey = ?
             """
         cursor.execute(update_query_3, (
             followup_questions[0]["title"], followup_questions[0]["Question"],
             followup_questions[1]["title"], followup_questions[1]["Question"],
             followup_questions[2]["title"], followup_questions[2]["Question"],
-            chat_session_id
+            row_key
         ))
         conn.commit()
 
