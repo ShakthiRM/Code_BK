@@ -315,9 +315,16 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
   
     try:
         user_email = req.params.get("user_email", "").strip().lower()
-        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com","kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com","jderome@microsoft.com"]
         conn = get_sql_connection()
         cursor = conn.cursor()
+
+        # Step 1: Query allowed emails
+        sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
+        cursor.execute(sql_query_allowed_emails)
+        rows_allowed_emails = cursor.fetchall()
+
+        allowed_emails = [row[0] for row in rows_allowed_emails]
+        allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
 
         # Step 2: Query PromptTable
         sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
@@ -369,9 +376,16 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
  
     try:
         user_email = req.params.get("user_email", "").strip().lower()
-        allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
         conn = get_sql_connection()
         cursor = conn.cursor()
+
+        # Step 1: Query allowed emails
+        sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
+        cursor.execute(sql_query_allowed_emails)
+        rows_allowed_emails = cursor.fetchall()
+
+        allowed_emails = [row[0] for row in rows_allowed_emails]
+        allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
 
         # Define the columns you need. It's better to select specific columns
         # rather than SELECT * for performance and clarity.
