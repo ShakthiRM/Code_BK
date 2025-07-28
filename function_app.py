@@ -547,7 +547,8 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "reply_unformatted",
             "status",
             "tasks",
-            "task_type"
+            "task_type",
+            "audience_row_key"
 
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -562,40 +563,19 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         column_names = [column[0] for column in cursor.description]
         first_row_dict = dict(zip(column_names, rows[0]))
 
-        # Convert fetched rows to a list of dictionaries
-        #input_data_from_sql = [dict(zip(column_names, row)) for row in rows]
-        #df = pd.DataFrame(input_data_from_sql)
-        #df_filtered = df.loc[((df['user_email'] == user_email))]
-        #df_sorted = df_filtered.sort_values(by=['start_time'], ascending=[False])
-        #output_dict = df_sorted.to_dict(orient='records')
-
-        # input_data_from_sql = [
-        #         {
-        #             "row_key": row[0],
-        #             "start_time": row[1],
-        #             "audience_selected": row[2],
-        #             "query": row[3],
-        #             "reply": row[4],
-        #             "reply_unformatted": row[5],
-        #             "status": row[6],
-        #             "tasks": row[7],
-        #             "task_type": row[8]
-        #         }
-        #         for row in rows
-        #     ]
-        # output_str = json.dumps(input_data_from_sql, ensure_ascii=False)  # use ensure_ascii here
-        audience_row_key = first_row_dict["RowKey"]
+        
+        audience_row_key = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
         tasks = first_row_dict["tasks"]
         # Construct chat_history list
         chat_history = [
             {
-                "row_key": first_row_dict["RowKey"],
-                "start_time": first_row_dict["start_time"],
-                "query": first_row_dict["query"],
-                "reply": first_row_dict["reply_formatted"],
-                "reply_unformatted": first_row_dict["reply_unformatted"]
+                "row_key": row_dict["RowKey"],
+                "start_time": row_dict["start_time"],
+                "query": row_dict["query"],
+                "reply": row_dict["reply_formatted"],
+                "reply_unformatted": row_dict["reply_unformatted"]
             }
             for row in rows
             for row_dict in [dict(zip(column_names, row))] 

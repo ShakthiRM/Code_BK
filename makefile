@@ -1,7 +1,7 @@
 # Variables  
 REPO_NAME=gai-audience-assistant-azfunc
 ACR_NAME=commercialdmsacr.azurecr.io
-VERSION_TAG=v10.13.0
+VERSION_TAG=v10.13.4
 ACR_VERSION=$(ACR_NAME)/$(REPO_NAME):$(VERSION_TAG)
   
 # Build the Docker image  
@@ -19,7 +19,7 @@ login:
   
 # Push the Docker image to Azure Container Registry  
 push:  
-	sudo docker push $(ACR_VERSION)  
+	docker push $(ACR_VERSION)  
   
 # Update the Azure Functions deployment  
 update:  
