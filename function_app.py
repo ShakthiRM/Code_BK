@@ -792,7 +792,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
         """
         # Construct email message
         message = {
-            "senderAddress": "DoNotReply@mail.ama.microsoft.com",
+            "senderAddress": "notifications@mail.ama.microsoft.com",
             "recipients": {
                 "to": [{"address": user_email}]
             },
