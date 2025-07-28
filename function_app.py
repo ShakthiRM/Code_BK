@@ -934,6 +934,164 @@ def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
         logging.error(f"Error uploading to blob storage: {str(e)}")
         return False
     
+@app.function_name(name="share_session_id_mapping")
+@app.route(route="share_session_id_mapping", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
+def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json["parameters"]
+        
+        user_email = parameters.get('user_email')
+        share_session_id = parameters.get('share_session_id')
+        chat_session_id = parameters.get('chat_session_id')
+
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        insert_query = """
+            INSERT INTO ShareChatSessionMapping (
+            ChatSessionID, RowKey, ShareSessionID, user_email
+            )
+            SELECT ChatSessionID, RowKey, ?, user_email
+            FROM GAI_Responses
+            WHERE ChatSessionID = ? AND user_email = ?
+            """
+        cursor.execute(insert_query, (
+            share_session_id, chat_session_id, user_email
+        ))
+        conn.commit()
+
+        return func.HttpResponse(
+            json.dumps({"status": "success", "message": f"Share session ID {share_session_id} mapped to chat session ID {chat_session_id} for user {user_email}."}),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as e:
+        logging.exception(f"Error in share_session_id_mapping - {e}")
+
+        if 'cursor' in locals() and cursor:
+            cursor.close()
+        if 'conn' in locals() and conn:
+            conn.close()
+
+        return func.HttpResponse(
+            json.dumps({"error": "Failed to map share session ID.", "details": str(e)}))
+
+@app.function_name(name="share_session_history")
+@app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+
+    try:
+        share_session_id = req.params.get("share_session_id")
+
+        if not share_session_id:
+            return func.HttpResponse(
+                json.dumps({"error": "share_session_id is required in the request parameters."}),
+                mimetype="application/json",
+                status_code=400
+            )
+
+        # Step 1: Connect to Azure SQL Database
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        columns_to_fetch = [
+            "RowKey",
+            "start_time",
+            "audience_selected",
+            "query",
+            "reply_formatted",
+            "reply_unformatted",
+            "status",
+            "tasks",
+            "task_type"
+            "audience_row_key"
+        ]
+        columns_str = ", ".join(columns_to_fetch)
+
+        # Use parameterized query to prevent SQL injection for user_email
+        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE RowKey IN (SELECT RowKey FROM ShareChatSessionMapping WHERE ShareSessionID = ?) ORDER BY start_time ASC"
+        
+        logging.info(f"Executing SQL query on GAI_Responses for share_session_id: {share_session_id}")
+        cursor.execute(sql_query, share_session_id)
+        
+        rows = cursor.fetchall()
+        column_names = [column[0] for column in cursor.description]
+        first_row_dict = dict(zip(column_names, rows[0]))
+
+        audience_row_key = first_row_dict["audience_row_key"]
+        task_type = first_row_dict["task_type"]
+        audience_selected = first_row_dict["audience_selected"]
+        tasks = first_row_dict["tasks"]
+        # Construct chat_history list
+        chat_history = [
+            {
+                "row_key": row_dict["RowKey"],
+                "start_time": row_dict["start_time"],
+                "query": row_dict["query"],
+                "reply": row_dict["reply_formatted"],
+                "reply_unformatted": row_dict["reply_unformatted"]
+            }
+            for row in rows
+            for row_dict in [dict(zip(column_names, row))] 
+        ]
+
+        # Final output structure
+        final_output = {
+            "audience_row_key": audience_row_key,
+            "task_type": task_type,
+            "audience_selected": audience_selected,
+            "tasks": tasks,
+            "chat_history": chat_history
+        }
+
+        output_str = json.dumps(final_output, ensure_ascii=False)
+
+        logging.info("Successfully processed and generated share session history output.")
+        logging.debug(f"Output JSON (first 500 chars): {output_str[:500]}...")
+
+        return func.HttpResponse(
+            output_str,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except KeyError as e:
+        logging.error(f"Missing parameter in request: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": f"Missing required parameter in request: {e}"}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in main function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for share session history function.")
 
 
 @app.function_name(name="promptflow")
