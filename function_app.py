@@ -326,7 +326,11 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         allowed_emails = [row[0] for row in rows_allowed_emails]
         allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
 
-        # Step 2: Query PromptTable
+        # Step 1: Fetch allowed emails from UserAccessEmail table
+        cursor.execute("SELECT user_email FROM UserAccessEmail")
+        allowed_email_rows = cursor.fetchall()
+        allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
+        #allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com","kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com","jderome@microsoft.com"]
         sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
@@ -387,9 +391,12 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         allowed_emails = [row[0] for row in rows_allowed_emails]
         allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
 
-        # Define the columns you need. It's better to select specific columns
-        # rather than SELECT * for performance and clarity.
-        # Ensure 'Audience_Description' and 'audienceOrder' are present in your table.
+        # Step 1: Fetch allowed emails from UserAccessEmail table
+        cursor.execute("SELECT user_email FROM UserAccessEmail")
+        allowed_email_rows = cursor.fetchall()
+        allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
+        #allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
+
         columns_to_fetch = [
             "AudienceType",
             "CustomerType",
@@ -544,7 +551,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 
         if not user_email:
             return func.HttpResponse(
-                json.dumps({"error": "User email (derived from user_name) is required in the request parameters."}),
+                json.dumps({"error": "User email  is required in the request parameters."}),
                 mimetype="application/json",
                 status_code=400
             )
@@ -1226,8 +1233,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         You are a task-specific assistant that generates **high-quality, actionable follow-up prompts** and a **concise prompt title** based on a user’s query and the assistant's previous response.
 
-        ChatSessionStatus: {"New" if is_new_session else "Existing"}
-
         ---
 
         ### Inputs
@@ -1250,26 +1255,16 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         ### Follow-up Rules
          
-        Based on whether the conversation is new or ongoing, your output format and logic must change:
-
-        ### If `chat_history` is empty (new session):
-        - Generate 3 **simple follow-up prompts ** **exactly 2 lines** based on:
-        1. **Rewriting** — Rewrite the assistant response to improve clarity, accuracy, or impact.
-        2. **Tone Adjustment** — Change tone to match expectations of "{audience_selected}".
-        3. **Formatting / Expansion** — Add 2 more {task_type}
-
-        Each follow-up must:
+          Generate 3 **simple follow-up prompts** **exactly 2 lines** that:
+           Each follow-up must:
+        - Align with **task type**, **audience expectations**, and inferred **product or use case**
         - Be relevant to "{task_type}"
         - Reflect the language style or tone preferred by "{audience_selected}"
         - Mention the **product context** if relevant (inferred from query or assistant response)
-
-        ### If `chat_history` is **not empty** (existing session):
-        - Generate 3 **simple follow-up prompts** **exactly 2 lines** that:
         - Are **actionable, context-aware**, and clearly related to the conversation so far
         - Encourage **further refinement or expansion** of the previous response
         - Are **non-generic** and framed using terminology from the assistant's prior answer and user query
-        - Align with **task type**, **audience expectations**, and inferred **product or use case**
-
+    
         ---
 
         ### Output Format
