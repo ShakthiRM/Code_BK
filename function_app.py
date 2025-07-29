@@ -322,15 +322,14 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
-
         allowed_emails = [row[0] for row in rows_allowed_emails]
-        allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
+        #allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
 
-        # Step 1: Fetch allowed emails from UserAccessEmail table
-        cursor.execute("SELECT user_email FROM UserAccessEmail")
-        allowed_email_rows = cursor.fetchall()
-        allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
+        #allowed_email_rows = cursor.fetchall()
+        #allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
         #allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com","kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com","jderome@microsoft.com"]
+        
+        
         sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
@@ -389,12 +388,12 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         rows_allowed_emails = cursor.fetchall()
 
         allowed_emails = [row[0] for row in rows_allowed_emails]
-        allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
+        #allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
 
         # Step 1: Fetch allowed emails from UserAccessEmail table
-        cursor.execute("SELECT user_email FROM UserAccessEmail")
-        allowed_email_rows = cursor.fetchall()
-        allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
+        #cursor.execute("SELECT user_email FROM UserAccessEmail")
+        #allowed_email_rows = cursor.fetchall()
+        #allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
         #allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
 
         columns_to_fetch = [
