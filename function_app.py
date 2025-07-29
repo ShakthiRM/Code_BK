@@ -1178,6 +1178,22 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     retriever_type = "MarketingMessageSimplify"
 
     try:
+
+        required_fields = [
+        "row_key", "query", "audience_row_key",
+        "user_email", "user_name", "task_type", "audience_selected", "tasks"
+        ]
+
+        missing_fields = [field for field in required_fields if not activity.get(field)]
+
+        if missing_fields:
+            error_message = f"Missing required field(s): {', '.join(missing_fields)}"
+            logging.error(error_message)
+            return func.HttpResponse(
+                json.dumps({"error": error_message}),
+                mimetype="application/json",
+                status_code=400
+            )
         conn = get_sql_connection()
         cursor = conn.cursor()
 
