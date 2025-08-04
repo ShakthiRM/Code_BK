@@ -162,153 +162,6 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
              status_code=200
         )
     
-
-####old Azure table
-app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
-
-@app.function_name(name="PersonaListGet")
-@app.route(route="PersonaListGet", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def persona_list(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info('Python HTTP trigger function processed a request.')
-
-    try:
-        # Parse request JSON
-        req_json = req.get_json()
-        parameters = req_json["parameters"]
-        user_name = parameters['user_name']
-        audience_type = parameters['audience_type']
-        subaudience = parameters['subaudience']
-        logging.info(f"Subaudience: {subaudience}")
-
-        # Connect to Azure Table Storage using SDK
-
-        
-
-        account_url = "https://capdevdmssecurestorage.table.core.windows.net/"
-        table_name = "PersonaList"
-        azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
-        credential = DefaultAzureCredential().credentials[azure_credential_identifier]
-        #credential = DefaultAzureCredential()
-        table_service_client = TableServiceClient(endpoint=account_url, credential=credential)
-        table_client = table_service_client.get_table_client(table_name="PersonaList")
-
-
-        #connection_str = os.environ["AzureWebJobsStorage"]
-        #table_service = TableServiceClient.from_connection_string(conn_str=connection_str)
-        #table_client = table_service.get_table_client(table_name="PersonaList")
-
-        # Read all table entities
-        entities = table_client.list_entities()
-        input_json = [dict(entity) for entity in entities]
-
-        # Convert to DataFrame
-        df = pd.DataFrame(input_json)
-
-        # Filter logic
-        df_filtered = df.loc[
-            ((df['CreatedBy'] == 'All') | (df['CreatedBy'] == user_name)) &
-            (df['AudienceType'] == audience_type) &
-            (df['SubAudience'] == subaudience)
-        ]
-
-        # Sort
-        df_sorted = df_filtered.sort_values(by=['CustomPersona', 'CustomerType'], ascending=[True, True])
-        output_dict = df_sorted.to_dict(orient='records')
-        output_str = json.dumps(output_dict)
-
-        return func.HttpResponse(output_str, mimetype="application/json")
-
-    except Exception as e:
-        logging.exception("Exception occurred")
-        return func.HttpResponse("Failure", status_code=500)
-
-
-####old azure table
-@app.function_name(name="AudienceLoad")
-@app.route(route="AudienceLoad", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
-def audience_load(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info('Processing AudienceList - unfiltered request.')
-
-    try:
-        account_url = "https://capdevdmssecurestorage.table.core.windows.net/"  
-        table_name = "PersonaListGet"
-        azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
-        credential = DefaultAzureCredential().credentials[azure_credential_identifier]
-        table_service_client = TableServiceClient(endpoint=account_url, credential=credential)
-        table_client = table_service_client.get_table_client(table_name=table_name)
-        entities = table_client.list_entities()
-        data = [dict(entity) for entity in entities]
-        df = pd.DataFrame(data)
-        df = df.dropna(subset=["AudienceType", "CustomerType"])
-        allowed_combinations = {
-            "AI Sentiment": ["AI Optimist", "AI Neutral", "AI Pessimist"],
-            "BDM": ["BDM"],
-            "Developers": ["Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV Developer"],
-            "Gaming": ["General Gamers", "Xbox Gamers"],
-            "ITDM": ["ITDM"],
-            "iWorker":["iWorker"],
-            "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
-            "Policy Insiders": ["EU Total", "US Democrat", "US Republican", "US Total"],
-            "Security Decision Maker": ["Security Decision Maker", "CISO", "C - 1", "Other C-Suite", "Risk and Privacy DM"],
-            "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
-            "Windows Replacers": ["Overall", "Prosumers", "Gamers", "Creators"]
-        }
-        filter_mask = df.apply(
-            lambda row: (
-        (
-            row["AudienceType"] == "SMB"
-            and row["CustomerType"] in allowed_combinations.get("SMB", [])
-            and row.get("SubAudience", "") == "Overall"
-        )
-        or (
-            row["AudienceType"] == "BDM"
-            and row.get("SubAudience", "") == "Overall"
-        )
-
-        or (
-            row["AudienceType"] in allowed_combinations
-            and row["CustomerType"] in allowed_combinations[row["AudienceType"]]
-           and row["AudienceType"] not in ["SMB", "BDM"]
-        )
-    ),
-
-            axis=1
-        )
-        df = df[filter_mask]
-        grouped_output = []
-        for audience_type, group in df.groupby("AudienceType"):
-            subaudiences = []
-            for _, row in group.iterrows():
-                subaudiences.append({
-                    "id": row.get("RowKey", ""),
-                    "title": row.get("CustomerType", ""),
-                    "description": row.get("Audience_Description", ""),
-                    "order":row.get("audienceOrder","")
-                })
-
-            audience_obj = {
-                "id": audience_type.lower().replace(" ", "-"),
-                "title": audience_type,
-                "description": group["Audience_Description"].iloc[0] if "Audience_Description" in group.columns else "",
-                "subAudiences": subaudiences
-            }
-            grouped_output.append(audience_obj)
-        return func.HttpResponse(
-            json.dumps(grouped_output, ensure_ascii=False),
-            mimetype="application/json",
-            status_code=200
-        )
-
-    except Exception as e:
-        logging.exception("Exception occurred while processing FilteredPersonaList")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
-
-    
-####New SQL Table
 @app.function_name(name="FetchPrompts")
 @app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
@@ -322,14 +175,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
-        allowed_emails = [row[0] for row in rows_allowed_emails]
-        #allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
-
-        #allowed_email_rows = cursor.fetchall()
-        #allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
-        #allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com","kyle.tarpley@microsoft.com","kawey@microsoft.com","rograv@microsoft.com","jderome@microsoft.com"]
-        
-        
+        allowed_emails = [row[0] for row in rows_allowed_emails]       
         sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
@@ -388,14 +234,6 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         rows_allowed_emails = cursor.fetchall()
 
         allowed_emails = [row[0] for row in rows_allowed_emails]
-        #allowed_emails.extend(["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]) #hardcoded emails for testing
-
-        # Step 1: Fetch allowed emails from UserAccessEmail table
-        #cursor.execute("SELECT user_email FROM UserAccessEmail")
-        #allowed_email_rows = cursor.fetchall()
-        #allowed_emails = [row[0].strip().lower() for row in allowed_email_rows]
-        #allowed_emails = ["v-mkarthika@microsoft.com","v-sabirami@microsoft.com","ropate@microsoft.com","Romani.Patel@microsoft.com","v-senallappa@microsoft.com","v-vivekkumsi@microsoft.com","v-pgatiyala@microsoft.com"]
-
         columns_to_fetch = [
             "AudienceType",
             "CustomerType",
@@ -405,28 +243,16 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "audienceOrder"
         ]
         columns_str = ", ".join(columns_to_fetch)
-
-        # Step 2: Query your audience details table
         query = f"SELECT {columns_str} FROM PersonaListGet"
         logging.info(f"Executing SQL query: {query}")
         cursor.execute(query)
-
-        # Fetch all rows and column names
         rows = cursor.fetchall()
         column_names = [column[0] for column in cursor.description]
-
-        # Convert fetched rows to a list of dictionaries
         data = [dict(zip(column_names, row)) for row in rows]
         logging.info(f"Fetched {len(data)} rows from PersonaListGet")
-
-        # --- 3. Your Existing Pandas Logic ---
         df = pd.DataFrame(data)
-
-        # Ensure that 'SubAudience' column exists to prevent KeyError in .get() calls
         if 'SubAudience' not in df.columns:
-            df['SubAudience'] = "" # Add it with empty strings if missing
-
-        # Ensure that 'Audience_Description' and 'audienceOrder' exist to prevent KeyError
+            df['SubAudience'] = ""
         if 'Audience_Description' not in df.columns:
             df['Audience_Description'] = ""
         if 'audienceOrder' not in df.columns:
@@ -476,7 +302,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
                     
             if audience_type == "Policy Insiders" and user_email not in allowed_emails:
                 logging.info(f"Audience 'Pol' skipped for email: {user_email}")
-                continue  # skip this audience group
+                continue 
 
             subaudiences = []
             if "audienceOrder" in group.columns:
@@ -485,7 +311,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
                     group_sorted = group.sort_values(by="audienceOrder", ascending=True)
                 except Exception as e:
                     logging.warning(f"Could not convert 'audienceOrder' to numeric for sorting: {e}")
-                    group_sorted = group # Fallback to unsorted if conversion fails
+                    group_sorted = group 
             else:
                 group_sorted = group
             
@@ -497,7 +323,6 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
                     "order": row.get("audienceOrder", "")
                 })
 
-            # Get description for the main audience_obj, defaulting if not found
             audience_description = group["Audience_Description"].iloc[0] if "Audience_Description" in group.columns and not group["Audience_Description"].empty else ""
             
             audience_obj = {
@@ -517,16 +342,13 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     except Exception as e:
-        # This will catch both database errors (re-raised by get_sql_connection)
-        # and other processing errors
-        logging.exception("An error occurred in get_audience_details:") # logs traceback
+        logging.exception("An error occurred in get_audience_details:")
         return func.HttpResponse(
             json.dumps({"error": "Failed to retrieve or process audience details.", "details": str(e)}),
             mimetype="application/json",
             status_code=500
         )
     finally:
-        # Ensure that the cursor and connection are closed in all cases
         if cursor:
             cursor.close()
         if conn:
@@ -554,8 +376,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json",
                 status_code=400
             )
-
-        # Step 1: Connect to Azure SQL Database
         conn = get_sql_connection()
         cursor = conn.cursor()
         columns_to_fetch = [
@@ -572,8 +392,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 
         ]
         columns_str = ", ".join(columns_to_fetch)
-
-        # Use parameterized query to prevent SQL injection for user_email
         sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
         
         logging.info(f"Executing SQL query on GAI_Responses for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
@@ -588,7 +406,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
         tasks = first_row_dict["tasks"]
-        # Construct chat_history list
         chat_history = [
             {
                 "row_key": row_dict["RowKey"],
@@ -600,8 +417,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             for row in rows
             for row_dict in [dict(zip(column_names, row))] 
         ]
-
-        # Final output structure
         final_output = {
             "audience_row_key": audience_row_key,
             "task_type": task_type,
@@ -738,12 +553,8 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
                 "Missing 'RowKey' or 'Feedback' in request.",
                 status_code=400
             )
-
-        # Connect to Azure SQL
         conn = get_sql_connection()
         cursor = conn.cursor()
-
-        # Check if record exists
         query = "SELECT COUNT(*) FROM GAI_Responses WHERE RowKey = ? And  ChatSessionID =?"
         cursor.execute(query, (row_key,chat_session_id))
         row_exists = cursor.fetchone()[0]
@@ -755,8 +566,6 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
                 f"No record found with RowKey = {row_key} or ChatSessionID ={chat_session_id}",
                 status_code=404
             )
-
-        # Update the feedback column
         update_query = "UPDATE GAI_Responses SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
         cursor.execute(update_query, (feedback, row_key, chat_session_id ))
         conn.commit()
@@ -810,7 +619,6 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
         AI Messaging Assistant Team. 
         <div style="font-family: 'Segoe UI', sans-serif; font-size: 10pt;">
         """
-        # Construct email message
         message = {
             "senderAddress": "notifications@mail.ama.microsoft.com",
             "recipients": {
@@ -841,20 +649,16 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
         )
     
 
-
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
 def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
     try:
-        # Get user email from query string
         user_email = req.params.get("user_email")
         if not user_email:
             return func.HttpResponse(
                 "Missing required query parameter: user_email",
                 status_code=400
             )
-
-        # Connect to SQL
         conn = get_sql_connection()
         cursor = conn.cursor()
 
@@ -864,8 +668,6 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
             "TimeDate"
         ]
         columns_str = ", ".join(columns_to_fetch)
-
-        # Query to fetch titles for given user
         query = f"""
             SELECT {columns_str}
             FROM PromptHistoryTitle
@@ -882,11 +684,8 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=404,
                 mimetype="application/json"
             )
+        #columns = [column[0] for column in cursor.description]
 
-
-        columns = [column[0] for column in cursor.description]
-
-        # Convert result to JSON
         result = [
             {
                 "chat_session_id": row[0],
@@ -897,7 +696,7 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         ]
 
         return func.HttpResponse(
-            json.dumps(result, default=str),  # default=str for datetime serialization
+            json.dumps(result, default=str), 
             mimetype="application/json",
             status_code=200
         )
@@ -913,22 +712,17 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
 def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
     """Upload chat responses to blob storage in plain text format with fixed filenames"""
     try:
-        # Create blob storage client with DefaultAzureCredential
         account_url = "https://capdevdmssecurestorage.blob.core.windows.net" 
         credential = DefaultAzureCredential()
         blob_service_client = BlobServiceClient(account_url, credential=credential)
 
         container_name = "chat-responses"
-
-        # Create container if it doesn't exist
         try:
             container_client = blob_service_client.create_container(container_name)
             logging.info(f"Container {container_name} created successfully")
         except ResourceExistsError:
             container_client = blob_service_client.get_container_client(container_name)
             logging.info(f"Container {container_name} already exists")
-
-        # Upload raw reply
         raw_blob_name = f"{chat_key}/reply_unformatted.txt"
         raw_blob_client = blob_service_client.get_blob_client(container=container_name, blob=raw_blob_name)
         raw_blob_client.upload_blob(
@@ -937,8 +731,6 @@ def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
             content_settings=ContentSettings(content_type="text/plain; charset=utf-8")
         )
         logging.info(f"Raw reply uploaded to {raw_blob_name}")
-
-        # Upload formatted reply
         formatted_blob_name = f"{chat_key}/reply_formatted.txt"
         formatted_blob_client = blob_service_client.get_blob_client(container=container_name, blob=formatted_blob_name)
         formatted_blob_client.upload_blob(
@@ -1050,8 +842,6 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json",
                 status_code=400
             )
-
-        # Step 1: Connect to Azure SQL Database
         conn = get_sql_connection()
         cursor = conn.cursor()
         columns_to_fetch = [
@@ -1067,8 +857,6 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             "audience_row_key"
         ]
         columns_str = ", ".join(columns_to_fetch)
-
-        # Use parameterized query to prevent SQL injection for user_email
         sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE RowKey IN (SELECT RowKey FROM ShareChatSessionMapping WHERE ShareSessionID = ?) ORDER BY start_time ASC"
         
         logging.info(f"Executing SQL query on GAI_Responses for share_session_id: {share_session_id}")
@@ -1082,7 +870,6 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
         tasks = first_row_dict["tasks"]
-        # Construct chat_history list
         chat_history = [
             {
                 "row_key": row_dict["RowKey"],
@@ -1094,8 +881,6 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             for row in rows
             for row_dict in [dict(zip(column_names, row))] 
         ]
-
-        # Final output structure
         final_output = {
             "audience_row_key": audience_row_key,
             "task_type": task_type,
@@ -1200,7 +985,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
         starttime=datetime.datetime.now(datetime.timezone.utc)
-        # Step 1: Insert initial metadata
         insert_query = """
             INSERT INTO GAI_Responses (
             Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
@@ -1225,8 +1009,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=prompt_version,
         )
         response_unformatted = res_llm_response["reply"]
-
-        # Step 3: Update with unformatted reply
         update_query_1 = """
         UPDATE GAI_Responses
         SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?
@@ -1236,8 +1018,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations, row_key
         ))
         conn.commit()
-
-        # Step 4: Format reply and update again
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
         endtime=datetime.datetime.now(datetime.timezone.utc)
 
@@ -1305,16 +1085,12 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=prompt_version,
             )
         print("GPT followup response:\n", res_followup)
-        
-
         res_followup_str = res_followup.get("reply", "")
 
-# Initialize variables
         generated_title = ""
         followup_questions = []
 
         try:
-            # Extract Prompt Title
             title_match = re.search(r"(?:Prompt Title:)?\s*(.*?)\n+1\.\s*Title:", res_followup_str, re.DOTALL)
             if title_match:
                 generated_title = title_match.group(1).strip() if title_match else ""
@@ -1325,7 +1101,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             generated_title = ""
 
         try:
-            # Extract Follow-Up Questions using regex
             pattern = r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\n\d+\.|$)"
             matches = re.findall(pattern, res_followup_str, re.DOTALL)
 
@@ -1337,38 +1112,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         except Exception as e:
             print(f"Error extracting follow-up questions: {e}")
             followup_questions = []
-
-        # Ensure exactly 3 follow-up entries (fill with blanks if needed)
         while len(followup_questions) < 3:
             followup_questions.append({"title": "", "Question": ""})
-
-
-# Extract follow-up questions from response
-       ##lineofcode ##followup_text = res_followup.get("reply", "")
-#         followup_qs = []
-#         for line in followup_questions.split('\n'):
-#             if line.strip() and any(line.strip().startswith(f"{i}.") for i in range(1, 4)):
-#                 followup_qs.append(line.strip().split(":", 1)[1].strip() if ":" in line else line.strip())
-
-# # Ensure 3 slots even if model returns fewer
-#         while len(followup_qs) < 3:
-#             followup_qs.append("")
-
-        #followup_questions = []
-
-        ##lineofcode
-        # question_blocks = re.findall(r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\d+\.|$)", followup_text, re.DOTALL)
-        # followup_questions = []
-        # for title, question in question_blocks:
-        #     followup_questions.append({
-        #         "title": title.strip(),
-        #         "Question": question.strip()
-        #     })
-
-        # # Ensure 3 follow-up entries
-        # while len(followup_questions) < 3:
-        #     followup_questions.append({"title": "", "Question": ""})
-
 
         update_query_2 = """
         UPDATE GAI_Responses
@@ -1394,36 +1139,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             row_key
         ))
         conn.commit()
-
-
-#         generated_title = generate_prompt_title_llm(
-#             query=query,
-#             response_text=response_unformatted,
-#             model_selected=model_selected,
-#             audience_row_key=audience_row_key
-# )
-        ###lineofcode
-        # title_prompt = f"""
-        #     Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic:
-
-        #     Conversation :{chat_history}
-
-        #     Return only the title without any prefix or formatting.
-        #     """
-
-        # res_title = run_marketingMessagesRAGSimple(
-        #         model_selected=model_selected,
-        #         audience_row_key=audience_row_key,
-        #         query=title_prompt,
-        #         conversation=chat_history,
-        #         no_of_iterations=1
-        #     )
-
-        # generated_title = res_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
-
-        #generated_title = generated_title.get("reply", "").strip().replace("\n", "").replace("\"", "").strip()
-
-        # Step X: Insert or update PromptTile table
         upsert_prompttile = """
         MERGE PromptHistoryTitle AS target
         USING (SELECT ? AS ChatSessionID) AS source
@@ -1440,13 +1155,12 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         current_timestamp = datetime.datetime.now(datetime.timezone.utc)
         cursor.execute(upsert_prompttile, (
-            chat_session_id, user_email, generated_title, current_timestamp,  # For UPDATE
-            chat_session_id, user_email, generated_title, current_timestamp   # For INSERT
+            chat_session_id, user_email, generated_title, current_timestamp,  
+            chat_session_id, user_email, generated_title, current_timestamp   
         ))
         conn.commit()
         logging.info(f"Title generated and upserted to PromptTile: {generated_title}")
         
-        # Step 5: Upload to blob storage
         upload_success = upload_to_blob_storage(
             raw_reply=str(response_unformatted),
             formatted_reply=str(res_format_reply),
@@ -1710,16 +1424,6 @@ def get_table_entities(query, params=None):
     connection.close()
     return results
 
-
-# def get_persona_details(persona_row_key):
-#     persona_entities = get_table_entities(table_name="PersonaList", odata_filter=f"RowKey eq '{persona_row_key}'")
-
-#     for i, entity in enumerate(persona_entities):
-#         if i == 0:
-#             curr_persona_entity = entity
-    
-#     return curr_persona_entity
-
 def get_persona_details(persona_row_key):
     query = "SELECT * FROM PersonaListGet WHERE RowKey = ?"
     result = get_table_entities(query, [persona_row_key])
@@ -1728,23 +1432,6 @@ def get_persona_details(persona_row_key):
         return result[0]
     else:
         return None
-
-
-# def get_metadata_filter_cols(index_name, isList=False):
-#     metadata_entities = get_table_entities(table_name="AISearchIndexColumns", odata_filter=f"index eq '{index_name}'")
-    
-#     for i, entity in enumerate(metadata_entities):
-#         if i == 0:
-#             curr_metadata_entity = entity
-    
-#     metadata_entity_formatted = {}
-#     for curr_column in curr_metadata_entity['column'].split(','):
-#         if isList:
-#             metadata_entity_formatted[curr_column.strip()] = [curr_column.strip()]
-#         else:
-#             metadata_entity_formatted[curr_column.strip()] = curr_column.strip()
-    
-#     return metadata_entity_formatted
 
 
 def get_metadata_filter_cols(index_name, isList=False):
