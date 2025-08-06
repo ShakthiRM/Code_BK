@@ -1,5 +1,5 @@
  #sudo docker build --rm -t docker-causal .
-    #sudo docker compose --profile all up
+#sudo docker compose --profile all up
 
 import azure.functions as func
 import logging
@@ -9,10 +9,8 @@ import pandas as pd
 import json
 from typing import List, Dict, Any 
 import os
-from azure.data.tables import TableServiceClient
-from azure.data.tables import TableServiceClient
 from azure.identity import DefaultAzureCredential
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider, ManagedIdentityCredential
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from azure.storage.blob import BlobServiceClient, ContentSettings
 from azure.identity import DefaultAzureCredential
 from azure.core.exceptions import ResourceExistsError
@@ -41,7 +39,6 @@ from llama_index.core.schema import TextNode
 from llama_index.core import get_response_synthesizer
 from llama_index.core import PromptTemplate
 from llama_index.core.response_synthesizers.type import ResponseMode
-from llama_index.core.retrievers import QueryFusionRetriever
 from llama_index.core.query_engine import RetrieverQueryEngine
 import logging
 from typing import Any, Optional, List
@@ -240,7 +237,8 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "SubAudience",
             "RowKey",
             "Audience_Description",
-            "audienceOrder"
+            "audienceOrder",
+            "audience_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
         query = f"SELECT {columns_str} FROM PersonaListGet"
@@ -301,7 +299,6 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         for audience_type, group in df.groupby("AudienceType"):
                     
             if audience_type == "Policy Insiders" and user_email not in allowed_emails:
-                logging.info(f"Audience 'Pol' skipped for email: {user_email}")
                 continue 
 
             subaudiences = []
@@ -324,9 +321,10 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
                 })
 
             audience_description = group["Audience_Description"].iloc[0] if "Audience_Description" in group.columns and not group["Audience_Description"].empty else ""
-            
+            audienceid = group["audience_id"].iloc[0] if "Audience_Description" in group.columns and not group["audience_id"].empty else ""
             audience_obj = {
-                "id": audience_type.lower().replace(" ", "-"),
+                #"id": audience_type.lower().replace(" ", "-"),
+                "id":audienceid,
                 "title": audience_type,
                 "description": audience_description,
                 "subAudiences": subaudiences
@@ -388,7 +386,8 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "status",
             "tasks",
             "task_type",
-            "audience_row_key"
+            "audience_row_key",
+            "audience_id"
 
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -405,6 +404,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         audience_row_key = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
+        audience_id=first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
         chat_history = [
             {
@@ -421,6 +421,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "audience_selected": audience_selected,
+            "audience_id":audience_id,
             "tasks": tasks,
             "chat_history": chat_history
         }
@@ -612,7 +613,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
         <h2 style="color:#1e8449;">Response :</h2>
         <p>{reply_formatted}</p>
 
-        <p> Kindly contact (tentative: ama_support@microsoft.com) for any queries and feedback. </p>
+        <p> Kindly contact <strong> amahelp@microsoft.com </strong> for any queries and feedback. </p>
 
         <br>
         Thanks,<br>
@@ -854,7 +855,8 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             "status",
             "tasks",
             "task_type",
-            "audience_row_key"
+            "audience_row_key",
+            "audience_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE RowKey IN (SELECT RowKey FROM ShareChatSessionMapping WHERE ShareSessionID = ?) ORDER BY start_time ASC"
@@ -869,6 +871,7 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
         audience_row_key = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
+        audience_id=first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
         chat_history = [
             {
@@ -885,6 +888,7 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "audience_selected": audience_selected,
+            "audience_id":audience_id,
             "tasks": tasks,
             "chat_history": chat_history
         }
@@ -961,6 +965,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     prompt_version = int(activity.get("prompt_version", 1))
     MAX_CONVO_LENGTH = 5000
     retriever_type = "MarketingMessageSimplify"
+    audience_id=activity["audience_id"]
 
     try:
 
@@ -989,13 +994,13 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             INSERT INTO GAI_Responses (
             Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
             query, conversation, search_intents, current_msg_intent,
-            start_time, status, feedback, task_type,audience_selected, tasks
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?)
+            start_time, status, feedback, task_type,audience_selected, tasks,audience_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?,?)
             """
         cursor.execute(insert_query, (
             Partitionkey,row_key ,chat_session_id, user_email, model_selected, audience_row_key, 
             query,trimmed_conversation, datetime.datetime.now(datetime.timezone.utc),
-            feedback, task_type, audience_selected, tasks
+            feedback, task_type, audience_selected, tasks,audience_id
         ))
         conn.commit()
 
@@ -1871,47 +1876,68 @@ def clean_markdown(input: str) -> str:
     result += "```"
   return result
 
-def replace_format_reply(text: str):
-    base_style = (
-        "font-family: 'Segoe UI', Calibri, sans-serif; "
-        "font-size: 14px; color: #424242; line-height: 28px; "
-        "border-radius: 16px; padding: 8px 12px; "
-        "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
-    )
-    table_style = (
-        "width: 100%; border-collapse: collapse; margin: 20px 0;"
-    )
-    th_style = (
-        "font-size:14px; padding: 12px; text-align: left; background-color: #e5e5e5;"
-    )
-    td_style = (
-        "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: left; font-size: 14px; color: #424242; "
-    )
-    tr_style = ""
+# def replace_format_reply(text: str):
+#     base_style = (
+#         "font-family: 'Segoe UI', Calibri, sans-serif; "
+#         "font-size: 14px; color: #424242; line-height: 28px; "
+#         "border-radius: 16px; padding: 8px 12px; "
+#         "box-shadow: 0 2px 16px 0 rgba(60,72,88,0.07); "
+#     )
+#     table_style = (
+#         "width: 100%; border-collapse: collapse; margin: 20px 0;"
+#     )
+#     th_style = (
+#         "font-size:14px; padding: 12px; text-align: left; background-color: #e5e5e5;"
+#     )
+#     td_style = (
+#         "border-bottom: 1px solid #e0e7ef; padding: 12px 8px; text-align: left; font-size: 14px; color: #424242; "
+#     )
+#     tr_style = ""
     
+#     output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+    
+#     output = output.replace('<table>', f'<table style=\"{table_style}\">') \
+#         .replace('<tr>', f'<tr style=\"{tr_style}\">') \
+#         .replace('<th>', f'<th style=\"{th_style}\">') \
+#         .replace('<td>', f'<td style=\"{td_style}\">')
+    
+#     output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:14px; color:#424242; line-height:28px;">')
+    
+#     for h in range(1, 7):
+#         output = output.replace(
+#             f'<h{h}>',
+#             f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
+#         )
+   
+#     output = output.replace('<ul>', '<ul style=\"margin: 0 0 12px 24px; padding: 0;\">')
+#     output = output.replace('<ol>', '<ol style=\"margin: 0 0 12px 24px; padding: 0;\">')
+#     output = output.replace('<li>', '<li style=\"margin-bottom: 6px;\">')
+    
+#     output = f'<div style=\"{base_style}\">{output}</div>'
+#     return output
+
+def replace_format_reply(text: str):
+    # Remove all inline styles, use semantic classes instead
     output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
     
-    output = output.replace('<table>', f'<table style=\"{table_style}\">') \
-        .replace('<tr>', f'<tr style=\"{tr_style}\">') \
-        .replace('<th>', f'<th style=\"{th_style}\">') \
-        .replace('<td>', f'<td style=\"{td_style}\">')
+    # Apply semantic CSS classes instead of inline styles
+    output = output.replace('<table>', '<table class="bot-response-table">') \
+        .replace('<tr>', '<tr class="bot-response-row">') \
+        .replace('<th>', '<th class="bot-response-header">') \
+        .replace('<td>', '<td class="bot-response-cell">')
     
-    output = output.replace('<p>', '<p style="margin-bottom:8px; font-size:14px; color:#424242; line-height:28px;">')
+    output = output.replace('<p>', '<p class="bot-response-paragraph">')
     
     for h in range(1, 7):
-        output = output.replace(
-            f'<h{h}>',
-            f'<h{h} style=\"font-size:20px; color:#1976d2; line-height:28px; font-family: \'Segoe UI\', Calibri, sans-serif; margin-bottom: 12px; font-weight: 700; letter-spacing: 0.5px;\">'
-        )
+        output = output.replace(f'<h{h}>', f'<h{h} class="bot-response-heading bot-response-h{h}">')
    
-    output = output.replace('<ul>', '<ul style=\"margin: 0 0 12px 24px; padding: 0;\">')
-    output = output.replace('<ol>', '<ol style=\"margin: 0 0 12px 24px; padding: 0;\">')
-    output = output.replace('<li>', '<li style=\"margin-bottom: 6px;\">')
+    output = output.replace('<ul>', '<ul class="bot-response-list">')
+    output = output.replace('<ol>', '<ol class="bot-response-list bot-response-ordered">')
+    output = output.replace('<li>', '<li class="bot-response-list-item">')
     
-    output = f'<div style=\"{base_style}\">{output}</div>'
+    # Wrap in semantic container
+    output = f'<div class="bot-response-content">{output}</div>'
     return output
-
-
 
 ###FormatConversation
 def num_tokens_from_string(string: str, encoding_name: str = "cl100k_base") -> int:
