@@ -164,7 +164,7 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
   
     try:
-        user_email = req.params.get("user_email", "").strip().lower()
+        user_email = req.params.get("user_email", "").lower().strip()
         conn = get_sql_connection()
         cursor = conn.cursor()
 
@@ -172,7 +172,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
-        allowed_emails = [row[0] for row in rows_allowed_emails]       
+        allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
         sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
@@ -221,7 +221,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
 def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
  
     try:
-        user_email = req.params.get("user_email", "").strip().lower()
+        user_email = req.params.get("user_email", "").lower().strip()
         conn = get_sql_connection()
         cursor = conn.cursor()
 
@@ -230,7 +230,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
 
-        allowed_emails = [row[0] for row in rows_allowed_emails]
+        allowed_emails =[row[0].lower().strip() for row in rows_allowed_emails]
         columns_to_fetch = [
             "AudienceType",
             "CustomerType",
