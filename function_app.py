@@ -55,6 +55,20 @@ import markdown
 import tiktoken
 import re
 import threading
+from azure.storage.blob import BlobServiceClient
+import base64
+#from datetime import datetime
+import numpy as np
+from utils_blob import update_sql_table,blog_status_update,upload_blob_data
+
+MULTIMODAL_CONTAINER="ama-blog-content"
+DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
+account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+credential = DefaultAzureCredential()
+azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
+
+# Create the BlobServiceClient object
+blob_service_client = BlobServiceClient(account_url, credential=credential)
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
@@ -176,6 +190,16 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
+        user_email_blog = [
+            "v-sabirami@microsoft.com",
+            "v-pgatiyala@microsoft.com",
+            "v-senallappa@microsoft.com",
+            "v-arymittal@microsoft.com",
+            "v-jshubham@microsoft.com",
+            "v-sanjuyadav@microsoft.com",
+            "v-mkarthika@microsoft.com",
+            "v-kmosha@microsoft.com"
+        ]
 
         # Step 3: Format results
         grouped_result = {}
@@ -183,6 +207,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             task_name = row[2].strip()
             tile = row[1]  # TileName
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
+                continue
+            if task_name == "Blog" and user_email not in user_email_blog:
                 continue
            
             item = {
@@ -939,6 +965,55 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             conn.close()
         logging.info("SQL connection and cursor closed for share session history function.")
 
+# def get_blog_storage_details_from_sql(blog_id):
+#     try:
+#         conn = get_sql_connection()
+#         cursor = conn.cursor()
+
+#         # Assuming your table has these columns: AccountURL, FolderName, FileName
+#         cursor.execute(
+#             "SELECT AccountUrl FROM BlogContent WHERE BlogID = ?",
+#             (blog_id,)
+#         )
+#         row = cursor.fetchone()
+#         conn.close()
+
+#         if row:
+#             container_name="ama-blog-content"
+#             account_url = row[0].strip() if row[0] else None
+#             file_name ="final_context.json"
+
+#             return container_name, file_name
+
+#         return None, None, None
+
+#     except Exception as e:
+#         logging.error(f"Error fetching blog storage details from SQL: {str(e)}")
+#         return None, None, None
+
+def download_blob(blob_service_client: BlobServiceClient, container_name, file_name):
+    blob_client = blob_service_client.get_blob_client(container=container_name, blob=file_name)
+    blob_content = blob_client.download_blob().readall()
+    return blob_content
+
+def append_blog_content_to_query(query, blog_id):
+    container_name = "ama-blog-content"
+    folder_name=blog_id
+    file_name_final="final_context.json"
+    file_name=f"{folder_name}/{file_name_final}"
+    if not container_name :
+        logging.warning(f"No storage details found for BlogID {folder_name}")
+        return query
+
+    blog_content = download_blob(blob_service_client, container_name,file_name)
+    if not blog_content:
+        print(f"Could not download blog content for BlogID {folder_name}")
+        logging.warning(f"Could not download blog content for BlogID {folder_name}")
+        return query
+    
+    print(f"Blog content successfully appended for BlogID {folder_name}")
+    logging.info(f"Blog content successfully appended for BlogID {folder_name}")
+    return f"{query}\n\n{blog_content}"
 
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
@@ -966,7 +1041,12 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     MAX_CONVO_LENGTH = 5000
     retriever_type = "MarketingMessageSimplify"
     audience_id=activity["audience_id"]
-
+    if task_type== "Blog":
+      blog_id=activity["blog_id"]
+      query = append_blog_content_to_query(query, blog_id)
+    else:
+        query=query
+      
     try:
 
         required_fields = [
@@ -2314,4 +2394,73 @@ Incorporate the provided survey response if feedback is requested—refer direct
 all_prompts = [v0, v1]
 
 
+@app.function_name(name="Blog")
+@app.route(route="blog", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def blog(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        # 1. Parse request body
+        req_body = req.get_json()
 
+        account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+        container_name = "ama-blog-content"
+        blog_id = req_body.get("blog_id")
+        partition_key = "blg785-89ac-51d0-a16e-187530"
+        user_email = req_body.get("user_email")
+        file_name = req_body.get("file_name")  # expected actual filename
+        file_content = req_body.get("file_content")  # base64 string
+        file_type = "document"
+
+        if not all([blog_id, file_name, file_content]):
+            return func.HttpResponse("Missing required parameters", status_code=400)
+
+        # 2. Decode base64 file content
+        outputBlobBytes = base64.b64decode(file_content)
+
+        # 3. Upload to Blob Storage
+        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
+        blob_name = f"{blog_id}/{file_name}"
+        upload_blob_data(blob_service_client, container_name, blob_name, outputBlobBytes)
+
+        # 4. Update SQL Table
+        update_sql_table(
+            partition_key=partition_key,
+            blog_id=blog_id,
+            status="Created",
+            account_url=account_url,
+            container_name=container_name,
+            user_email=user_email,
+            file_name=file_name,
+            file_type=file_type
+        )
+
+        results = blog_status_update(file_type, file_name, blog_id, partition_key)
+        return func.HttpResponse(
+        body=json.dumps(results),
+        status_code=200,
+        mimetype="application/json"
+        )
+
+
+    except Exception as e:
+        logging.error(f"Error in Blog Function: {e}")
+
+        # Update SQL with error
+        try:
+            update_sql_table(
+                partition_key=partition_key,
+                folder_name=blog_id,
+                status="UploadFailed",
+                account_url=blob_service_client.url,
+                container_name=MULTIMODAL_CONTAINER,
+                user_email=user_email,
+                file_name=file_name,
+                file_type=file_type,
+                error_message=str(e)
+            )
+        except Exception as inner_e:
+            logging.error(f"Error updating SQL after failure: {inner_e}")
+
+        return func.HttpResponse(
+            body=f"Error: {e}",
+            status_code=500
+        )
