@@ -396,7 +396,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 
         if not user_email:
             return func.HttpResponse(
-                json.dumps({"error": "User email  is required in the request parameters."}),
+                json.dumps({"error": "User email  is required"}),
                 mimetype="application/json",
                 status_code=400
             )
@@ -413,7 +413,8 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "tasks",
             "task_type",
             "audience_row_key",
-            "audience_id"
+            "audience_id",
+            "blog_id"
 
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -432,6 +433,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         audience_selected = first_row_dict["audience_selected"]
         audience_id=first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
+        blog_id=first_row_dict["blog_id"]
         chat_history = [
             {
                 "row_key": row_dict["RowKey"],
@@ -446,12 +448,13 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         final_output = {
             "audience_row_key": audience_row_key,
             "task_type": task_type,
+            "blog_id":blog_id,
             "audience_selected": audience_selected,
             "audience_id":audience_id,
             "tasks": tasks,
             "chat_history": chat_history
         }
-
+        
         output_str = json.dumps(final_output, ensure_ascii=False)
 
         logging.info("Successfully processed and generated prompt history output.")
@@ -1044,8 +1047,11 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     if task_type== "Blog":
       blog_id=activity["blog_id"]
       query = append_blog_content_to_query(query, blog_id)
+      logging.info(f"Blog query: {query}")
+      logging.info(f"Task Type: {task_type}")
     else:
         query=query
+        logging.info(f"query: {query}")
       
     try:
 
@@ -1070,19 +1076,36 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
         starttime=datetime.datetime.now(datetime.timezone.utc)
-        insert_query = """
-            INSERT INTO GAI_Responses (
-            Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
-            query, conversation, search_intents, current_msg_intent,
-            start_time, status, feedback, task_type,audience_selected, tasks,audience_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?,?)
+        if task_type == "Blog":
+            insert_query = """
+                INSERT INTO GAI_Responses (
+                    Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
+                    query, conversation, search_intents, current_msg_intent,
+                    start_time, status, feedback, task_type, audience_selected, tasks, audience_id, blog_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?, ?, ?)
             """
-        cursor.execute(insert_query, (
-            Partitionkey,row_key ,chat_session_id, user_email, model_selected, audience_row_key, 
-            query,trimmed_conversation, datetime.datetime.now(datetime.timezone.utc),
-            feedback, task_type, audience_selected, tasks,audience_id
-        ))
+            params = (
+                Partitionkey, row_key, chat_session_id, user_email, model_selected, audience_row_key,
+                query, trimmed_conversation, datetime.datetime.now(datetime.timezone.utc),
+                feedback, task_type, audience_selected, tasks, audience_id, blog_id
+            )
+        else:
+            insert_query = """
+                INSERT INTO GAI_Responses (
+                    Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
+                    query, conversation, search_intents, current_msg_intent,
+                    start_time, status, feedback, task_type, audience_selected, tasks, audience_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?, ?)
+            """
+            params = (
+                Partitionkey, row_key, chat_session_id, user_email, model_selected, audience_row_key,
+                query, trimmed_conversation, datetime.datetime.now(datetime.timezone.utc),
+                feedback, task_type, audience_selected, tasks, audience_id
+            )
+
+        cursor.execute(insert_query, params)
         conn.commit()
+
 
         # Step 2: Generate reply
         res_llm_response = run_marketingMessagesRAGSimple(
@@ -1383,7 +1406,7 @@ AzOAIConn_dms = {"api_base": "https://cap-dev-dms-openai.openai.azure.com/", "ap
 AzOAIConn_swc = {"api_base": "https://cap-dev-dms-swc-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
-
+AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
@@ -1399,8 +1422,11 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}],   
         "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"}],
+                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
+                      {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
+
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -1448,7 +1474,9 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
         "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"}],
+                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
+                      {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -2448,7 +2476,8 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
             container_name=container_name,
             user_email=user_email,
             file_name=file_name,
-            file_type=file_type
+            file_type=file_type,
+           file_content=file_content_bytes
         )
 
         results = blog_status_update(file_type, file_name, blog_id, partition_key)
@@ -2472,6 +2501,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
                 user_email=user_email,
                 file_name=file_name,
                 file_type=file_type,
+                file_content=file_content_bytes,
                 error_message=str(e)
             )
         except Exception as inner_e:
@@ -2481,3 +2511,86 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
             body=f"Error: {e}",
             status_code=500
         )
+    
+
+@app.function_name(name="BlogMyFiles")
+@app.route(route="BlogMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def blogcontenthistory(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info("Python HTTP trigger function processed a request for Blog Content History.")
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json.get("parameters", {})
+
+        user_email = parameters.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+
+        # Connect to SQL
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        # Fetch columns
+        columns_to_fetch = ["BlogId", "File_Name", "file_content", "Timestamp"]
+        columns_str = ", ".join(columns_to_fetch)
+        sql_query = f"""
+            SELECT {columns_str} 
+            FROM BlogContent 
+            WHERE UserEmail = ? 
+            ORDER BY Timestamp DESC
+        """
+        cursor.execute(sql_query, user_email)
+        rows = cursor.fetchall()
+
+        # Prepare output
+        column_names = [col[0] for col in cursor.description]
+        output_list = [
+            {
+                "blog_id": row_dict["BlogId"],
+                "file_name": row_dict["File_Name"],
+                "file_content": row_dict["file_content"],
+                "modified_time": row_dict["Timestamp"].isoformat() if row_dict["Timestamp"] else None
+            }
+            for row in rows
+            for row_dict in [dict(zip(column_names, row))]
+        ]
+
+        output_str = json.dumps(output_list, ensure_ascii=False)
+
+        return func.HttpResponse(
+            output_str,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in Blog Content History function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for Blog Content History function.")

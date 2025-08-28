@@ -9,6 +9,8 @@ from azure.data.tables import TableClient
 from azure.identity import DefaultAzureCredential
 import pandas as pd
 import numpy as np
+from docx import Document
+import base64
 from utils_connections import get_sql_connection
 # Azure Document Intelligence
 from azure.ai.documentintelligence import DocumentIntelligenceClient
@@ -27,7 +29,7 @@ def get_curr_time():
     return datetime.now(timezone.utc)
 
 # ---------- Update SQL table ----------
-def update_sql_table(partition_key, blog_id, status, account_url, container_name, user_email, file_name, file_type, error_message=None):
+def update_sql_table(partition_key, blog_id, status, account_url, container_name, user_email, file_name, file_type,file_content,error_message=None):
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -39,24 +41,25 @@ def update_sql_table(partition_key, blog_id, status, account_url, container_name
         USING (SELECT ? AS PartitionKey, ? AS BlogId) AS source
         ON target.PartitionKey = source.PartitionKey AND target.BlogId = source.BlogId
         WHEN MATCHED THEN 
-            UPDATE SET Status=?, UpdatedTime=?, AccountUrl=?, ContainerName=?, UserEmail=?, File_Name=?, File_Type=?, ErrorMessage=?
+            UPDATE SET Status=?, UpdatedTime=?, AccountUrl=?, ContainerName=?, UserEmail=?, File_Name=?, File_Type=?,file_content=?,ErrorMessage=?
         WHEN NOT MATCHED THEN
-            INSERT (PartitionKey, BlogId, CreatedTime, UpdatedTime, Status, AccountUrl, ContainerName, UserEmail, File_Name, File_Type, ErrorMessage)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            INSERT (PartitionKey, BlogId, CreatedTime, UpdatedTime, Status, AccountUrl, ContainerName, UserEmail, File_Name, File_Type,file_content,ErrorMessage)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?);
         """
 
         values = (
             # For MATCHED
             partition_key, blog_id,
-            status, curr_time, account_url, container_name, user_email, file_name, file_type, error_message,
+            
+            status, curr_time, account_url, container_name, user_email, file_name, file_type,file_content,error_message,
             # For NOT MATCHED
-            partition_key, blog_id, curr_time, curr_time, status, account_url, container_name, user_email, file_name, file_type, error_message
+            partition_key, blog_id, curr_time, curr_time, status, account_url, container_name, user_email, file_name, file_type,file_content,error_message
         )
+
 
         cursor.execute(upsert_query, values)
         conn.commit()
         cursor.close()
-        conn.close()
         logging.info(f"SQL table updated for {blog_id} - status: {status}")
     except Exception as e:
         logging.info(f" Failed to update SQL table: {e}")
@@ -79,19 +82,44 @@ def upload_blob_data(blob_service_client: BlobServiceClient, container_name: str
     # Upload the blob data - default blob type is BlockBlob
     blob_client.upload_blob(data, overwrite=True, blob_type="BlockBlob")
 
+# def save_to_file(data, folder_name, file_name, file_format="json"):
+#     """Save data to JSON file"""
+#     try:
+#         if file_format == "json":
+#             data_output = bytes(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+#         elif file_format == "jpg":
+#             data_output = data
+#         upload_blob_data(blob_service_client=blob_service_client, container_name="ama-blog-content", blob_name=f"{folder_name}/{file_name}.{file_format}", data=data_output)
+#         return True
+#     except Exception as e:
+#         logging.exception(f"Blob upload failed! - {folder_name}/{file_name} - {str(e)}")
+#         return False
+    
+    
 def save_to_file(data, folder_name, file_name, file_format="json"):
-    """Save data to JSON file"""
+    """Save data to blob in correct format"""
     try:
         if file_format == "json":
-            data_output = bytes(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        elif file_format == "jpg":
-            data_output = data
-        upload_blob_data(blob_service_client=blob_service_client, container_name="ama-blog-content", blob_name=f"{folder_name}/{file_name}.{file_format}", data=data_output)
+            # serialize dict into JSON text
+            data_output = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
+        else:
+            # assume raw bytes for everything else (docx, pdf, jpg, png, etc.)
+            data_output = data  
+
+        blob_name = f"{folder_name}/{file_name}.{file_format}"
+        upload_blob_data(
+            blob_service_client=blob_service_client,
+            container_name="ama-blog-content",
+            blob_name=blob_name,
+            data=data_output
+        )
         return True
     except Exception as e:
         logging.exception(f"Blob upload failed! - {folder_name}/{file_name} - {str(e)}")
         return False
-    
+
+
+
 def update_table_status(partition_key, blog_id, status, **kwargs):
     """
     Updates or inserts a record in the Azure SQL BlogContent table.
@@ -148,31 +176,46 @@ def update_table_status(partition_key, blog_id, status, **kwargs):
         return False
     
 # Azure Document Intelligence
-def analyze_document_to_markdown(downloaded_content: bytes) -> str:
+#def analyze_document_to_markdown(downloaded_content: bytes) -> str:
+def analyze_document_to_markdown(document: bytes) -> str:
     try:
         credential = DefaultAzureCredential()
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         
         poller = client.begin_analyze_document(
             "prebuilt-layout",
-            body=downloaded_content,
+            #body=downloaded_content,
+            body=BytesIO(document),
             output_content_format=DocumentContentFormat.MARKDOWN
         )
         result = poller.result()
-        markdown_output = result.content or ""
-        markdown_cleaned = re.sub(r'<!--.*?-->', '', markdown_output, flags=re.DOTALL)
-        logging.info("Extracted content to Markdown.")
-        return markdown_cleaned
+        # markdown_output = result.content or ""
+        # markdown_cleaned = re.sub(r'<!--.*?-->', '', markdown_output, flags=re.DOTALL)
+        # logging.info("Extracted content to Markdown.")
+        # return markdown_cleaned
+        if result and result.content:
+            return result.content
+        else:
+            return ""
+
     except Exception as e:
         logging.info(f"Document Intelligence error: {e}")
         raise
-
 
 # Document Processing
 def process_document(downloaded_content: bytes, extension: str, folder_name: str):
     try:
         logging.info("Processing document...")
         extension = extension.lower()
+        logging.info("Processing document...")
+        extension = extension.lower()
+
+        # If the content is base64 (like your JSON input)
+        if isinstance(downloaded_content, str):
+            try:
+                downloaded_content = base64.b64decode(downloaded_content)
+            except Exception as e:
+                return {"status": "Error", "message": f"Base64 decode failed: {str(e)}"}
 
         if extension == ".csv":
             try:
@@ -195,7 +238,7 @@ def process_document(downloaded_content: bytes, extension: str, folder_name: str
                 logging.info(f"Text/MD processing error: {e}")
                 return {"status": "Error", "message": str(e)}
 
-        elif extension in [".pdf", ".docx", ".doc", ".pptx", ".ppt"]:
+        elif extension in [".pdf",".docx",".doc", ".pptx", ".ppt"]:
             try:
                 content_raw = analyze_document_to_markdown(downloaded_content)
                 content = f"<Start_Content>\n\n{content_raw}\n\n<End_Content>"
