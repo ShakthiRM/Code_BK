@@ -2398,28 +2398,46 @@ all_prompts = [v0, v1]
 @app.route(route="blog", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def blog(req: func.HttpRequest) -> func.HttpResponse:
     try:
-        # 1. Parse request body
-        req_body = req.get_json()
+        # 1. Parse multipart form data
+        form_data = req.form
+        files = req.files
+        
+        # Validate file upload
+        if 'file' not in files:
+            return func.HttpResponse("No file uploaded. Please select a file to upload.", status_code=400)
+        
+        uploaded_file = files['file']
 
+        # Validate file name
+        if not uploaded_file.filename or uploaded_file.filename == '':
+            return func.HttpResponse("No file selected.", status_code=400)
+
+        # Get form fields
+        blog_id = form_data.get("blog_id")
+        user_email = form_data.get("user_email")
+        file_type = "document"
+        
+        # Configuration
         account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
         container_name = "ama-blog-content"
-        blog_id = req_body.get("blog_id")
         partition_key = "blg785-89ac-51d0-a16e-187530"
-        user_email = req_body.get("user_email")
-        file_name = req_body.get("file_name")  # expected actual filename
-        file_content = req_body.get("file_content")  # base64 string
-        file_type = "document"
 
-        if not all([blog_id, file_name, file_content]):
-            return func.HttpResponse("Missing required parameters", status_code=400)
+        # Validate required fields
+        if not all([blog_id, user_email]):
+            return func.HttpResponse("Missing required fields: blog_id, user_email", status_code=400)
 
-        # 2. Decode base64 file content
-        outputBlobBytes = base64.b64decode(file_content)
+        # Get file content and metadata
+        file_name = uploaded_file.filename
+        file_content_bytes = uploaded_file.read()
+        
+        # Validate file content
+        if len(file_content_bytes) == 0:
+            return func.HttpResponse("Uploaded file is empty.", status_code=400)
 
         # 3. Upload to Blob Storage
         blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
         blob_name = f"{blog_id}/{file_name}"
-        upload_blob_data(blob_service_client, container_name, blob_name, outputBlobBytes)
+        upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
 
         # 4. Update SQL Table
         update_sql_table(
@@ -2435,11 +2453,10 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
 
         results = blog_status_update(file_type, file_name, blog_id, partition_key)
         return func.HttpResponse(
-        body=json.dumps(results),
-        status_code=200,
-        mimetype="application/json"
+            body=json.dumps(results),
+            status_code=200,
+            mimetype="application/json"
         )
-
 
     except Exception as e:
         logging.error(f"Error in Blog Function: {e}")
