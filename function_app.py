@@ -427,7 +427,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         column_names = [column[0] for column in cursor.description]
         first_row_dict = dict(zip(column_names, rows[0]))
 
-        
+        status=first_row_dict["status"]
         audience_row_key = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
@@ -446,6 +446,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             for row_dict in [dict(zip(column_names, row))] 
         ]
         final_output = {
+            "status": status,
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "blog_id":blog_id,
@@ -2457,7 +2458,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         # Get file content and metadata
         file_name = uploaded_file.filename
         file_content_bytes = uploaded_file.read()
-        
+        file_content = base64.b64encode(file_content_bytes).decode("utf-8")
         # Validate file content
         if len(file_content_bytes) == 0:
             return func.HttpResponse("Uploaded file is empty.", status_code=400)
@@ -2477,7 +2478,8 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
             user_email=user_email,
             file_name=file_name,
             file_type=file_type,
-           file_content=file_content_bytes
+           file_content=file_content,
+           file_link = f"{account_url}/{container_name}/{blog_id}/{file_name}"
         )
 
         results = blog_status_update(file_type, file_name, blog_id, partition_key)
@@ -2502,6 +2504,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
                 file_name=file_name,
                 file_type=file_type,
                 file_content=file_content_bytes,
+                file_link = f"{account_url}/{container_name}/{blog_id}/{file_name}",
                 error_message=str(e)
             )
         except Exception as inner_e:

@@ -29,7 +29,7 @@ def get_curr_time():
     return datetime.now(timezone.utc)
 
 # ---------- Update SQL table ----------
-def update_sql_table(partition_key, blog_id, status, account_url, container_name, user_email, file_name, file_type,file_content,error_message=None):
+def update_sql_table(partition_key, blog_id, status, account_url, container_name, user_email, file_name, file_type,file_content,file_link,error_message=None):
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -41,19 +41,19 @@ def update_sql_table(partition_key, blog_id, status, account_url, container_name
         USING (SELECT ? AS PartitionKey, ? AS BlogId) AS source
         ON target.PartitionKey = source.PartitionKey AND target.BlogId = source.BlogId
         WHEN MATCHED THEN 
-            UPDATE SET Status=?, UpdatedTime=?, AccountUrl=?, ContainerName=?, UserEmail=?, File_Name=?, File_Type=?,file_content=?,ErrorMessage=?
+            UPDATE SET Status=?, UpdatedTime=?, AccountUrl=?, ContainerName=?, UserEmail=?, File_Name=?, File_Type=?,file_content=?,file_link=?,ErrorMessage=?
         WHEN NOT MATCHED THEN
-            INSERT (PartitionKey, BlogId, CreatedTime, UpdatedTime, Status, AccountUrl, ContainerName, UserEmail, File_Name, File_Type,file_content,ErrorMessage)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?);
+            INSERT (PartitionKey, BlogId, CreatedTime, UpdatedTime, Status, AccountUrl, ContainerName, UserEmail, File_Name, File_Type,file_content,file_link,ErrorMessage)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,?,?);
         """
 
         values = (
             # For MATCHED
             partition_key, blog_id,
             
-            status, curr_time, account_url, container_name, user_email, file_name, file_type,file_content,error_message,
+            status, curr_time, account_url, container_name, user_email, file_name, file_type,file_content,file_link,error_message,
             # For NOT MATCHED
-            partition_key, blog_id, curr_time, curr_time, status, account_url, container_name, user_email, file_name, file_type,file_content,error_message
+            partition_key, blog_id, curr_time, curr_time, status, account_url, container_name, user_email, file_name, file_type,file_content,file_link,error_message
         )
 
 
