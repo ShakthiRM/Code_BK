@@ -2787,7 +2787,7 @@ def image(req: func.HttpRequest) -> func.HttpResponse:
 
         # Get form fields
         logging.info("Getting Form Fields......")
-        image_ids = form_data.get('image_id')
+        image_ids = form_data.getlist('image_id')
         
         user_email = form_data.get("user_email")
         file_type = "image"
