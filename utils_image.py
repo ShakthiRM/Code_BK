@@ -1,0 +1,401 @@
+import logging
+import os
+import json
+import re
+from io import BytesIO
+from datetime import datetime, timezone
+from azure.storage.blob import BlobServiceClient
+from azure.data.tables import TableClient
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+import pandas as pd
+import numpy as np
+import base64
+from utils_connections import get_sql_connection
+
+#------------------
+account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+credential = DefaultAzureCredential()
+MULTIMODAL_CONTAINER = "ama-image-content"
+
+#------------Keys------------------------------------
+from openai import AzureOpenAI
+AZURE_OPENAI_ENDPOINT_CNE = "https://cap-dev-dms-cne-openai.openai.azure.com/"
+AZURE_OPENAI_DEPLOYMENT = "gpt-4.1"
+AZURE_OPENAI_API_VERSION = '2025-01-01-preview'
+
+
+token_provider =get_bearer_token_provider(
+            DefaultAzureCredential(), 
+            "https://cognitiveservices.azure.com/.default")
+client = AzureOpenAI(
+        azure_endpoint="https://cap-dev-dms-cne-openai.openai.azure.com/",
+        azure_ad_token_provider = token_provider,
+        api_version=AZURE_OPENAI_API_VERSION
+    )
+
+#-------------------------------------------------------
+
+
+
+# Create the BlobServiceClient object
+blob_service_client = BlobServiceClient(account_url, credential=credential)
+
+def get_curr_time():
+    # Return timezone-aware datetime in UTC
+    return datetime.now(timezone.utc)
+
+# ---------- Update SQL table ----------
+def update_sql_table_image(partition_key, image_id, status, account_url, container_name, user_email, file_name, file_type, file_content,file_link, error_message=None):
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        curr_time = get_curr_time()
+
+        # Upsert logic (insert if not exists, update if exists)
+        upsert_query = f"""
+        MERGE INTO ImageContent AS target
+        USING (SELECT ? AS PartitionKey, ? AS ImageId) AS source
+        ON target.PartitionKey = source.PartitionKey AND target.ImageId = source.ImageId
+        WHEN MATCHED THEN 
+            UPDATE SET Status=?, UpdatedTime=?, AccountUrl=?, ContainerName=?, UserEmail=?, File_Name=?, File_Type=?,file_content=?,file_link=?, ErrorMessage=?
+        WHEN NOT MATCHED THEN
+            INSERT (PartitionKey, ImageId, CreatedTime, UpdatedTime, Status, AccountUrl, ContainerName, UserEmail, File_Name, File_Type,file_content,file_link, ErrorMessage)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """
+
+        values = (
+            # For MATCHED
+            partition_key, image_id, status, curr_time, account_url, container_name, user_email, file_name, file_type,file_content,file_link, error_message,
+            # For NOT MATCHED
+            partition_key, image_id, curr_time, curr_time, status, account_url, container_name, user_email, file_name, file_type,file_content,file_link, error_message
+        )
+
+        cursor.execute(upsert_query, values)
+        conn.commit()
+        cursor.close()
+        conn.close()
+        logging.info(f"SQL table updated for {image_id} - status: {status}")
+    except Exception as e:
+        logging.info(f" Failed to update SQL table: {e}")
+
+
+#--------Download contect from blob-----------------
+def download_blob(blob_service_client: BlobServiceClient, container_name: str, image_path: str) -> bytes:
+    try:
+        blob_client = blob_service_client.get_blob_client(container=container_name, blob=image_path)
+        data = blob_client.download_blob().readall()
+        logging.info(f"Downloaded blob: {container_name}/{image_path} ({len(data)} bytes)")
+        return data
+    except Exception as e:
+        logging.info(f"Error downloading blob {container_name}/{image_path}: {e}")
+        raise
+
+
+def upload_blob_data_image(blob_service_client: BlobServiceClient, container_name: str, blob_name: str, data):
+    blob_client = blob_service_client.get_blob_client(container=container_name, blob=blob_name)
+    
+    # Upload the blob data - default blob type is BlockBlob
+    blob_client.upload_blob(data, overwrite=True, blob_type="BlockBlob")
+
+
+def save_to_file_image(data, folder_name, file_name, file_format="json"):
+    """Save data to JSON file"""
+    try:
+        if file_format == "json":
+            data_output = bytes(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        upload_blob_data_image(blob_service_client=blob_service_client, container_name="ama-image-content", blob_name=f"{folder_name}/{file_name}.{file_format}", data=data_output)
+        return True
+    except Exception as e:
+        logging.exception(f"Blob upload failed! - {folder_name}/{file_name} - {str(e)}")
+        return False
+    
+
+def update_table_status_image(partition_key, image_id, status, **kwargs):
+    """
+    Updates or inserts a record in the Azure SQL ImageContent table.
+    Equivalent to the old Azure Table Storage upsert.
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        curr_time = get_curr_time()  # datetime object
+        created_time = kwargs.pop("CreatedTime", curr_time)
+
+        # Prepare columns dynamically from kwargs
+        columns = ["PartitionKey", "ImageId", "Status", "UpdatedTime", "CreatedTime"]
+        values_matched = [partition_key,image_id, status, curr_time, created_time]
+        values_insert = [partition_key, image_id, status, curr_time, created_time]
+
+        for key, val in kwargs.items():
+            columns.append(key)
+            values_matched.append(val)
+            values_insert.append(val)
+
+        # Build column placeholders for insert
+        col_placeholders = ", ".join("?" for _ in columns)
+        col_names = ", ".join(columns)
+
+        # Build SET clause for update (exclude PartitionKey, BlogId, CreatedTime)
+        set_clause = ", ".join(f"{col} = ?" for col in columns if col not in ("PartitionKey", "ImageId", "CreatedTime"))
+        update_values = [values_matched[columns.index(col)] for col in columns if col not in ("PartitionKey", "ImageId", "CreatedTime")]
+
+        # Merge query for upsert
+        merge_query = f"""
+        MERGE INTO ImageContent AS target
+        USING (SELECT ? AS PartitionKey, ? AS ImageId) AS source
+        ON target.PartitionKey = source.PartitionKey AND target.ImageId = source.ImageId
+        WHEN MATCHED THEN
+            UPDATE SET {set_clause}
+        WHEN NOT MATCHED THEN
+            INSERT ({col_names}) VALUES ({col_placeholders});
+        """
+
+        # Execute merge
+        cursor.execute(merge_query, (partition_key, image_id, *update_values, *values_insert))
+        conn.commit()
+
+        cursor.close()
+        conn.close()
+
+        logging.info(f"✅ SQL table updated for {image_id} - status: {status}")
+        return True
+
+    except Exception as e:
+        logging.info(f"❌ Failed to update SQL table_status: {e}")
+        return False
+    
+#------------------------------------------------------------------------
+
+
+
+
+
+# def json_to_free_text(data, indent=0):
+#     if isinstance(data, str):
+#         try:
+#             data = json.loads(data)
+#         except json.JSONDecodeError:
+#             return data  # Return raw string if not valid JSON
+
+#     text_lines = []
+#     if isinstance(data, dict):
+#         for key, value in data.items():
+#             if isinstance(value, (dict, list)):
+#                 text_lines.append(" " * indent + f"{key.capitalize()}:")
+#                 text_lines.append(json_to_free_text(value, indent + 4))
+#             else:
+#                 text_lines.append(" " * indent + f"{key.capitalize()}: {value}")
+
+#     elif isinstance(data, list):
+#         for i, item in enumerate(data, start=1):
+#             if isinstance(item, dict):
+#                 flat_parts = [f"{k.capitalize()}: {v}" for k, v in item.items()]
+#                 text_lines.append(" " * indent + f"- " + ", ".join(flat_parts))
+#             elif isinstance(item, list):
+#                 text_lines.append(json_to_free_text(item, indent))
+#             else:
+#                 text_lines.append(" " * indent + f"- {item}")
+
+#     else:
+#         text_lines.append(" " * indent + str(data))
+
+#     return "\n".join(text_lines)
+
+def json_to_structured_text(data: bytes) -> str:
+
+
+    text = data.decode("utf-8")
+
+    parsed = json.loads(text)
+
+    # Get inner context (which is itself a JSON string)
+    ctx = parsed.get("context")
+    if isinstance(ctx, str):
+        context = json.loads(ctx)
+    elif isinstance(ctx, dict):
+        context = ctx
+    else:
+        return str(parsed)  # fallback
+
+    parts = []
+
+    # Heading
+    heading = context.get("heading", "")
+    parts.append(f"Heading: {heading}\n")
+
+    # Sub-headings
+    sub_headings = context.get("sub_heading", [])
+    if sub_headings:
+        parts.append("Sub-headings:")
+        for sh in sub_headings:
+            parts.append(f"  - {sh}")
+        parts.append("")
+
+    # CTA Buttons
+    ctas = context.get("cta_buttons", [])
+    if ctas:
+        parts.append("CTA Buttons:")
+        for c in ctas:
+            parts.append(f"  - {c}")
+        parts.append("")
+
+    # Product placement
+    if context.get("product_placement"):
+        parts.append(f"Product Placement: {context['product_placement']}\n")
+
+    # Theme
+    if context.get("theme"):
+        parts.append(f"Theme: {context['theme']}\n")
+
+    # Colors (group all under one section)
+    colors = context.get("colors", [])
+    if colors:
+        parts.append("Colors:")
+        for c in colors:
+            parts.append(f"  - {c.get('color')} ({c.get('hex')}): {c.get('role')}")
+        parts.append("")
+
+    # Style
+    if context.get("style_and_nature"):
+        parts.append(f"Style: {context['style_and_nature']}\n")
+
+    # Summary
+    if context.get("overall_summary"):
+        parts.append(f"Summary: {context['overall_summary']}")
+
+    return "\n".join(parts)
+
+def analyze_image(data_url: str, extension: str, folder_name: str):
+    try:
+        logging.info("Analysing image...")
+
+        # Validate extension
+        if extension.lower() not in [".jpg", ".jpeg", ".png"]:
+            return {"status": "Error", "message": f"Unsupported image type: {extension}"}
+
+        # Define system and user prompts
+
+        system_prompt = (
+        """
+        You are an AI image analysis assistant. Your job is to examine an input image and return a detailed, 
+        structured analysis. Always be precise, descriptive, and avoid speculation. If any requested information 
+        is missing, return 'none' for that field. Do not include any information from previous prompts or examples.
+        """
+        )
+
+        user_prompt = (
+        """
+        Analyze the provided image and extract the following information:
+        1. Heading
+        - Extract the main headline visible in the image.
+        - Transcribe it exactly as shown.
+        2. Sub-Heading
+        - Extract any sub-headlines, taglines, or supporting text visible in the image.
+        - Transcribe them exactly as shown.
+        - If none are present, return "NA".
+        3. Call-to-Action (CTA) Buttons
+        - Identify any visible call-to-action buttons (e.g., "Buy Now", "Learn More", "Get Started").
+        - Extract their text exactly as shown.
+        - If no CTA buttons are present, return "NA".
+        4. Product Placement
+        - Describe where the product appears in the image (e.g., center foreground, top right corner) and how it is shown (e.g., close-up, in use, alongside other items).
+        5. Theme of the Image
+        - Identify the main theme or concept conveyed (e.g., luxury, nature, technology, minimalism).
+        6. Colors
+        - Identify the dominant colors in the image and explain their role in the ad’s mood, branding, or visual emphasis.
+        - Include hex codes if possible.
+        7. Style & Nature of the Image
+        - Describe the visual style (e.g., realistic photography, digital illustration, vintage poster, minimalistic) and the overall nature or tone (e.g., bold, elegant, playful, dramatic).
+        8. Overall Image Summary
+        - Provide a concise, high-level overview of the image’s overall context, purpose, and emotional impact.
+        - Describe the scene as a whole.
+            
+        Return the results in this structured JSON format:
+
+        {
+        "heading": "",
+        "sub_heading": [],
+        "cta_buttons": [],
+        "product_placement": "",
+        "theme": "",
+        "colors": [
+        {
+        "color": "",
+        "hex": "",
+        "role": ""
+        }
+        ],
+        "style_and_nature": "",
+        "overall_summary": ""
+        }
+
+        Rules:
+        - If any information is not present in the image, return "NA" for that field.
+        - For sub_heading and cta_buttons, if multiple entries exist, return them as a list.
+        """
+        )
+
+
+
+        response = client.chat.completions.create(
+            model=AZURE_OPENAI_DEPLOYMENT,
+            messages=[
+                {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
+                {"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                    {"type": "text", "text": user_prompt}
+                ]}
+            ],
+            max_tokens=2000
+        )
+
+        result_json = response.choices[0].message.content
+
+        # # Convert to free text
+        # free_text = json_to_free_text(result_json)
+
+
+        result = {"status": "Success", "type": extension, "content": result_json}
+
+        # Save analysis result to a file
+        if result["status"] == "Success":
+            logging.info("Saving the file to blob")
+            save_to_file_image({"context": result["content"]}, folder_name, "final_content")
+
+        return result
+
+    except Exception as e:
+        logging.error(f"Error in analyze_image: {e}", exc_info=True)
+        return {"status": "Error", "message": str(e)}
+
+
+def image_status_update(file_type, file_name, image_id, partition_key):
+    try:
+        update_table_status_image(partition_key, image_id, "Processing")
+        logging.info(f"Processing image: {file_name}")
+
+        if file_type == "image":
+            downloaded_content = download_blob(blob_service_client, MULTIMODAL_CONTAINER, f"{image_id}/{file_name}")
+            _, extension = os.path.splitext(file_name)
+            base64_str = base64.b64encode(downloaded_content).decode()
+            data_url = f"data:image/{extension.lstrip('.')};base64,{base64_str}"
+
+            results = analyze_image(data_url, extension, image_id)
+        else:
+            results = {"status": "Error", "message": "Invalid content type"}
+
+        if results["status"] == "Success":
+            update_table_status_image(partition_key, image_id, "Completed")
+        else:
+            update_table_status_image(partition_key, image_id, "Failed")
+
+        return results
+
+    except Exception as e:
+        logging.error(f"Error in image_status_update: {e}", exc_info=True)
+        update_table_status_image(partition_key, image_id, "Failed")
+        return {"status": "Error", "message": str(e)}
+
+
