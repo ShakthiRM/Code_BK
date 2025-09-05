@@ -207,7 +207,9 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             "v-jshubham@microsoft.com",
             "v-sanjuyadav@microsoft.com",
             "v-mkarthika@microsoft.com",
-            "v-kmosha@microsoft.com"
+            "v-kmosha@microsoft.com",
+            "Romani.Patel@microsoft.com",
+            "ropate@microsoft.com"
         ]
 
         # Step 3: Format results
@@ -1028,37 +1030,6 @@ def append_blog_content_to_query(query, blog_id):
     logging.info(f"Blog content successfully appended for BlogID {folder_name}")
     return f"{query}\n\n{blog_content}"
 
-def append_image_content_to_query(query, image_ids):
-    logging.info("Appending image contents to the query...")
-    container_name = "ama-image-content"
-
-    if not container_name:
-        logging.warning("No storage details found for image IDs")
-        return query
-
-    for image_id in image_ids:
-        folder_name = str(image_id)
-        file_name_final = "final_content.json"
-        file_name = f"{folder_name}/{file_name_final}"
-
-        try:
-            blob_content = download_blob(blob_service_client, container_name, file_name)
-        except Exception as e:
-            logging.error(f"Failed to download blob for ImageId {folder_name}: {e}")
-            continue
-
-        if not blob_content:
-            logging.warning(f"Could not download blob content for ImageId {folder_name}")
-            continue
-
-        img_content = json_to_structured_text(blob_content)
-        logging.info(f"Image content successfully appended for ImageId: {folder_name}")
-        query += f"\n Content:\n{img_content}"
-
-    return query
-
-
-
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
@@ -1066,7 +1037,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     activity = req.get_json().get("parameters", {})
     logging.info('Python HTTP trigger function processed a request.')
     
-    chat_history = activity["chat_history"]
+    #chat_history = activity["chat_history"]
     Partitionkey="c837d785-89ac-51d0-a16e-27c9b2d7u3e0"
     row_key =activity["row_key"]
     query = activity["query"]
@@ -1119,6 +1090,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
+        chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id)
+        logging.info(f"Chat history: {chat_history}")
 
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
@@ -2534,23 +2507,24 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
         blob_name = f"{blog_id}/{file_name}"
         upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
-        try:
-            user_delegation_key = request_user_delegation_key(blob_service_client)
+        file_link=f"{blog_id}/{file_name}"
+        # try:
+        #     user_delegation_key = request_user_delegation_key(blob_service_client)
 
-            sas_token = generate_blob_sas(
-                account_name=storage_acct_name,
-                container_name=container_name,
-                blob_name=blob_name,
-                user_delegation_key=user_delegation_key,
-                permission=BlobSasPermissions(read=True),
-                start=datetime.now(timezone.utc) - timedelta(minutes=15),
-                expiry=datetime.now(timezone.utc) + timedelta(hours=2)
-            )
+        #     sas_token = generate_blob_sas(
+        #         account_name=storage_acct_name,
+        #         container_name=container_name,
+        #         blob_name=blob_name,
+        #         user_delegation_key=user_delegation_key,
+        #         permission=BlobSasPermissions(read=True),
+        #         start=datetime.now(timezone.utc) - timedelta(minutes=15),
+        #         expiry=datetime.now(timezone.utc) + timedelta(hours=2)
+        #     )
 
-            file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
-        except Exception as e:
-            logging.error(f"SAS generation failed: {e}")
-            file_link = ""
+        #     file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+        # except Exception as e:
+        #     logging.error(f"SAS generation failed: {e}")
+        #     file_link = ""
 
         # 4. Update SQL Table
         update_sql_table(
@@ -2706,6 +2680,8 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
         # Fetch columns
         columns_to_fetch = ["BlogId", "File_Name","file_link" ,"UpdatedTime"]
         columns_str = ", ".join(columns_to_fetch)
+        storage_acct_name = "capdevdmssecurestorage"
+        container_name = "ama-blog-content"
         sql_query = f"""
             SELECT {columns_str} 
             FROM BlogContent 
@@ -2717,244 +2693,45 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 
         # Prepare output
         column_names = [col[0] for col in cursor.description]
-        output_list = [
-            {
-                "blog_id": row_dict["BlogId"],
-                "file_name": row_dict["File_Name"],
-                "file_link":row_dict["file_link"],
-                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))]
-        ]
+        output_list = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            blog_id_val = row_dict["BlogId"]
+            file_name_val = row_dict["File_Name"]
+            blob_name = row_dict["file_link"]  
 
-        output_str = json.dumps(output_list, ensure_ascii=False)
-
-        return func.HttpResponse(
-            output_str,
-            mimetype="application/json",
-            status_code=200
-        )
-
-    except json.JSONDecodeError as e:
-        logging.error(f"Invalid JSON in request body: {e}")
-        return func.HttpResponse(
-            json.dumps({"error": "Invalid JSON format in request body."}),
-            mimetype="application/json",
-            status_code=400
-        )
-    except pyodbc.Error as db_err:
-        logging.exception(f"Database error occurred: {db_err}")
-        return func.HttpResponse(
-            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
-            mimetype="application/json",
-            status_code=500
-        )
-    except Exception as e:
-        logging.exception("An unexpected error occurred in Blog Content History function.")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
-    finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
-        logging.info("SQL connection and cursor closed for Blog Content History function.")
-
-
-#--------------------------------Image Concept-------------------------------------
-
-@app.function_name(name="Image")
-@app.route(route="image", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def image(req: func.HttpRequest) -> func.HttpResponse:
-    try:
-        # 1. Parse multipart form data
-        form_data = req.form
-        files = req.files
-
-        # Accept either 'file' (single image) or 'images' (multiple)
-        uploaded_images = []
-        if "images" in files:
-            logging.info("Getting Images......")
-            uploaded_images = files.getlist("images")
-            logging.info(f"Images Recieved......{uploaded_images}")
-
-        if not uploaded_images or len(uploaded_images) == 0:
-            return func.HttpResponse("No images uploaded. Please select at least one image.", status_code=400)
-
-        # Get form fields
-        logging.info("Getting Form Fields......")
-        image_ids = form_data.getlist('image_id')
-        
-        user_email = form_data.get("user_email")
-        file_type = "image"
-        logging.info(f"Image_ids recieved : {image_ids}............List size:  {len(image_ids)}")
-
-        # Configuration
-        account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
-        container_name = "ama-image-content"
-        partition_key = "img785-89ac-51d0-a16e-187530"
-        storage_acct_name = "capdevdmssecurestorage"
-
-        # Validate required fields
-        if not user_email:
-            return func.HttpResponse("Missing required field: user_email", status_code=400)
-
-        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
-        result = []
-        idx=0
-        for uploaded_image in uploaded_images:
-            # Validate file name
-            if not uploaded_image.filename or uploaded_image.filename == "":
-                continue  # skip invalid file
-
-            file_name = uploaded_image.filename
-            file_content_bytes = uploaded_image.read()
-
-            # Validate file content
-            if len(file_content_bytes) == 0:
-                continue  # skip empty file
-
-            file_content = base64.b64encode(file_content_bytes).decode()
-
-            # Assign unique image_id per image (use index or a combination)
-            # image_id = form_data.get("image_id")  # Example using index
-            image_id = image_ids[idx]
-            idx = idx + 1
-            logging.info(f"Processing image_id: {image_id}.....")
-
-            # 3. Upload to Blob Storage
-            blob_name = f"{image_id}/{file_name}"
-            upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
-
+            # Generate new SAS token for this file
             try:
+                blob_service_client = BlobServiceClient(
+                    account_url=f"https://{storage_acct_name}.blob.core.windows.net",
+                    credential=DefaultAzureCredential()
+                )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
+                expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
                 sas_token = generate_blob_sas(
                     account_name=storage_acct_name,
-                    container_name=container_name,
+                    container_name="ama-blog-content",
                     blob_name=blob_name,
                     user_delegation_key=user_delegation_key,
                     permission=BlobSasPermissions(read=True),
                     start=datetime.now(timezone.utc) - timedelta(minutes=15),
-                    expiry=datetime.now(timezone.utc) + timedelta(hours=2)
+                    expiry=expiry_time
                 )
                 file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
             except Exception as e:
-                logging.error(f"SAS generation failed for {file_name}: {e}")
-                file_link = ""
+                logging.error(f"SAS generation failed for {blob_name}: {e}")
+                file_link = None
 
-
-            # 4. Update SQL Table per image
-            update_sql_table_image(
-                partition_key=partition_key,
-                image_id=image_id,
-                status="Created",
-                account_url=account_url,
-                container_name=container_name,
-                user_email=user_email,
-                file_name=file_name,
-                file_type=file_type,
-                file_content=file_content,
-                file_link=file_link
-            )
-
-            result.append({
-                "image_id": image_id,
-                "file_name": file_name,
+            output_list.append({
+                "blog_id": blog_id_val,
+                "file_name": file_name_val,
                 "file_link": file_link,
-                "status": "Uploaded"
+                "expiry_time": expiry_time.isoformat() if expiry_time else None,
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
             })
 
-        # Image status update per image
-        results = []
-        for img in result:
-            res = image_status_update(file_type, img["file_name"], img["image_id"], partition_key)
-            results.append(res)
-
         return func.HttpResponse(
-            body=json.dumps(results),
-            status_code=200,
-            mimetype="application/json"
-        )
-
-    except Exception as e:
-        logging.error(f"Error in Image Function: {e}")
-
-        try:
-            update_sql_table_image(
-                partition_key=partition_key,
-                image_id=form_data.get("image_id"),
-                status="UploadFailed",
-                account_url=blob_service_client.url if "blob_service_client" in locals() else "",
-                container_name=container_name,
-                user_email=form_data.get("user_email", ""),
-                file_name="",
-                file_type="image",
-                file_content="",
-                file_link="",
-                error_message=str(e)
-            )
-        except Exception as inner_e:
-            logging.error(f"Error updating SQL after failure: {inner_e}")
-
-        return func.HttpResponse(
-            body=f"Error: {e}",
-            status_code=500
-        )
-
-
-@app.function_name(name="ImageMyFiles")
-@app.route(route="ImageMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def imagecontenthistory(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info("Python HTTP trigger function processed a request for Image Content History.")
-
-    try:
-        req_json = req.get_json()
-        parameters = req_json.get("parameters", {})
-
-        user_email = parameters.get("user_email")
-        if not user_email:
-            return func.HttpResponse(
-                json.dumps({"error": "User email is required"}),
-                mimetype="application/json",
-                status_code=400
-            )
-
-        # Connect to SQL
-        conn = get_sql_connection()
-        cursor = conn.cursor()
-
-        # Fetch columns
-        columns_to_fetch = ["ImageId", "File_Name", "UpdatedTime"]
-        columns_str = ", ".join(columns_to_fetch)
-        sql_query = f"""
-            SELECT {columns_str} 
-            FROM ImageContent 
-            WHERE UserEmail = ? 
-            ORDER BY UpdatedTime DESC
-        """
-        cursor.execute(sql_query, user_email)
-        rows = cursor.fetchall()
-
-        # Prepare output
-        column_names = [col[0] for col in cursor.description]
-        output_list = [
-            {
-                "image_id": row_dict["ImageId"],
-                "file_name": row_dict["File_Name"],
-                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))]
-        ]
-
-        output_str = json.dumps(output_list, ensure_ascii=False)
-
-        return func.HttpResponse(
-            output_str,
+            json.dumps(output_list, ensure_ascii=False),
             mimetype="application/json",
             status_code=200
         )
@@ -2986,88 +2763,4 @@ def imagecontenthistory(req: func.HttpRequest) -> func.HttpResponse:
         if conn:
             conn.close()
         logging.info("SQL connection and cursor closed for Blog Content History function.")
-
-
-@app.function_name(name="ImagePreviewFile")
-@app.route(route="ImagePreviewFile", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def ImagePreviewFile(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info("Python HTTP trigger function processed a request for Image Content History.")
-
-    try:
-        req_json = req.get_json()
-        parameters = req_json.get("parameters", {})
-
-        user_email = parameters.get("user_email")
-        image_id = parameters.get('image_id')
-        if not user_email:
-            return func.HttpResponse(
-                json.dumps({"error": "User email is required"}),
-                mimetype="application/json",
-                status_code=400
-            )
-
-        # Connect to SQL
-        conn = get_sql_connection()
-        cursor = conn.cursor()
-
-        # Fetch columns
-        columns_to_fetch = ["ImageId", "File_Name","file_link" ,"UpdatedTime"]
-        columns_str = ", ".join(columns_to_fetch)
-        sql_query = f"""
-            SELECT {columns_str} 
-            FROM ImageContent 
-            WHERE UserEmail = ?  AND ImageId= ?
-            ORDER BY UpdatedTime DESC
-        """
-        cursor.execute(sql_query, user_email,image_id )
-        rows = cursor.fetchall()
-
-        # Prepare output
-        column_names = [col[0] for col in cursor.description]
-        output_list = [
-            {
-                "image_id": row_dict["ImageId"],
-                "file_name": row_dict["File_Name"],
-                "file_link":row_dict["file_link"],
-                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))]
-        ]
-
-        output_str = json.dumps(output_list, ensure_ascii=False)
-
-        return func.HttpResponse(
-            output_str,
-            mimetype="application/json",
-            status_code=200
-        )
-
-    except json.JSONDecodeError as e:
-        logging.error(f"Invalid JSON in request body: {e}")
-        return func.HttpResponse(
-            json.dumps({"error": "Invalid JSON format in request body."}),
-            mimetype="application/json",
-            status_code=400
-        )
-    except pyodbc.Error as db_err:
-        logging.exception(f"Database error occurred: {db_err}")
-        return func.HttpResponse(
-            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
-            mimetype="application/json",
-            status_code=500
-        )
-    except Exception as e:
-        logging.exception("An unexpected error occurred in Image Content History function.")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
-    finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
-        logging.info("SQL connection and cursor closed for Image Content History function.")
 
