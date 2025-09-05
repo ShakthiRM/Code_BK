@@ -207,7 +207,10 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             "v-jshubham@microsoft.com",
             "v-sanjuyadav@microsoft.com",
             "v-mkarthika@microsoft.com",
-            "v-kmosha@microsoft.com"
+            "v-kmosha@microsoft.com",
+            "v-kmosha@microsoft.com",
+            "Romani.Patel@microsoft.com",
+            "ropate@microsoft.com"
         ]
 
         # Step 3: Format results
@@ -1057,6 +1060,39 @@ def append_image_content_to_query(query, image_ids):
 
     return query
 
+def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=None):
+    chat_history = []
+
+    # Fetch all queries and replies for this session
+    cursor.execute("""
+        SELECT query, reply_formatted
+        FROM GAI_Responses
+        WHERE ChatSessionID = ? AND user_email = ?
+        ORDER BY start_time ASC
+    """, (chat_session_id, user_email))
+    
+    rows = cursor.fetchall()
+
+    if task_type == "Blog" and blog_id:
+        # Blog flow → append blog content to first query
+        for idx, row in enumerate(rows):
+            if row.query:
+                if idx == 0:  # first query only
+                    query_text = append_blog_content_to_query(row.query, blog_id)
+                else:
+                    query_text = row.query
+                chat_history.append({"inputs": {"query": query_text}})
+            if row.reply_formatted:
+                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+    else:
+        # Non-Blog flow → normal query/reply pairs
+        for row in rows:
+            if row.query:
+                chat_history.append({"inputs": {"query": row.query}})
+            if row.reply_formatted:
+                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+
+    return chat_history
 
 
 @app.function_name(name="promptflow")
@@ -1066,7 +1102,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     activity = req.get_json().get("parameters", {})
     logging.info('Python HTTP trigger function processed a request.')
     
-    chat_history = activity["chat_history"]
+    #chat_history = activity["chat_history"]
     Partitionkey="c837d785-89ac-51d0-a16e-27c9b2d7u3e0"
     row_key =activity["row_key"]
     query = activity["query"]
@@ -1119,7 +1155,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
-
+        chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id)
+        logging.info(f"Chat history: {chat_history}")
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
         starttime=datetime.now(timezone.utc)
@@ -2534,23 +2571,24 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
         blob_name = f"{blog_id}/{file_name}"
         upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
-        try:
-            user_delegation_key = request_user_delegation_key(blob_service_client)
+        file_link=f"{blog_id}/{file_name}"
+        # try:
+        #     user_delegation_key = request_user_delegation_key(blob_service_client)
+        #     file_link=f"{blog_id}/{file_name}"
+        #     sas_token = generate_blob_sas(
+        #         account_name=storage_acct_name,
+        #         container_name=container_name,
+        #         blob_name=blob_name,
+        #         user_delegation_key=user_delegation_key,
+        #         permission=BlobSasPermissions(read=True),
+        #         start=datetime.now(timezone.utc) - timedelta(minutes=15),
+        #         expiry=datetime.now(timezone.utc) + timedelta(hours=2)
+        #     )
 
-            sas_token = generate_blob_sas(
-                account_name=storage_acct_name,
-                container_name=container_name,
-                blob_name=blob_name,
-                user_delegation_key=user_delegation_key,
-                permission=BlobSasPermissions(read=True),
-                start=datetime.now(timezone.utc) - timedelta(minutes=15),
-                expiry=datetime.now(timezone.utc) + timedelta(hours=2)
-            )
-
-            file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
-        except Exception as e:
-            logging.error(f"SAS generation failed: {e}")
-            file_link = ""
+        #     file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+        # except Exception as e:
+        #     logging.error(f"SAS generation failed: {e}")
+        #     file_link = ""
 
         # 4. Update SQL Table
         update_sql_table(
@@ -2706,6 +2744,8 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
         # Fetch columns
         columns_to_fetch = ["BlogId", "File_Name","file_link" ,"UpdatedTime"]
         columns_str = ", ".join(columns_to_fetch)
+        storage_acct_name = "capdevdmssecurestorage"
+        container_name = "ama-blog-content"
         sql_query = f"""
             SELECT {columns_str} 
             FROM BlogContent 
@@ -2717,21 +2757,45 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 
         # Prepare output
         column_names = [col[0] for col in cursor.description]
-        output_list = [
-            {
-                "blog_id": row_dict["BlogId"],
-                "file_name": row_dict["File_Name"],
-                "file_link":row_dict["file_link"],
-                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))]
-        ]
+        output_list = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            blog_id_val = row_dict["BlogId"]
+            file_name_val = row_dict["File_Name"]
+            blob_name = row_dict["file_link"]  
 
-        output_str = json.dumps(output_list, ensure_ascii=False)
+            # Generate new SAS token for this file
+            try:
+                blob_service_client = BlobServiceClient(
+                    account_url=f"https://{storage_acct_name}.blob.core.windows.net",
+                    credential=DefaultAzureCredential()
+                )
+                user_delegation_key = request_user_delegation_key(blob_service_client)
+                expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
+                sas_token = generate_blob_sas(
+                    account_name=storage_acct_name,
+                    container_name="ama-blog-content",
+                    blob_name=blob_name,
+                    user_delegation_key=user_delegation_key,
+                    permission=BlobSasPermissions(read=True),
+                    start=datetime.now(timezone.utc) - timedelta(minutes=15),
+                    expiry=expiry_time
+                )
+                file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+            except Exception as e:
+                logging.error(f"SAS generation failed for {blob_name}: {e}")
+                file_link = None
+
+            output_list.append({
+                "blog_id": blog_id_val,
+                "file_name": file_name_val,
+                "file_link": file_link,
+                "expiry_time": expiry_time.isoformat() if expiry_time else None,
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+            })
 
         return func.HttpResponse(
-            output_str,
+            json.dumps(output_list, ensure_ascii=False),
             mimetype="application/json",
             status_code=200
         )
@@ -2762,9 +2826,7 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             cursor.close()
         if conn:
             conn.close()
-        logging.info("SQL connection and cursor closed for Blog Content History function.")
-
-
+        logging.info("SQL connection and cursor closed for Blog preview Files")
 #--------------------------------Image Concept-------------------------------------
 
 @app.function_name(name="Image")
