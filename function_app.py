@@ -212,6 +212,16 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             "Romani.Patel@microsoft.com",
             "ropate@microsoft.com"
         ]
+        user_email_image = [
+            "v-sabirami@microsoft.com",
+            "v-pgatiyala@microsoft.com",
+            "v-senallappa@microsoft.com",
+            "v-arymittal@microsoft.com",
+            "v-jshubham@microsoft.com",
+            "v-sanjuyadav@microsoft.com",
+            "v-mkarthika@microsoft.com",
+            "v-kmosha@microsoft.com",
+        ]
 
         # Step 3: Format results
         grouped_result = {}
@@ -221,6 +231,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
                 continue
             if task_name == "Blog" and user_email not in user_email_blog:
+                continue
+            if task_name == "Image" and user_email not in user_email_image:
                 continue
            
             item = {
@@ -426,7 +438,8 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "task_type",
             "audience_row_key",
             "audience_id",
-            "blog_id"
+            "blog_id",
+            "image_id"
 
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -446,6 +459,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         audience_id=first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
         blog_id=first_row_dict["blog_id"]
+        image_id=first_row_dict["image_id"]
         chat_history = [
             {
                 "row_key": row_dict["RowKey"],
@@ -462,6 +476,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "blog_id":blog_id,
+            "image_id":image_id,
             "audience_selected": audience_selected,
             "audience_id":audience_id,
             "tasks": tasks,
