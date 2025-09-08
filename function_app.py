@@ -1075,7 +1075,7 @@ def append_image_content_to_query(query, image_ids):
 
     return query
 
-def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=None):
+def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=None, image_id=None):
     chat_history = []
 
     # Fetch all queries and replies for this session
@@ -1094,6 +1094,17 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
             if row.query:
                 if idx == 0:  # first query only
                     query_text = append_blog_content_to_query(row.query, blog_id)
+                else:
+                    query_text = row.query
+                chat_history.append({"inputs": {"query": query_text}})
+            if row.reply_formatted:
+                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+
+    if task_type == "Image" and image_id:
+        for idx, row in enumerate(rows):
+            if row.query:
+                if idx == 0:  # first query only
+                    query_text = append_image_content_to_query(row.query, image_id)
                 else:
                     query_text = row.query
                 chat_history.append({"inputs": {"query": query_text}})
@@ -1170,7 +1181,13 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
-        chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id)
+        if task_type == "Blog":
+            chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=blog_id)
+        elif task_type == "Image":
+            chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, image_id=image_ids)
+        else:
+            chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type)
+
         logging.info(f"Chat history: {chat_history}")
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
