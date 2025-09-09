@@ -23,6 +23,7 @@ azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
 
 # Create the BlobServiceClient object
 blob_service_client = BlobServiceClient(account_url, credential=credential)
+BlogContent= os.getenv("BlogContent", "BlogContent")
 
 def get_curr_time():
     # Return timezone-aware datetime in UTC
@@ -37,7 +38,7 @@ def update_sql_table(partition_key, blog_id, status, account_url, container_name
 
         # Upsert logic (insert if not exists, update if exists)
         upsert_query = f"""
-        MERGE INTO BlogContent AS target
+        MERGE INTO {BlogContent} AS target
         USING (SELECT ? AS PartitionKey, ? AS BlogId) AS source
         ON target.PartitionKey = source.PartitionKey AND target.BlogId = source.BlogId
         WHEN MATCHED THEN 
@@ -121,8 +122,8 @@ def save_to_file(data, folder_name, file_name, file_format="json"):
 
 
 def update_table_status(partition_key, blog_id, status, **kwargs):
-    """
-    Updates or inserts a record in the Azure SQL BlogContent table.
+    f"""
+    Updates or inserts a record in the Azure SQL {BlogContent} table.
     Equivalent to the old Azure Table Storage upsert.
     """
     try:
@@ -152,7 +153,7 @@ def update_table_status(partition_key, blog_id, status, **kwargs):
 
         # Merge query for upsert
         merge_query = f"""
-        MERGE INTO BlogContent AS target
+        MERGE INTO {BlogContent} AS target
         USING (SELECT ? AS PartitionKey, ? AS BlogId) AS source
         ON target.PartitionKey = source.PartitionKey AND target.BlogId = source.BlogId
         WHEN MATCHED THEN

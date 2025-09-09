@@ -22,7 +22,7 @@ from openai import AzureOpenAI
 AZURE_OPENAI_ENDPOINT_CNE = "https://cap-dev-dms-cne-openai.openai.azure.com/"
 AZURE_OPENAI_DEPLOYMENT = "gpt-4.1"
 AZURE_OPENAI_API_VERSION = '2025-01-01-preview'
-
+ImageContent=os.getenv("ImageContent", "ImageContent")
 
 token_provider =get_bearer_token_provider(
             DefaultAzureCredential(), 
@@ -53,7 +53,7 @@ def update_sql_table_image(partition_key, image_id, status, account_url, contain
 
         # Upsert logic (insert if not exists, update if exists)
         upsert_query = f"""
-        MERGE INTO ImageContent AS target
+        MERGE INTO {ImageContent} AS target
         USING (SELECT ? AS PartitionKey, ? AS ImageId) AS source
         ON target.PartitionKey = source.PartitionKey AND target.ImageId = source.ImageId
         WHEN MATCHED THEN 
@@ -112,8 +112,8 @@ def save_to_file_image(data, folder_name, file_name, file_format="json"):
     
 
 def update_table_status_image(partition_key, image_id, status, **kwargs):
-    """
-    Updates or inserts a record in the Azure SQL ImageContent table.
+    f"""
+    Updates or inserts a record in the Azure SQL {ImageContent} table.
     Equivalent to the old Azure Table Storage upsert.
     """
     try:
@@ -143,7 +143,7 @@ def update_table_status_image(partition_key, image_id, status, **kwargs):
 
         # Merge query for upsert
         merge_query = f"""
-        MERGE INTO ImageContent AS target
+        MERGE INTO {ImageContent} AS target
         USING (SELECT ? AS PartitionKey, ? AS ImageId) AS source
         ON target.PartitionKey = source.PartitionKey AND target.ImageId = source.ImageId
         WHEN MATCHED THEN
