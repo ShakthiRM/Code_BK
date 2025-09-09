@@ -93,6 +93,16 @@ token_provider = get_bearer_token_provider(
     "https://cognitiveservices.azure.com/.default"  
 )  
 
+OverallFeedback = os.getenv("OverallFeedback", "OverallFeedback")
+BlogContent= os.getenv("BlogContent", "BlogContent")
+GAI_Responses= os.getenv("GAI_Responses", "GAI_Responses")
+ImageContent=os.getenv("ImageContent", "ImageContent")
+PersonaListGet=os.getenv("PersonaListGet", "PersonaListGet")
+PromptHistoryTitle=os.getenv("PromptHistoryTitle", "PromptHistoryTitle")
+PromptTable=os.getenv("PromptTable","PromptTable")
+ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
+UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
+
 def get_sql_connection():
     """Get actual SQL connection to Fabric SQL Database using AccessToken method."""
     try:
@@ -192,11 +202,11 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
 
         # Step 1: Query allowed emails
-        sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
+        sql_query_allowed_emails = f"SELECT user_email FROM {UserAccessEmail}"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
         allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
-        sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM {PromptTable}"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
         user_email_blog = [
@@ -281,7 +291,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
 
         # Step 1: Query allowed emails
-        sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
+        sql_query_allowed_emails = f"SELECT user_email FROM {UserAccessEmail}"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
 
@@ -296,13 +306,13 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "audience_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
-        query = f"SELECT {columns_str} FROM PersonaListGet"
+        query = f"SELECT {columns_str} FROM {PersonaListGet}"
         logging.info(f"Executing SQL query: {query}")
         cursor.execute(query)
         rows = cursor.fetchall()
         column_names = [column[0] for column in cursor.description]
         data = [dict(zip(column_names, row)) for row in rows]
-        logging.info(f"Fetched {len(data)} rows from PersonaListGet")
+        logging.info(f"Fetched {len(data)} rows from {PersonaListGet}")
         df = pd.DataFrame(data)
         if 'SubAudience' not in df.columns:
             df['SubAudience'] = ""
@@ -448,9 +458,9 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 
         ]
         columns_str = ", ".join(columns_to_fetch)
-        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
+        sql_query = f" SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on GAI_Responses for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
+        logging.info(f"Executing SQL query on {GAI_Responses} for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
         cursor.execute(sql_query, user_email,chat_session_id)
         
         rows = cursor.fetchall()
@@ -556,8 +566,8 @@ def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         conn = get_sql_connection()
         cursor = conn.cursor()
 
-        insert_query = """
-            INSERT INTO OverallFeedback (
+        insert_query = f"""
+            INSERT INTO {OverallFeedback} (
              User_Email, Session_Time, Session_Feedback, Feedback_Rating
             ) VALUES (?, ?, ?, ?)
             """
@@ -618,7 +628,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
-        query = "SELECT COUNT(*) FROM GAI_Responses WHERE RowKey = ? And  ChatSessionID =?"
+        query = f"SELECT COUNT(*) FROM {GAI_Responses} WHERE RowKey = ? And  ChatSessionID =?"
         cursor.execute(query, (row_key,chat_session_id))
         row_exists = cursor.fetchone()[0]
 
@@ -629,7 +639,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
                 f"No record found with RowKey = {row_key} or ChatSessionID ={chat_session_id}",
                 status_code=404
             )
-        update_query = "UPDATE GAI_Responses SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
+        update_query = f"UPDATE {GAI_Responses} SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
         cursor.execute(update_query, (feedback, row_key, chat_session_id ))
         conn.commit()
 
@@ -733,7 +743,7 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         columns_str = ", ".join(columns_to_fetch)
         query = f"""
             SELECT {columns_str}
-            FROM PromptHistoryTitle
+            FROM {PromptHistoryTitle}
             WHERE UserEmail = ?
             ORDER BY TimeDate DESC
         """ 
@@ -825,7 +835,7 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
         chat_session_id = parameters['chat_session_id']
         row_key = parameters['row_key']
 
-        insert_query = """
+        insert_query = f"""
             WITH NumberedResults AS (  
                 SELECT   
                     ChatSessionID,   
@@ -833,12 +843,12 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
                     ? as ShareSessionID,
                     user_email,  
                     ROW_NUMBER() OVER (ORDER BY start_time ASC) as RowNum  
-                FROM GAI_Responses  
+                FROM {GAI_Responses}
                 WHERE ChatSessionID = ? 
                 AND user_email = ?
             )  
 
-            INSERT INTO ShareChatSessionMapping (
+            INSERT INTO {ShareChatSessionMapping} (
             ChatSessionID, RowKey, ShareSessionID, user_email
             )
             SELECT ChatSessionID, RowKey, ShareSessionID, user_email 
@@ -921,9 +931,9 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             "audience_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
-        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE RowKey IN (SELECT RowKey FROM ShareChatSessionMapping WHERE ShareSessionID = ?) ORDER BY start_time ASC"
+        sql_query = f" SELECT {columns_str} FROM {GAI_Responses} WHERE RowKey IN (SELECT RowKey FROM {ShareChatSessionMapping} WHERE ShareSessionID = ?) ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on GAI_Responses for share_session_id: {share_session_id}")
+        logging.info(f"Executing SQL query on {GAI_Responses} for share_session_id: {share_session_id}")
         cursor.execute(sql_query, share_session_id)
         
         rows = cursor.fetchall()
@@ -1084,16 +1094,16 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
     chat_history = []
 
     # Fetch all queries and replies for this session
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT query, reply_formatted
-        FROM GAI_Responses
+        FROM {GAI_Responses}
         WHERE ChatSessionID = ? AND user_email = ?
         ORDER BY start_time ASC
     """, (chat_session_id, user_email))
     
     rows = cursor.fetchall()
 
-    if task_type == "Blog" and blog_id:
+    if task_type == "Blog Review & Refine" and blog_id:
         # Blog flow → append blog content to first query
         # for idx, row in enumerate(rows):
         #     if row.query:
@@ -1173,7 +1183,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     MAX_CONVO_LENGTH = 5000
     retriever_type = "MarketingMessageSimplify"
     audience_id=activity["audience_id"]
-    if task_type== "Blog":
+    if task_type== "Blog Review & Refine":
       blog_id=activity["blog_id"]
       query = append_blog_content_to_query(query, blog_id)
       logging.info(f"Blog query: {query}")
@@ -1206,7 +1216,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
-        if task_type == "Blog":
+        if task_type == "Blog Review & Refine":
             chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=blog_id)
         elif task_type == "Image":
             chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, image_id=image_ids)
@@ -1218,9 +1228,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
         starttime=datetime.now(timezone.utc)
         
-        if task_type == "Blog":
-            insert_query = """
-                INSERT INTO GAI_Responses (
+        if task_type == "Blog Review & Refine":
+            insert_query = f"""
+                INSERT INTO {GAI_Responses} (
                     Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
                     query, conversation, search_intents, current_msg_intent,
                     start_time, status, feedback, task_type, audience_selected, tasks, audience_id, blog_id
@@ -1234,8 +1244,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
 
         elif task_type == "Image":
-            insert_query = """
-                INSERT INTO GAI_Responses (
+            insert_query = f"""
+                INSERT INTO {GAI_Responses} (
                     Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
                     query, conversation, search_intents, current_msg_intent,
                     start_time, status, feedback, task_type, audience_selected, tasks, audience_id, image_id
@@ -1250,8 +1260,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
 
         else:
-            insert_query = """
-                INSERT INTO GAI_Responses (
+            insert_query = f"""
+                INSERT INTO {GAI_Responses} (
                     Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
                     query, conversation, search_intents, current_msg_intent,
                     start_time, status, feedback, task_type, audience_selected, tasks, audience_id
@@ -1277,8 +1287,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=prompt_version,
         )
         response_unformatted = res_llm_response["reply"]
-        update_query_1 = """
-        UPDATE GAI_Responses
+        update_query_1 = f"""
+        UPDATE {GAI_Responses}
         SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?
         WHERE RowKey = ?
         """
@@ -1399,8 +1409,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         while len(followup_questions) < 3:
             followup_questions.append({"title": "", "Question": ""})
 
-        update_query_2 = """
-        UPDATE GAI_Responses
+        update_query_2 = f"""
+        UPDATE {GAI_Responses}
         SET reply_formatted = ?, end_time = ?, status = 'DONE'
         WHERE RowKey = ?
         """
@@ -1423,8 +1433,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             row_key
         ))
         conn.commit()
-        upsert_prompttile = """
-        MERGE PromptHistoryTitle AS target
+        upsert_prompttile = f"""
+        MERGE {PromptHistoryTitle} AS target
         USING (SELECT ? AS ChatSessionID) AS source
         ON (target.ChatSessionID = source.ChatSessionID)
         WHEN MATCHED THEN
@@ -1714,7 +1724,7 @@ def get_table_entities(query, params=None):
     return results
 
 def get_persona_details(persona_row_key):
-    query = "SELECT * FROM PersonaListGet WHERE RowKey = ?"
+    query = f"SELECT * FROM {PersonaListGet} WHERE RowKey = ?"
     result = get_table_entities(query, [persona_row_key])
 
     if result:
@@ -2737,7 +2747,7 @@ def blogcontenthistory(req: func.HttpRequest) -> func.HttpResponse:
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"""
             SELECT {columns_str} 
-            FROM BlogContent 
+            FROM {BlogContent}
             WHERE UserEmail = ? 
             ORDER BY UpdatedTime DESC
         """
@@ -2821,7 +2831,7 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
         container_name = "ama-blog-content"
         sql_query = f"""
             SELECT {columns_str} 
-            FROM BlogContent 
+            FROM {BlogContent}
             WHERE UserEmail = ?  AND BlogId= ?
             ORDER BY UpdatedTime DESC
         """
@@ -3067,7 +3077,7 @@ def imagecontenthistory(req: func.HttpRequest) -> func.HttpResponse:
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"""
             SELECT {columns_str} 
-            FROM ImageContent 
+            FROM {ImageContent}
             WHERE UserEmail = ? 
             ORDER BY UpdatedTime DESC
         """
@@ -3150,7 +3160,7 @@ def ImagePreviewFile(req: func.HttpRequest) -> func.HttpResponse:
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"""
             SELECT {columns_str} 
-            FROM ImageContent 
+            FROM {ImageContent} 
             WHERE UserEmail = ?  AND ImageId= ?
             ORDER BY UpdatedTime DESC
         """
