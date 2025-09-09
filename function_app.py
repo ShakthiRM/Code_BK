@@ -210,7 +210,12 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             "v-kmosha@microsoft.com",
             "v-kmosha@microsoft.com",
             "Romani.Patel@microsoft.com",
-            "ropate@microsoft.com"
+            "ropate@microsoft.com",
+            "v-shaikso@microsoft.com",
+            "v-bikkasanir@microsoft.com",
+            "v-rishavraj@microsoft.com",
+            "v-harithash@microsoft.com",
+            "v-dharsans@microsoft.com"
         ]
         user_email_image = [
             "v-sabirami@microsoft.com",
@@ -1090,13 +1095,27 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
 
     if task_type == "Blog" and blog_id:
         # Blog flow → append blog content to first query
-        for idx, row in enumerate(rows):
+        # for idx, row in enumerate(rows):
+        #     if row.query:
+        #         if idx == 0:  # first query only
+        #             query_text = append_blog_content_to_query(row.query, blog_id)
+        #         else:
+        #             query_text = row.query
+        #         chat_history.append({"inputs": {"query": query_text}})
+        #     if row.reply_formatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        first_row = rows[0]
+        if first_row.query:
+            first_query = append_blog_content_to_query(first_row.query, blog_id)
+            chat_history.append({"inputs": {"query": first_query}})
+        if first_row.reply_formatted:
+            chat_history.append({"outputs": {"reply": first_row.reply_formatted}})
+
+        # Last 2 rows (excluding first if overlap)
+        last_rows = rows[-2:]
+        for row in last_rows:
             if row.query:
-                if idx == 0:  # first query only
-                    query_text = append_blog_content_to_query(row.query, blog_id)
-                else:
-                    query_text = row.query
-                chat_history.append({"inputs": {"query": query_text}})
+                chat_history.append({"inputs": {"query": row.query}})
             if row.reply_formatted:
                 chat_history.append({"outputs": {"reply": row.reply_formatted}})
 
@@ -1112,7 +1131,13 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
                 chat_history.append({"outputs": {"reply": row.reply_formatted}})
     else:
         # Non-Blog flow → normal query/reply pairs
-        for row in rows:
+        # for row in rows:
+        #     if row.query:
+        #         chat_history.append({"inputs": {"query": row.query}})
+        #     if row.reply_formatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        last_rows = rows[-3:]
+        for row in last_rows:
             if row.query:
                 chat_history.append({"inputs": {"query": row.query}})
             if row.reply_formatted:
@@ -1355,6 +1380,22 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         except Exception as e:
             print(f"Error extracting follow-up questions: {e}")
             followup_questions = []
+        if not followup_questions:
+                followup_questions = [
+                    {
+                        "title": "Refine for Audience",
+                        "Question": "Adjust the response further to better match your target audience’s tone and style?"
+                    },
+                    {
+                        "title": "Expand Content Ideas",
+                        "Question": f"Suggest additional angles, examples, or details that could strengthen this {task_type} for {audience_selected}?"
+                    },
+                    {
+                        "title": "Next Step Guidance",
+                        "Question": "Recommend the next steps—such as formatting, structure, or related improvements—based on this output?"
+                    }
+                ]
+            
         while len(followup_questions) < 3:
             followup_questions.append({"title": "", "Question": ""})
 
