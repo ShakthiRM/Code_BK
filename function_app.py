@@ -3133,9 +3133,9 @@ def imagecontenthistory(req: func.HttpRequest) -> func.HttpResponse:
         logging.info("SQL connection and cursor closed for Blog Content History function.")
 
 
-@app.function_name(name="ImagePreviewFile")
-@app.route(route="ImagePreviewFile", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def ImagePreviewFile(req: func.HttpRequest) -> func.HttpResponse:
+@app.function_name(name="ImagePreviewFiles")
+@app.route(route="ImagePreviewFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
     logging.info("Python HTTP trigger function processed a request for Image Content History.")
 
     try:
@@ -3158,9 +3158,11 @@ def ImagePreviewFile(req: func.HttpRequest) -> func.HttpResponse:
         # Fetch columns
         columns_to_fetch = ["ImageId", "File_Name","file_link" ,"UpdatedTime"]
         columns_str = ", ".join(columns_to_fetch)
+        storage_acct_name = "capdevdmssecurestorage"
+        container_name = "ama-image-content"
         sql_query = f"""
             SELECT {columns_str} 
-            FROM {ImageContent} 
+            FROM {ImageContent}
             WHERE UserEmail = ?  AND ImageId= ?
             ORDER BY UpdatedTime DESC
         """
@@ -3169,21 +3171,45 @@ def ImagePreviewFile(req: func.HttpRequest) -> func.HttpResponse:
 
         # Prepare output
         column_names = [col[0] for col in cursor.description]
-        output_list = [
-            {
-                "image_id": row_dict["ImageId"],
-                "file_name": row_dict["File_Name"],
-                "file_link":row_dict["file_link"],
-                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))]
-        ]
+        output_list = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            image_id_val = row_dict["ImageId"]
+            file_name_val = row_dict["File_Name"]
+            blob_name = row_dict["file_link"]  
 
-        output_str = json.dumps(output_list, ensure_ascii=False)
+            # Generate new SAS token for this file
+            try:
+                blob_service_client = BlobServiceClient(
+                    account_url=f"https://{storage_acct_name}.blob.core.windows.net",
+                    credential=DefaultAzureCredential()
+                )
+                user_delegation_key = request_user_delegation_key(blob_service_client)
+                expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
+                sas_token = generate_blob_sas(
+                    account_name=storage_acct_name,
+                    container_name="ama-image-content",
+                    blob_name=blob_name,
+                    user_delegation_key=user_delegation_key,
+                    permission=BlobSasPermissions(read=True),
+                    start=datetime.now(timezone.utc) - timedelta(minutes=15),
+                    expiry=expiry_time
+                )
+                file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+            except Exception as e:
+                logging.error(f"SAS generation failed for {blob_name}: {e}")
+                file_link = None
+
+            output_list.append({
+                "image_id": image_id_val,
+                "file_name": file_name_val,
+                "file_link": file_link,
+                "expiry_time": expiry_time.isoformat() if expiry_time else None,
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+            })
 
         return func.HttpResponse(
-            output_str,
+            json.dumps(output_list, ensure_ascii=False),
             mimetype="application/json",
             status_code=200
         )
@@ -3214,5 +3240,4 @@ def ImagePreviewFile(req: func.HttpRequest) -> func.HttpResponse:
             cursor.close()
         if conn:
             conn.close()
-        logging.info("SQL connection and cursor closed for Image Content History function.")
-
+        logging.info("SQL connection and cursor closed for Image preview Files")
