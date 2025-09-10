@@ -137,7 +137,7 @@ def update_table_status_image(partition_key, image_id, status, **kwargs):
         col_placeholders = ", ".join("?" for _ in columns)
         col_names = ", ".join(columns)
 
-        # Build SET clause for update (exclude PartitionKey, BlogId, CreatedTime)
+        # Build SET clause for update (exclude PartitionKey, ImageId, CreatedTime)
         set_clause = ", ".join(f"{col} = ?" for col in columns if col not in ("PartitionKey", "ImageId", "CreatedTime"))
         update_values = [values_matched[columns.index(col)] for col in columns if col not in ("PartitionKey", "ImageId", "CreatedTime")]
 

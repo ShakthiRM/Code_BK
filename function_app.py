@@ -491,8 +491,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "blog_id":blog_id,
-            #"image_id":image_id.split(","),
-            "image_id":image_id,
+            "image_id":image_id.split(","),
             "audience_selected": audience_selected,
             "audience_id":audience_id,
             "tasks": tasks,
@@ -3142,14 +3141,17 @@ def imagecontenthistory(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="ImagePreviewFiles")
 @app.route(route="ImagePreviewFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info("Python HTTP trigger function processed a request for Image Content History.")
+    logging.info("Python HTTP trigger function processed a request for Image Preview Files.")
 
     try:
         req_json = req.get_json()
         parameters = req_json.get("parameters", {})
 
         user_email = parameters.get("user_email")
-        image_id = parameters.get('image_id')
+        logging.info(f"User Email : {user_email}")
+        image_id = parameters.get("image_id")
+        logging.info(f"Image Id : {image_id}")
+
         if not user_email:
             return func.HttpResponse(
                 json.dumps({"error": "User email is required"}),
@@ -3161,61 +3163,69 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
         conn = get_sql_connection()
         cursor = conn.cursor()
 
-        # Fetch columns
-        columns_to_fetch = ["ImageId", "File_Name","file_link" ,"UpdatedTime"]
+        # Fetch required columns
+        columns_to_fetch = ["ImageId", "File_Name", "file_link", "UpdatedTime"]
         columns_str = ", ".join(columns_to_fetch)
         storage_acct_name = "capdevdmssecurestorage"
         container_name = "ama-image-content"
         sql_query = f"""
-            SELECT {columns_str} 
+            SELECT {columns_str}
             FROM {ImageContent}
-            WHERE UserEmail = ?  AND ImageId= ?
+            WHERE UserEmail = ? AND ImageId = ?
             ORDER BY UpdatedTime DESC
         """
-        cursor.execute(sql_query, user_email,image_id )
-        rows = cursor.fetchall()
+        cursor.execute(sql_query, user_email, image_id)
+        row = cursor.fetchone()
+        logging.info(f"Row fetched : {row}")
 
-        # Prepare output
+        if not row:
+            return func.HttpResponse(
+                json.dumps({"error": "No image found for the given user and image ID"}),
+                mimetype="application/json",
+                status_code=404
+            )
+
+        # Prepare output object
         column_names = [col[0] for col in cursor.description]
-        output_list = []
-        for row in rows:
-            row_dict = dict(zip(column_names, row))
-            image_id_val = row_dict["ImageId"]
-            file_name_val = row_dict["File_Name"]
-            blob_name = row_dict["file_link"]  
+        row_dict = dict(zip(column_names, row))
 
-            # Generate new SAS token for this file
-            try:
-                blob_service_client = BlobServiceClient(
-                    account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential()
-                )
-                user_delegation_key = request_user_delegation_key(blob_service_client)
-                expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
-                sas_token = generate_blob_sas(
-                    account_name=storage_acct_name,
-                    container_name="ama-image-content",
-                    blob_name=blob_name,
-                    user_delegation_key=user_delegation_key,
-                    permission=BlobSasPermissions(read=True),
-                    start=datetime.now(timezone.utc) - timedelta(minutes=15),
-                    expiry=expiry_time
-                )
-                file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
-            except Exception as e:
-                logging.error(f"SAS generation failed for {blob_name}: {e}")
-                file_link = None
+        image_id_val = row_dict["ImageId"]
+        file_name_val = row_dict["File_Name"]
+        blob_name = row_dict["file_link"]
 
-            output_list.append({
-                "image_id": image_id_val,
-                "file_name": file_name_val,
-                "file_link": file_link,
-                "expiry_time": expiry_time.isoformat() if expiry_time else None,
-                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
-            })
+        # Generate SAS token
+        try:
+            blob_service_client = BlobServiceClient(
+                account_url=f"https://{storage_acct_name}.blob.core.windows.net",
+                credential=DefaultAzureCredential()
+            )
+            user_delegation_key = request_user_delegation_key(blob_service_client)
+            expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
+            sas_token = generate_blob_sas(
+                account_name=storage_acct_name,
+                container_name=container_name,
+                blob_name=blob_name,
+                user_delegation_key=user_delegation_key,
+                permission=BlobSasPermissions(read=True),
+                start=datetime.now(timezone.utc) - timedelta(minutes=15),
+                expiry=expiry_time
+            )
+            file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+        except Exception as e:
+            logging.error(f"SAS generation failed for {blob_name}: {e}")
+            file_link = None
+            expiry_time = None
+
+        output_obj = {
+            "image_id": image_id_val,
+            "file_name": file_name_val,
+            "file_link": file_link,
+            "expiry_time": expiry_time.isoformat() if expiry_time else None,
+            "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+        }
 
         return func.HttpResponse(
-            json.dumps(output_list, ensure_ascii=False),
+            json.dumps(output_obj, ensure_ascii=False),
             mimetype="application/json",
             status_code=200
         )
@@ -3235,7 +3245,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             status_code=500
         )
     except Exception as e:
-        logging.exception("An unexpected error occurred in Image Content History function.")
+        logging.exception("An unexpected error occurred in Image Preview Files function.")
         return func.HttpResponse(
             json.dumps({"error": "Something went wrong.", "details": str(e)}),
             mimetype="application/json",
@@ -3246,4 +3256,4 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             cursor.close()
         if conn:
             conn.close()
-        logging.info("SQL connection and cursor closed for Image preview Files")
+        logging.info("SQL connection and cursor closed for Image Preview Files")
