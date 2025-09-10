@@ -245,7 +245,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             tile = row[1]  # TileName
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
                 continue
-            if task_name == "Blog" and user_email not in user_email_blog:
+            if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
                 continue
             if task_name == "Image" and user_email not in user_email_image:
                 continue
@@ -491,6 +491,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "blog_id":blog_id,
+            #"image_id":image_id.split(","),
             "image_id":image_id,
             "audience_selected": audience_selected,
             "audience_id":audience_id,
@@ -1102,6 +1103,8 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
     """, (chat_session_id, user_email))
     
     rows = cursor.fetchall()
+    if not rows:
+     return chat_history
 
     if task_type == "Blog Review & Refine" and blog_id:
         # Blog flow → append blog content to first query
@@ -1120,14 +1123,14 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
             chat_history.append({"inputs": {"query": first_query}})
         if first_row.reply_formatted:
             chat_history.append({"outputs": {"reply": first_row.reply_formatted}})
-
+        if len(rows) > 1:
         # Last 2 rows (excluding first if overlap)
-        last_rows = rows[-2:]
-        for row in last_rows:
-            if row.query:
-                chat_history.append({"inputs": {"query": row.query}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+            last_rows = rows[-2:]
+            for row in last_rows:
+                if row.query:
+                    chat_history.append({"inputs": {"query": row.query}})
+                if row.reply_formatted:
+                    chat_history.append({"outputs": {"reply": row.reply_formatted}})
 
     if task_type == "Image" and image_id:
         for idx, row in enumerate(rows):
@@ -1218,6 +1221,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
         if task_type == "Blog Review & Refine":
             chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=blog_id)
+            if not chat_history:
+             chat_history = []
+             logging.info(f"Chat history: {chat_history}")
         elif task_type == "Image":
             chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, image_id=image_ids)
         else:
@@ -1419,7 +1425,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         ))
         conn.commit()
 
-        update_query_3 = """UPDATE GAI_Responses
+        update_query_3 = f"""UPDATE {GAI_Responses}
             SET 
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
