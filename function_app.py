@@ -209,24 +209,24 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM {PromptTable}"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
-        user_email_blog = [
-            "v-sabirami@microsoft.com",
-            "v-pgatiyala@microsoft.com",
-            "v-senallappa@microsoft.com",
-            "v-arymittal@microsoft.com",
-            "v-jshubham@microsoft.com",
-            "v-sanjuyadav@microsoft.com",
-            "v-mkarthika@microsoft.com",
-            "v-kmosha@microsoft.com",
-            "v-kmosha@microsoft.com",
-            "Romani.Patel@microsoft.com",
-            "ropate@microsoft.com",
-            "v-shaikso@microsoft.com",
-            "v-bikkasanir@microsoft.com",
-            "v-rishavraj@microsoft.com",
-            "v-harithash@microsoft.com",
-            "v-dharsans@microsoft.com"
-        ]
+        # user_email_blog = [
+        #     "v-sabirami@microsoft.com",
+        #     "v-pgatiyala@microsoft.com",
+        #     "v-senallappa@microsoft.com",
+        #     "v-arymittal@microsoft.com",
+        #     "v-jshubham@microsoft.com",
+        #     "v-sanjuyadav@microsoft.com",
+        #     "v-mkarthika@microsoft.com",
+        #     "v-kmosha@microsoft.com",
+        #     "v-kmosha@microsoft.com",
+        #     "Romani.Patel@microsoft.com",
+        #     "ropate@microsoft.com",
+        #     "v-shaikso@microsoft.com",
+        #     "v-bikkasanir@microsoft.com",
+        #     "v-rishavraj@microsoft.com",
+        #     "v-harithash@microsoft.com",
+        #     "v-dharsans@microsoft.com"
+        # ]
         user_email_image = [
             "v-sabirami@microsoft.com",
             "v-pgatiyala@microsoft.com",
@@ -245,8 +245,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             tile = row[1]  # TileName
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
                 continue
-            if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
-                continue
+            # if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
+            #     continue
             if task_name == "Image" and user_email not in user_email_image:
                 continue
            
@@ -490,13 +490,15 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "status": status,
             "audience_row_key": audience_row_key,
             "task_type": task_type,
-            "blog_id":blog_id,
-            "image_id":image_id.split(","),
             "audience_selected": audience_selected,
             "audience_id":audience_id,
             "tasks": tasks,
             "chat_history": chat_history
         }
+        if task_type == "Blog Review & Refine" and blog_id:
+            final_output["blog_id"] = blog_id
+        elif task_type == "Image" and image_id:
+            final_output["image_id"] = image_id.split(",")
         
         output_str = json.dumps(final_output, ensure_ascii=False)
 
