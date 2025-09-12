@@ -1,0 +1,8 @@
+schemaVersion: 0.0.1
+isProduction: true
+accountableOwners:
+  service: de57bc1b-7882-4af6-a86e-52f75c9851f3
+routing:
+  defaultAreaPath:
+    org: cmr-cap
+    path: CAP Infrastructure\ShadowIT
