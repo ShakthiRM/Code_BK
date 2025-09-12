@@ -209,24 +209,24 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM {PromptTable}"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
-        user_email_blog = [
-            "v-sabirami@microsoft.com",
-            "v-pgatiyala@microsoft.com",
-            "v-senallappa@microsoft.com",
-            "v-arymittal@microsoft.com",
-            "v-jshubham@microsoft.com",
-            "v-sanjuyadav@microsoft.com",
-            "v-mkarthika@microsoft.com",
-            "v-kmosha@microsoft.com",
-            "v-kmosha@microsoft.com",
-            "Romani.Patel@microsoft.com",
-            "ropate@microsoft.com",
-            "v-shaikso@microsoft.com",
-            "v-bikkasanir@microsoft.com",
-            "v-rishavraj@microsoft.com",
-            "v-harithash@microsoft.com",
-            "v-dharsans@microsoft.com"
-        ]
+        # user_email_blog = [
+        #     "v-sabirami@microsoft.com",
+        #     "v-pgatiyala@microsoft.com",
+        #     "v-senallappa@microsoft.com",
+        #     "v-arymittal@microsoft.com",
+        #     "v-jshubham@microsoft.com",
+        #     "v-sanjuyadav@microsoft.com",
+        #     "v-mkarthika@microsoft.com",
+        #     "v-kmosha@microsoft.com",
+        #     "v-kmosha@microsoft.com",
+        #     "Romani.Patel@microsoft.com",
+        #     "ropate@microsoft.com",
+        #     "v-shaikso@microsoft.com",
+        #     "v-bikkasanir@microsoft.com",
+        #     "v-rishavraj@microsoft.com",
+        #     "v-harithash@microsoft.com",
+        #     "v-dharsans@microsoft.com"
+        # ]
         user_email_image = [
             "v-sabirami@microsoft.com",
             "v-pgatiyala@microsoft.com",
@@ -245,8 +245,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             tile = row[1]  # TileName
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
                 continue
-            if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
-                continue
+            # if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
+            #     continue
             if task_name == "Image" and user_email not in user_email_image:
                 continue
            
