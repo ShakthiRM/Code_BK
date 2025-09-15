@@ -55,6 +55,29 @@ import markdown
 import tiktoken
 import re
 import threading
+from azure.storage.blob import BlobServiceClient
+import base64
+#from datetime import datetime
+import numpy as np
+from azure.storage.blob import (
+    BlobServiceClient,
+    generate_blob_sas,
+    BlobSasPermissions
+)
+from azure.identity import DefaultAzureCredential
+from datetime import datetime, timedelta, timezone
+from utils_blob import update_sql_table,blog_status_update,upload_blob_data
+from utils_image import update_sql_table_image, image_status_update,json_to_structured_text
+from utils_sas import request_user_delegation_key
+
+MULTIMODAL_CONTAINER="ama-blog-content"
+DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
+account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+credential = DefaultAzureCredential()
+azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
+
+# Create the BlobServiceClient object
+blob_service_client = BlobServiceClient(account_url, credential=credential)
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
@@ -69,6 +92,16 @@ token_provider = get_bearer_token_provider(
     DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER],  
     "https://cognitiveservices.azure.com/.default"  
 )  
+
+OverallFeedback = os.getenv("OverallFeedback", "OverallFeedback")
+BlogContent= os.getenv("BlogContent", "BlogContent")
+GAI_Responses= os.getenv("GAI_Responses", "GAI_Responses")
+ImageContent=os.getenv("ImageContent", "ImageContent")
+PersonaListGet=os.getenv("PersonaListGet", "PersonaListGet")
+PromptHistoryTitle=os.getenv("PromptHistoryTitle", "PromptHistoryTitle")
+PromptTable=os.getenv("PromptTable","PromptTable")
+ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
+UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
 
 def get_sql_connection():
     """Get actual SQL connection to Fabric SQL Database using AccessToken method."""
@@ -169,13 +202,41 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
 
         # Step 1: Query allowed emails
-        sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
+        sql_query_allowed_emails = f"SELECT user_email FROM {UserAccessEmail}"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
         allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
-        sql_query = "SELECT ID, TileName, Task, Prompt_HTML, [Order] FROM PromptTable"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group] FROM {PromptTable}"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
+        # user_email_blog = [
+        #     "v-sabirami@microsoft.com",
+        #     "v-pgatiyala@microsoft.com",
+        #     "v-senallappa@microsoft.com",
+        #     "v-arymittal@microsoft.com",
+        #     "v-jshubham@microsoft.com",
+        #     "v-sanjuyadav@microsoft.com",
+        #     "v-mkarthika@microsoft.com",
+        #     "v-kmosha@microsoft.com",
+        #     "v-kmosha@microsoft.com",
+        #     "Romani.Patel@microsoft.com",
+        #     "ropate@microsoft.com",
+        #     "v-shaikso@microsoft.com",
+        #     "v-bikkasanir@microsoft.com",
+        #     "v-rishavraj@microsoft.com",
+        #     "v-harithash@microsoft.com",
+        #     "v-dharsans@microsoft.com"
+        # ]
+        user_email_image = [
+            "v-sabirami@microsoft.com",
+            "v-pgatiyala@microsoft.com",
+            "v-senallappa@microsoft.com",
+            "v-arymittal@microsoft.com",
+            "v-jshubham@microsoft.com",
+            "v-sanjuyadav@microsoft.com",
+            "v-mkarthika@microsoft.com",
+            "v-kmosha@microsoft.com",
+        ]
 
         # Step 3: Format results
         grouped_result = {}
@@ -184,12 +245,17 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             tile = row[1]  # TileName
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
                 continue
+            # if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
+            #     continue
+            if task_name == "Image" and user_email not in user_email_image:
+                continue
            
             item = {
                 "id": row[0],
                 "title": row[2],
                 "prompt": row[3],
-                "order": row[4]
+                "order": row[4],
+                "group":row[5]
             }
 
             if tile not in grouped_result:
@@ -226,7 +292,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
 
         # Step 1: Query allowed emails
-        sql_query_allowed_emails = "SELECT user_email FROM dbo.UserAccessEmail"
+        sql_query_allowed_emails = f"SELECT user_email FROM {UserAccessEmail}"
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
 
@@ -241,13 +307,13 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "audience_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
-        query = f"SELECT {columns_str} FROM PersonaListGet"
+        query = f"SELECT {columns_str} FROM {PersonaListGet}"
         logging.info(f"Executing SQL query: {query}")
         cursor.execute(query)
         rows = cursor.fetchall()
         column_names = [column[0] for column in cursor.description]
         data = [dict(zip(column_names, row)) for row in rows]
-        logging.info(f"Fetched {len(data)} rows from PersonaListGet")
+        logging.info(f"Fetched {len(data)} rows from {PersonaListGet}")
         df = pd.DataFrame(data)
         if 'SubAudience' not in df.columns:
             df['SubAudience'] = ""
@@ -370,7 +436,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 
         if not user_email:
             return func.HttpResponse(
-                json.dumps({"error": "User email  is required in the request parameters."}),
+                json.dumps({"error": "User email  is required"}),
                 mimetype="application/json",
                 status_code=400
             )
@@ -387,25 +453,29 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "tasks",
             "task_type",
             "audience_row_key",
-            "audience_id"
+            "audience_id",
+            "blog_id",
+            "image_id"
 
         ]
         columns_str = ", ".join(columns_to_fetch)
-        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
+        sql_query = f" SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on GAI_Responses for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
+        logging.info(f"Executing SQL query on {GAI_Responses} for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
         cursor.execute(sql_query, user_email,chat_session_id)
         
         rows = cursor.fetchall()
         column_names = [column[0] for column in cursor.description]
         first_row_dict = dict(zip(column_names, rows[0]))
 
-        
+        status=first_row_dict["status"]
         audience_row_key = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
         audience_selected = first_row_dict["audience_selected"]
         audience_id=first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
+        blog_id=first_row_dict["blog_id"]
+        image_id=first_row_dict["image_id"]
         chat_history = [
             {
                 "row_key": row_dict["RowKey"],
@@ -418,6 +488,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             for row_dict in [dict(zip(column_names, row))] 
         ]
         final_output = {
+            "status": status,
             "audience_row_key": audience_row_key,
             "task_type": task_type,
             "audience_selected": audience_selected,
@@ -425,7 +496,11 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             "tasks": tasks,
             "chat_history": chat_history
         }
-
+        if task_type == "Blog Review & Refine" and blog_id:
+            final_output["blog_id"] = blog_id
+        elif task_type == "Image" and image_id:
+            final_output["image_id"] = image_id.split(",")
+        
         output_str = json.dumps(final_output, ensure_ascii=False)
 
         logging.info("Successfully processed and generated prompt history output.")
@@ -494,13 +569,13 @@ def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         conn = get_sql_connection()
         cursor = conn.cursor()
 
-        insert_query = """
-            INSERT INTO OverallFeedback (
+        insert_query = f"""
+            INSERT INTO {OverallFeedback} (
              User_Email, Session_Time, Session_Feedback, Feedback_Rating
             ) VALUES (?, ?, ?, ?)
             """
         cursor.execute(insert_query, (
-            user_email,datetime.datetime.now(datetime.timezone.utc),session_feedback,feedback_rating
+            user_email,datetime.now(timezone.utc),session_feedback,feedback_rating
         ))
         conn.commit()
 
@@ -556,7 +631,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
-        query = "SELECT COUNT(*) FROM GAI_Responses WHERE RowKey = ? And  ChatSessionID =?"
+        query = f"SELECT COUNT(*) FROM {GAI_Responses} WHERE RowKey = ? And  ChatSessionID =?"
         cursor.execute(query, (row_key,chat_session_id))
         row_exists = cursor.fetchone()[0]
 
@@ -567,7 +642,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
                 f"No record found with RowKey = {row_key} or ChatSessionID ={chat_session_id}",
                 status_code=404
             )
-        update_query = "UPDATE GAI_Responses SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
+        update_query = f"UPDATE {GAI_Responses} SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
         cursor.execute(update_query, (feedback, row_key, chat_session_id ))
         conn.commit()
 
@@ -597,7 +672,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com", 
             credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
             )
-        now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         latency = (end_time - start_time).total_seconds()
 
 
@@ -671,7 +746,7 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         columns_str = ", ".join(columns_to_fetch)
         query = f"""
             SELECT {columns_str}
-            FROM PromptHistoryTitle
+            FROM {PromptHistoryTitle}
             WHERE UserEmail = ?
             ORDER BY TimeDate DESC
         """ 
@@ -763,7 +838,7 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
         chat_session_id = parameters['chat_session_id']
         row_key = parameters['row_key']
 
-        insert_query = """
+        insert_query = f"""
             WITH NumberedResults AS (  
                 SELECT   
                     ChatSessionID,   
@@ -771,12 +846,12 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
                     ? as ShareSessionID,
                     user_email,  
                     ROW_NUMBER() OVER (ORDER BY start_time ASC) as RowNum  
-                FROM GAI_Responses  
+                FROM {GAI_Responses}
                 WHERE ChatSessionID = ? 
                 AND user_email = ?
             )  
 
-            INSERT INTO ShareChatSessionMapping (
+            INSERT INTO {ShareChatSessionMapping} (
             ChatSessionID, RowKey, ShareSessionID, user_email
             )
             SELECT ChatSessionID, RowKey, ShareSessionID, user_email 
@@ -859,9 +934,9 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             "audience_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
-        sql_query = f" SELECT {columns_str} FROM GAI_Responses WHERE RowKey IN (SELECT RowKey FROM ShareChatSessionMapping WHERE ShareSessionID = ?) ORDER BY start_time ASC"
+        sql_query = f" SELECT {columns_str} FROM {GAI_Responses} WHERE RowKey IN (SELECT RowKey FROM {ShareChatSessionMapping} WHERE ShareSessionID = ?) ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on GAI_Responses for share_session_id: {share_session_id}")
+        logging.info(f"Executing SQL query on {GAI_Responses} for share_session_id: {share_session_id}")
         cursor.execute(sql_query, share_session_id)
         
         rows = cursor.fetchall()
@@ -939,6 +1014,152 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             conn.close()
         logging.info("SQL connection and cursor closed for share session history function.")
 
+# def get_blog_storage_details_from_sql(blog_id):
+#     try:
+#         conn = get_sql_connection()
+#         cursor = conn.cursor()
+
+#         # Assuming your table has these columns: AccountURL, FolderName, FileName
+#         cursor.execute(
+#             "SELECT AccountUrl FROM BlogContent WHERE BlogID = ?",
+#             (blog_id,)
+#         )
+#         row = cursor.fetchone()
+#         conn.close()
+
+#         if row:
+#             container_name="ama-blog-content"
+#             account_url = row[0].strip() if row[0] else None
+#             file_name ="final_context.json"
+
+#             return container_name, file_name
+
+#         return None, None, None
+
+#     except Exception as e:
+#         logging.error(f"Error fetching blog storage details from SQL: {str(e)}")
+#         return None, None, None
+
+def download_blob(blob_service_client: BlobServiceClient, container_name, file_name):
+    blob_client = blob_service_client.get_blob_client(container=container_name, blob=file_name)
+    blob_content = blob_client.download_blob().readall()
+    return blob_content
+
+def append_blog_content_to_query(query, blog_id):
+    container_name = "ama-blog-content"
+    folder_name=blog_id
+    file_name_final="final_context.json"
+    file_name=f"{folder_name}/{file_name_final}"
+    if not container_name :
+        logging.warning(f"No storage details found for BlogID {folder_name}")
+        return query
+
+    blog_content = download_blob(blob_service_client, container_name,file_name)
+    if not blog_content:
+        print(f"Could not download blog content for BlogID {folder_name}")
+        logging.warning(f"Could not download blog content for BlogID {folder_name}")
+        return query
+    
+    print(f"Blog content successfully appended for BlogID {folder_name}")
+    logging.info(f"Blog content successfully appended for BlogID {folder_name}")
+    return f"{query}\n\n{blog_content}"
+
+def append_image_content_to_query(query, image_ids):
+    logging.info("Appending image contents to the query...")
+    container_name = "ama-image-content"
+
+    if not container_name:
+        logging.warning("No storage details found for image IDs")
+        return query
+
+    for image_id in image_ids:
+        folder_name = str(image_id)
+        file_name_final = "final_content.json"
+        file_name = f"{folder_name}/{file_name_final}"
+
+        try:
+            blob_content = download_blob(blob_service_client, container_name, file_name)
+        except Exception as e:
+            logging.error(f"Failed to download blob for ImageId {folder_name}: {e}")
+            continue
+
+        if not blob_content:
+            logging.warning(f"Could not download blob content for ImageId {folder_name}")
+            continue
+
+        img_content = json_to_structured_text(blob_content)
+        logging.info(f"Image content successfully appended for ImageId: {folder_name}")
+        query += f"\n Content:\n{img_content}"
+
+    return query
+
+def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=None, image_id=None):
+    chat_history = []
+
+    # Fetch all queries and replies for this session
+    cursor.execute(f"""
+        SELECT query, reply_formatted
+        FROM {GAI_Responses}
+        WHERE ChatSessionID = ? AND user_email = ?
+        ORDER BY start_time ASC
+    """, (chat_session_id, user_email))
+    
+    rows = cursor.fetchall()
+    if not rows:
+     return chat_history
+
+    if task_type == "Blog Review & Refine" and blog_id:
+        # Blog flow → append blog content to first query
+        # for idx, row in enumerate(rows):
+        #     if row.query:
+        #         if idx == 0:  # first query only
+        #             query_text = append_blog_content_to_query(row.query, blog_id)
+        #         else:
+        #             query_text = row.query
+        #         chat_history.append({"inputs": {"query": query_text}})
+        #     if row.reply_formatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        first_row = rows[0]
+        if first_row.query:
+            first_query = append_blog_content_to_query(first_row.query, blog_id)
+            chat_history.append({"inputs": {"query": first_query}})
+        if first_row.reply_formatted:
+            chat_history.append({"outputs": {"reply": first_row.reply_formatted}})
+        if len(rows) > 1:
+        # Last 2 rows (excluding first if overlap)
+            last_rows = rows[-2:]
+            for row in last_rows:
+                if row.query:
+                    chat_history.append({"inputs": {"query": row.query}})
+                if row.reply_formatted:
+                    chat_history.append({"outputs": {"reply": row.reply_formatted}})
+
+    if task_type == "Image" and image_id:
+        for idx, row in enumerate(rows):
+            if row.query:
+                if idx == 0:  # first query only
+                    query_text = append_image_content_to_query(row.query, image_id)
+                else:
+                    query_text = row.query
+                chat_history.append({"inputs": {"query": query_text}})
+            if row.reply_formatted:
+                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+    else:
+        # Non-Blog flow → normal query/reply pairs
+        # for row in rows:
+        #     if row.query:
+        #         chat_history.append({"inputs": {"query": row.query}})
+        #     if row.reply_formatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        last_rows = rows[-3:]
+        for row in last_rows:
+            if row.query:
+                chat_history.append({"inputs": {"query": row.query}})
+            if row.reply_formatted:
+                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+
+    return chat_history
+
 
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
@@ -947,10 +1168,11 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     activity = req.get_json().get("parameters", {})
     logging.info('Python HTTP trigger function processed a request.')
     
-    chat_history = activity["chat_history"]
+    #chat_history = activity["chat_history"]
     Partitionkey="c837d785-89ac-51d0-a16e-27c9b2d7u3e0"
     row_key =activity["row_key"]
     query = activity["query"]
+    query_for_db = query
     audience_row_key = activity["audience_row_key"]
     #model_selected = activity["model_selected"]
     model_selected="gpt-4.1"
@@ -966,7 +1188,20 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     MAX_CONVO_LENGTH = 5000
     retriever_type = "MarketingMessageSimplify"
     audience_id=activity["audience_id"]
-
+    if task_type== "Blog Review & Refine":
+      blog_id=activity["blog_id"]
+      query = append_blog_content_to_query(query, blog_id)
+      logging.info(f"Blog query: {query}")
+      logging.info(f"Task Type: {task_type}")
+    elif task_type== "Image":
+      image_ids=activity["image_id"]
+      query = append_image_content_to_query(query, image_ids)
+      logging.info(f"Image query: {query}")
+      logging.info(f"Task Type: {task_type}")
+    else:
+        query =query
+        logging.info(f"query: {query}")
+      
     try:
 
         required_fields = [
@@ -986,23 +1221,69 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             )
         conn = get_sql_connection()
         cursor = conn.cursor()
+        if task_type == "Blog Review & Refine":
+            chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=blog_id)
+            if not chat_history:
+             chat_history = []
+             logging.info(f"Chat history: {chat_history}")
+        elif task_type == "Image":
+            chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type, image_id=image_ids)
+        else:
+            chat_history = build_chat_history(cursor, chat_session_id, user_email, task_type)
 
+        logging.info(f"Chat history: {chat_history}")
         res_format_conversation = format_conversation(history=chat_history, model_selected=model_selected)
         trimmed_conversation = json.dumps(res_format_conversation)[:MAX_CONVO_LENGTH]
-        starttime=datetime.datetime.now(datetime.timezone.utc)
-        insert_query = """
-            INSERT INTO GAI_Responses (
-            Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
-            query, conversation, search_intents, current_msg_intent,
-            start_time, status, feedback, task_type,audience_selected, tasks,audience_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?,?)
+        starttime=datetime.now(timezone.utc)
+        
+        if task_type == "Blog Review & Refine":
+            insert_query = f"""
+                INSERT INTO {GAI_Responses} (
+                    Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
+                    query, conversation, search_intents, current_msg_intent,
+                    start_time, status, feedback, task_type, audience_selected, tasks, audience_id, blog_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?, ?, ?)
             """
-        cursor.execute(insert_query, (
-            Partitionkey,row_key ,chat_session_id, user_email, model_selected, audience_row_key, 
-            query,trimmed_conversation, datetime.datetime.now(datetime.timezone.utc),
-            feedback, task_type, audience_selected, tasks,audience_id
-        ))
+            params = (
+                Partitionkey, row_key, chat_session_id, user_email, model_selected, audience_row_key,
+                query_for_db, trimmed_conversation, datetime.now(timezone.utc),
+                feedback, task_type, audience_selected, tasks, audience_id, blog_id
+            )
+
+
+        elif task_type == "Image":
+            insert_query = f"""
+                INSERT INTO {GAI_Responses} (
+                    Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
+                    query, conversation, search_intents, current_msg_intent,
+                    start_time, status, feedback, task_type, audience_selected, tasks, audience_id, image_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?, ?, ?)
+            """
+            img_id = ",".join(image_ids)  
+            params = (
+                Partitionkey, row_key, chat_session_id, user_email, model_selected, audience_row_key,
+                query_for_db, trimmed_conversation, datetime.now(timezone.utc),
+                feedback, task_type, audience_selected, tasks, audience_id, img_id
+            )
+
+
+        else:
+            insert_query = f"""
+                INSERT INTO {GAI_Responses} (
+                    Partitionkey, RowKey, ChatSessionID, user_email, model_selected, audience_row_key,
+                    query, conversation, search_intents, current_msg_intent,
+                    start_time, status, feedback, task_type, audience_selected, tasks, audience_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, 'WIP', ?, ?, ?, ?, ?)
+            """
+            params = (
+                Partitionkey, row_key, chat_session_id, user_email, model_selected, audience_row_key,
+                query, trimmed_conversation, datetime.now(timezone.utc),
+                feedback, task_type, audience_selected, tasks, audience_id
+            )
+
+        cursor.execute(insert_query, params)
         conn.commit()
+
 
         # Step 2: Generate reply
         res_llm_response = run_marketingMessagesRAGSimple(
@@ -1014,8 +1295,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=prompt_version,
         )
         response_unformatted = res_llm_response["reply"]
-        update_query_1 = """
-        UPDATE GAI_Responses
+        update_query_1 = f"""
+        UPDATE {GAI_Responses}
         SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?
         WHERE RowKey = ?
         """
@@ -1024,7 +1305,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         ))
         conn.commit()
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
-        endtime=datetime.datetime.now(datetime.timezone.utc)
+        endtime=datetime.now(timezone.utc)
 
         is_new_session = chat_history == [] or chat_history == " " 
 
@@ -1117,20 +1398,36 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         except Exception as e:
             print(f"Error extracting follow-up questions: {e}")
             followup_questions = []
+        if not followup_questions:
+                followup_questions = [
+                    {
+                        "title": "Refine for Audience",
+                        "Question": "Adjust the response further to better match your target audience’s tone and style?"
+                    },
+                    {
+                        "title": "Expand Content Ideas",
+                        "Question": f"Suggest additional angles, examples, or details that could strengthen this {task_type} for {audience_selected}?"
+                    },
+                    {
+                        "title": "Next Step Guidance",
+                        "Question": "Recommend the next steps—such as formatting, structure, or related improvements—based on this output?"
+                    }
+                ]
+            
         while len(followup_questions) < 3:
             followup_questions.append({"title": "", "Question": ""})
 
-        update_query_2 = """
-        UPDATE GAI_Responses
+        update_query_2 = f"""
+        UPDATE {GAI_Responses}
         SET reply_formatted = ?, end_time = ?, status = 'DONE'
         WHERE RowKey = ?
         """
         cursor.execute(update_query_2, (
-            res_format_reply, datetime.datetime.now(datetime.timezone.utc), row_key
+            res_format_reply, datetime.now(timezone.utc), row_key
         ))
         conn.commit()
 
-        update_query_3 = """UPDATE GAI_Responses
+        update_query_3 = f"""UPDATE {GAI_Responses}
             SET 
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
@@ -1144,8 +1441,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             row_key
         ))
         conn.commit()
-        upsert_prompttile = """
-        MERGE PromptHistoryTitle AS target
+        upsert_prompttile = f"""
+        MERGE {PromptHistoryTitle} AS target
         USING (SELECT ? AS ChatSessionID) AS source
         ON (target.ChatSessionID = source.ChatSessionID)
         WHEN MATCHED THEN
@@ -1158,7 +1455,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             VALUES (?, ?, ?, ?);
         """
 
-        current_timestamp = datetime.datetime.now(datetime.timezone.utc)
+        current_timestamp = datetime.now(timezone.utc)
         cursor.execute(upsert_prompttile, (
             chat_session_id, user_email, generated_title, current_timestamp,  
             chat_session_id, user_email, generated_title, current_timestamp   
@@ -1303,7 +1600,7 @@ AzOAIConn_dms = {"api_base": "https://cap-dev-dms-openai.openai.azure.com/", "ap
 AzOAIConn_swc = {"api_base": "https://cap-dev-dms-swc-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
-
+AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
@@ -1319,8 +1616,11 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}],   
         "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"}],
+                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
+                      {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
+
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -1368,7 +1668,9 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
         "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"}],
+                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
+                      {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -1430,7 +1732,7 @@ def get_table_entities(query, params=None):
     return results
 
 def get_persona_details(persona_row_key):
-    query = "SELECT * FROM PersonaListGet WHERE RowKey = ?"
+    query = f"SELECT * FROM {PersonaListGet} WHERE RowKey = ?"
     result = get_table_entities(query, [persona_row_key])
 
     if result:
@@ -2314,4 +2616,622 @@ Incorporate the provided survey response if feedback is requested—refer direct
 all_prompts = [v0, v1]
 
 
+@app.function_name(name="Blog")
+@app.route(route="blog", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def blog(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        # 1. Parse multipart form data
+        form_data = req.form
+        files = req.files
+        
+        # Validate file upload
+        if 'file' not in files:
+            return func.HttpResponse("No file uploaded. Please select a file to upload.", status_code=400)
+        
+        uploaded_file = files['file']
 
+        # Validate file name
+        if not uploaded_file.filename or uploaded_file.filename == '':
+            return func.HttpResponse("No file selected.", status_code=400)
+
+        # Get form fields
+        blog_id = form_data.get("blog_id")
+        user_email = form_data.get("user_email")
+        file_type = "document"
+        
+        # Configuration
+        account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+        container_name = "ama-blog-content"
+        partition_key = "blg785-89ac-51d0-a16e-187530"
+        storage_acct_name = "capdevdmssecurestorage"
+
+        # Validate required fields
+        if not all([blog_id, user_email]):
+            return func.HttpResponse("Missing required fields: blog_id, user_email", status_code=400)
+
+        # Get file content and metadata
+        file_name = uploaded_file.filename
+        file_content_bytes = uploaded_file.read()
+        file_content = base64.b64encode(file_content_bytes).decode("utf-8")
+       
+        # Validate file content
+        if len(file_content_bytes) == 0:
+            return func.HttpResponse("Uploaded file is empty.", status_code=400)
+
+        # 3. Upload to Blob Storage
+        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
+        blob_name = f"{blog_id}/{file_name}"
+        upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
+        file_link=f"{blog_id}/{file_name}"
+        # try:
+        #     user_delegation_key = request_user_delegation_key(blob_service_client)
+        #     file_link=f"{blog_id}/{file_name}"
+        #     sas_token = generate_blob_sas(
+        #         account_name=storage_acct_name,
+        #         container_name=container_name,
+        #         blob_name=blob_name,
+        #         user_delegation_key=user_delegation_key,
+        #         permission=BlobSasPermissions(read=True),
+        #         start=datetime.now(timezone.utc) - timedelta(minutes=15),
+        #         expiry=datetime.now(timezone.utc) + timedelta(hours=2)
+        #     )
+
+        #     file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+        # except Exception as e:
+        #     logging.error(f"SAS generation failed: {e}")
+        #     file_link = ""
+
+        # 4. Update SQL Table
+        update_sql_table(
+            partition_key=partition_key,
+            blog_id=blog_id,
+            status="Created",
+            account_url=account_url,
+            container_name=container_name,
+            user_email=user_email,
+            file_name=file_name,
+            file_type=file_type,
+            file_content=file_content,
+            file_link = file_link
+        )
+
+        results = blog_status_update(file_type, file_name, blog_id, partition_key)
+        return func.HttpResponse(
+            body=json.dumps(results),
+            status_code=200,
+            mimetype="application/json"
+        )
+
+    except Exception as e:
+        logging.error(f"Error in Blog Function: {e}")
+
+        # Update SQL with error
+        try:
+            update_sql_table(
+                partition_key=partition_key,
+                folder_name=blog_id,
+                status="UploadFailed",
+                account_url=blob_service_client.url,
+                container_name=MULTIMODAL_CONTAINER,
+                user_email=user_email,
+                file_name=file_name,
+                file_type=file_type,
+                file_content=file_content_bytes,
+                file_link = file_link,
+                error_message=str(e)
+            )
+        except Exception as inner_e:
+            logging.error(f"Error updating SQL after failure: {inner_e}")
+
+        return func.HttpResponse(
+            body=f"Error: {e}",
+            status_code=500
+        )
+    
+
+@app.function_name(name="BlogMyFiles")
+@app.route(route="BlogMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def blogcontenthistory(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info("Python HTTP trigger function processed a request for Blog Content History.")
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json.get("parameters", {})
+
+        user_email = parameters.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+
+        # Connect to SQL
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        # Fetch columns
+        columns_to_fetch = ["BlogId", "File_Name", "UpdatedTime"]
+        columns_str = ", ".join(columns_to_fetch)
+        sql_query = f"""
+            SELECT {columns_str} 
+            FROM {BlogContent}
+            WHERE UserEmail = ? 
+            ORDER BY UpdatedTime DESC
+        """
+        cursor.execute(sql_query, user_email)
+        rows = cursor.fetchall()
+
+        # Prepare output
+        column_names = [col[0] for col in cursor.description]
+        output_list = [
+            {
+                "blog_id": row_dict["BlogId"],
+                "file_name": row_dict["File_Name"],
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+            }
+            for row in rows
+            for row_dict in [dict(zip(column_names, row))]
+        ]
+
+        output_str = json.dumps(output_list, ensure_ascii=False)
+
+        return func.HttpResponse(
+            output_str,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in Blog Content History function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for Blog Content History function.")
+
+@app.function_name(name="BlogPreviewFiles")
+@app.route(route="BlogPreviewFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info("Python HTTP trigger function processed a request for Blog Content History.")
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json.get("parameters", {})
+
+        user_email = parameters.get("user_email")
+        blog_id = parameters.get('blog_id')
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+
+        # Connect to SQL
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        # Fetch columns
+        columns_to_fetch = ["BlogId", "File_Name","file_link" ,"UpdatedTime"]
+        columns_str = ", ".join(columns_to_fetch)
+        storage_acct_name = "capdevdmssecurestorage"
+        container_name = "ama-blog-content"
+        sql_query = f"""
+            SELECT {columns_str} 
+            FROM {BlogContent}
+            WHERE UserEmail = ?  AND BlogId= ?
+            ORDER BY UpdatedTime DESC
+        """
+        cursor.execute(sql_query, user_email,blog_id )
+        rows = cursor.fetchall()
+
+        # Prepare output
+        column_names = [col[0] for col in cursor.description]
+        output_list = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            blog_id_val = row_dict["BlogId"]
+            file_name_val = row_dict["File_Name"]
+            blob_name = row_dict["file_link"]  
+
+            # Generate new SAS token for this file
+            try:
+                blob_service_client = BlobServiceClient(
+                    account_url=f"https://{storage_acct_name}.blob.core.windows.net",
+                    credential=DefaultAzureCredential()
+                )
+                user_delegation_key = request_user_delegation_key(blob_service_client)
+                expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
+                sas_token = generate_blob_sas(
+                    account_name=storage_acct_name,
+                    container_name="ama-blog-content",
+                    blob_name=blob_name,
+                    user_delegation_key=user_delegation_key,
+                    permission=BlobSasPermissions(read=True),
+                    start=datetime.now(timezone.utc) - timedelta(minutes=15),
+                    expiry=expiry_time
+                )
+                file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+            except Exception as e:
+                logging.error(f"SAS generation failed for {blob_name}: {e}")
+                file_link = None
+
+            output_list.append({
+                "blog_id": blog_id_val,
+                "file_name": file_name_val,
+                "file_link": file_link,
+                "expiry_time": expiry_time.isoformat() if expiry_time else None,
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+            })
+
+        return func.HttpResponse(
+            json.dumps(output_list, ensure_ascii=False),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in Blog Content History function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for Blog preview Files")
+#--------------------------------Image Concept-------------------------------------
+
+@app.function_name(name="Image")
+@app.route(route="image", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def image(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        # 1. Parse multipart form data
+        form_data = req.form
+        files = req.files
+
+        # Accept either 'file' (single image) or 'images' (multiple)
+        uploaded_images = []
+        if "images" in files:
+            logging.info("Getting Images......")
+            uploaded_images = files.getlist("images")
+            logging.info(f"Images Recieved......{uploaded_images}")
+
+        if not uploaded_images or len(uploaded_images) == 0:
+            return func.HttpResponse("No images uploaded. Please select at least one image.", status_code=400)
+
+        # Get form fields
+        logging.info("Getting Form Fields......")
+        image_ids = form_data.getlist('image_id')
+        
+        user_email = form_data.get("user_email")
+        file_type = "image"
+        logging.info(f"Image_ids recieved : {image_ids}............List size:  {len(image_ids)}")
+
+        # Configuration
+        account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+        container_name = "ama-image-content"
+        partition_key = "img785-89ac-51d0-a16e-187530"
+
+        # Validate required fields
+        if not user_email:
+            return func.HttpResponse("Missing required field: user_email", status_code=400)
+
+        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
+        result = []
+        idx=0
+        for uploaded_image in uploaded_images:
+            # Validate file name
+            if not uploaded_image.filename or uploaded_image.filename == "":
+                continue  # skip invalid file
+
+            file_name = uploaded_image.filename
+            file_content_bytes = uploaded_image.read()
+
+            # Validate file content
+            if len(file_content_bytes) == 0:
+                continue  # skip empty file
+
+            file_content = base64.b64encode(file_content_bytes).decode()
+
+            # Assign unique image_id per image (use index or a combination)
+            # image_id = form_data.get("image_id")  # Example using index
+            image_id = image_ids[idx]
+            idx = idx + 1
+            logging.info(f"Processing image_id: {image_id}.....")
+
+            # 3. Upload to Blob Storage
+            blob_name = f"{image_id}/{file_name}"
+            upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
+            file_link=f"{image_id}/{file_name}"
+        
+            # 4. Update SQL Table per image
+            update_sql_table_image(
+                partition_key=partition_key,
+                image_id=image_id,
+                status="Created",
+                account_url=account_url,
+                container_name=container_name,
+                user_email=user_email,
+                file_name=file_name,
+                file_type=file_type,
+                file_content=file_content,
+                file_link=file_link
+            )
+
+            result.append({
+                "image_id": image_id,
+                "file_name": file_name,
+                "file_link": file_link,
+                "status": "Uploaded"
+            })
+
+        # Image status update per image
+        results = []
+        for img in result:
+            res = image_status_update(file_type, img["file_name"], img["image_id"], partition_key)
+            results.append(res)
+
+        return func.HttpResponse(
+            body=json.dumps(results),
+            status_code=200,
+            mimetype="application/json"
+        )
+
+    except Exception as e:
+        logging.error(f"Error in Image Function: {e}")
+
+        try:
+            update_sql_table_image(
+                partition_key=partition_key,
+                image_id=form_data.get("image_id"),
+                status="UploadFailed",
+                account_url=blob_service_client.url if "blob_service_client" in locals() else "",
+                container_name=container_name,
+                user_email=form_data.get("user_email", ""),
+                file_name="",
+                file_type="image",
+                file_content="",
+                file_link="",
+                error_message=str(e)
+            )
+        except Exception as inner_e:
+            logging.error(f"Error updating SQL after failure: {inner_e}")
+
+        return func.HttpResponse(
+            body=f"Error: {e}",
+            status_code=500
+        )
+
+
+@app.function_name(name="ImageMyFiles")
+@app.route(route="ImageMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def imagecontentimagePreviewFileshistory(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info("Python HTTP trigger function processed a request for Image Content History.")
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json.get("parameters", {})
+
+        user_email = parameters.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+
+        # Connect to SQL
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        # Fetch columns
+        columns_to_fetch = ["ImageId", "File_Name", "UpdatedTime"]
+        columns_str = ", ".join(columns_to_fetch)
+        sql_query = f"""
+            SELECT {columns_str} 
+            FROM {ImageContent}
+            WHERE UserEmail = ? 
+            ORDER BY UpdatedTime DESC
+        """
+        cursor.execute(sql_query, user_email)
+        rows = cursor.fetchall()
+
+        # Prepare output
+        column_names = [col[0] for col in cursor.description]
+        output_list = [
+            {
+                "image_id": row_dict["ImageId"],
+                "file_name": row_dict["File_Name"],
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+            }
+            for row in rows
+            for row_dict in [dict(zip(column_names, row))]
+        ]
+
+        output_str = json.dumps(output_list, ensure_ascii=False)
+
+        return func.HttpResponse(
+            output_str,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in Blog Content History function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for Blog Content History function.")
+
+
+@app.function_name(name="ImagePreviewFiles")
+@app.route(route="ImagePreviewFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info("Python HTTP trigger function processed a request for Blog Content History.")
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json.get("parameters", {})
+
+        user_email = parameters.get("user_email")
+        image_id = parameters.get('image_id')
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+        logging.info(f"User Email : {user_email} and Image Id : {image_id}")
+        # Connect to SQL
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        # Fetch columns
+        columns_to_fetch = ["ImageId", "File_Name","file_link" ,"UpdatedTime"]
+        columns_str = ", ".join(columns_to_fetch)
+        storage_acct_name = "capdevdmssecurestorage"
+        container_name = "ama-image-content"
+        sql_query = f"""
+            SELECT {columns_str} 
+            FROM {ImageContent}
+            WHERE UserEmail = ?  AND ImageId= ?
+            ORDER BY UpdatedTime DESC
+        """
+        cursor.execute(sql_query, user_email,image_id )
+        rows = cursor.fetchall()
+
+        logging.info(f"Rows fetched from DB: {rows}")
+        # Prepare output
+        column_names = [col[0] for col in cursor.description]
+        output_list = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            image_id_val = row_dict["ImageId"]
+            file_name_val = row_dict["File_Name"]
+            blob_name = row_dict["file_link"]  
+            logging.info(f"Processing row - ImageId: {image_id_val}, File_Name: {file_name_val}, Blob_Name: {blob_name}")    
+
+            # Generate new SAS token for this file
+            try:
+                blob_service_client = BlobServiceClient(
+                    account_url=f"https://{storage_acct_name}.blob.core.windows.net",
+                    credential=DefaultAzureCredential()
+                )
+                user_delegation_key = request_user_delegation_key(blob_service_client)
+                expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
+                sas_token = generate_blob_sas(
+                    account_name=storage_acct_name,
+                    container_name="ama-image-content",
+                    blob_name=blob_name,
+                    user_delegation_key=user_delegation_key,
+                    permission=BlobSasPermissions(read=True),
+                    start=datetime.now(timezone.utc) - timedelta(minutes=15),
+                    expiry=expiry_time
+                )
+                file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
+
+            except Exception as e:
+                logging.error(f"SAS generation failed for {blob_name}: {e}")
+                file_link = None
+
+            output_list.append({
+                "image_id": image_id_val,
+                "file_name": file_name_val,
+                "file_link": file_link,
+                "expiry_time": expiry_time.isoformat() if expiry_time else None,
+                "modified_time": row_dict["UpdatedTime"].isoformat() if row_dict["UpdatedTime"] else None
+            })
+        final_output = output_list[0] if output_list else {}
+        return func.HttpResponse(
+            json.dumps(final_output, ensure_ascii=False),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid JSON in request body: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON format in request body."}),
+            mimetype="application/json",
+            status_code=400
+        )
+    except pyodbc.Error as db_err:
+        logging.exception(f"Database error occurred: {db_err}")
+        return func.HttpResponse(
+            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    except Exception as e:
+        logging.exception("An unexpected error occurred in Image Content History function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for Image preview Files")
