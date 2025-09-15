@@ -67,7 +67,7 @@ from azure.storage.blob import (
 from azure.identity import DefaultAzureCredential
 from datetime import datetime, timedelta, timezone
 from utils_blob import update_sql_table,blog_status_update,upload_blob_data
-from utils_image import update_sql_table_image, image_status_update,json_to_structured_text
+from utils_image import json_to_structured_text, process_single_image_async
 from utils_sas import request_user_delegation_key
 
 MULTIMODAL_CONTAINER="ama-blog-content"
@@ -2918,97 +2918,61 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
         if conn:
             conn.close()
         logging.info("SQL connection and cursor closed for Blog preview Files")
+
 #--------------------------------Image Concept-------------------------------------
 
-@app.function_name(name="Image")
-@app.route(route="image", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def image(req: func.HttpRequest) -> func.HttpResponse:
+#------------------ Upload Images----------------------
+@app.function_name(name="UploadImages")
+@app.route(route="upload", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def upload_images(req: func.HttpRequest) -> func.HttpResponse:
     try:
-        # 1. Parse multipart form data
         form_data = req.form
         files = req.files
 
-        # Accept either 'file' (single image) or 'images' (multiple)
         uploaded_images = []
         if "images" in files:
             logging.info("Getting Images......")
             uploaded_images = files.getlist("images")
             logging.info(f"Images Recieved......{uploaded_images}")
 
-        if not uploaded_images or len(uploaded_images) == 0:
-            return func.HttpResponse("No images uploaded. Please select at least one image.", status_code=400)
+        if not uploaded_images:
+            return func.HttpResponse("No images uploaded.", status_code=400)
 
-        # Get form fields
-        logging.info("Getting Form Fields......")
-        image_ids = form_data.getlist('image_id')
-        
         user_email = form_data.get("user_email")
-        file_type = "image"
-        logging.info(f"Image_ids recieved : {image_ids}............List size:  {len(image_ids)}")
+        image_ids = form_data.getlist("image_id")
 
-        # Configuration
+        if not user_email or not image_ids or len(image_ids) != len(uploaded_images):
+            return func.HttpResponse("Missing or mismatched required fields: user_email, image_id", status_code=400)
+
+        # Azure config
         account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
         container_name = "ama-image-content"
-        partition_key = "img785-89ac-51d0-a16e-187530"
-
-        # Validate required fields
-        if not user_email:
-            return func.HttpResponse("Missing required field: user_email", status_code=400)
 
         blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
-        result = []
-        idx=0
-        for uploaded_image in uploaded_images:
-            # Validate file name
-            if not uploaded_image.filename or uploaded_image.filename == "":
-                continue  # skip invalid file
+        results = []
+
+        for idx, uploaded_image in enumerate(uploaded_images):
+            if not uploaded_image.filename:
+                continue
 
             file_name = uploaded_image.filename
+            _, file_extension = os.path.splitext(file_name)
+            logging.info(f"Uploading file: {file_name}, File Extension: {file_extension}")
             file_content_bytes = uploaded_image.read()
+            if not file_content_bytes:
+                continue
 
-            # Validate file content
-            if len(file_content_bytes) == 0:
-                continue  # skip empty file
-
-            file_content = base64.b64encode(file_content_bytes).decode()
-
-            # Assign unique image_id per image (use index or a combination)
-            # image_id = form_data.get("image_id")  # Example using index
             image_id = image_ids[idx]
-            idx = idx + 1
-            logging.info(f"Processing image_id: {image_id}.....")
-
-            # 3. Upload to Blob Storage
             blob_name = f"{image_id}/{file_name}"
+
+            # Upload to blob storage
             upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
-            file_link=f"{image_id}/{file_name}"
-        
-            # 4. Update SQL Table per image
-            update_sql_table_image(
-                partition_key=partition_key,
-                image_id=image_id,
-                status="Created",
-                account_url=account_url,
-                container_name=container_name,
-                user_email=user_email,
-                file_name=file_name,
-                file_type=file_type,
-                file_content=file_content,
-                file_link=file_link
-            )
 
-            result.append({
+            results.append({
                 "image_id": image_id,
-                "file_name": file_name,
-                "file_link": file_link,
-                "status": "Uploaded"
+                "file_type": file_extension,
+                "status": "Success"
             })
-
-        # Image status update per image
-        results = []
-        for img in result:
-            res = image_status_update(file_type, img["file_name"], img["image_id"], partition_key)
-            results.append(res)
 
         return func.HttpResponse(
             body=json.dumps(results),
@@ -3017,34 +2981,205 @@ def image(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     except Exception as e:
-        logging.error(f"Error in Image Function: {e}")
+        logging.error(f"Error in UploadImages API: {e}")
+        return func.HttpResponse(body=f"Error: {e}", status_code=500)
+    
 
+#---------------------Image Processing -------------------------
+
+@app.function_name(name="ProcessImages")
+@app.route(route="process", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+async def process_images(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        # Enhanced request body parsing with error handling
         try:
-            update_sql_table_image(
-                partition_key=partition_key,
-                image_id=form_data.get("image_id"),
-                status="UploadFailed",
-                account_url=blob_service_client.url if "blob_service_client" in locals() else "",
-                container_name=container_name,
-                user_email=form_data.get("user_email", ""),
-                file_name="",
-                file_type="image",
-                file_content="",
-                file_link="",
-                error_message=str(e)
+            body = req.get_json()
+            if body is None:
+                return func.HttpResponse(
+                    json.dumps({"error": "Request body is empty or invalid JSON"}),
+                    status_code=400,
+                    mimetype="application/json"
+                )
+        except ValueError as e:
+            return func.HttpResponse(
+                json.dumps({"error": f"Invalid JSON in request body: {str(e)}"}),
+                status_code=400,
+                mimetype="application/json"
             )
-        except Exception as inner_e:
-            logging.error(f"Error updating SQL after failure: {inner_e}")
+        
+        # Configuration
+        account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
+        container_name = "ama-image-content"
+        partition_key = "img785-89ac-51d0-a16e-187530"
+        file_type = "image"
+        
+        # Validate body is dictionary
+        if not isinstance(body, dict):
+            return func.HttpResponse(
+                json.dumps({"error": f"Request body must be a JSON object, got {type(body).__name__}"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+            
+        # Extract parameters from request
+        parameters = body.get("parameters")
+        if not parameters:
+            return func.HttpResponse(
+                json.dumps({"error": "No parameters provided"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Validate parameters is a dictionary
+        if not isinstance(parameters, dict):
+            return func.HttpResponse(
+                json.dumps({"error": f"Parameters must be an object, got {type(parameters).__name__}"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Extract user_email (required)
+        user_email = parameters.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "Missing required field: user_email"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        if not isinstance(user_email, str):
+            return func.HttpResponse(
+                json.dumps({"error": f"user_email must be a string, got {type(user_email).__name__}"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Extract image_id (can be string or list)
+        image_id_data = parameters.get("image_id")
+        if not image_id_data:
+            return func.HttpResponse(
+                json.dumps({"error": "Missing required field: image_id"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Collect all individual image processing tasks
+        all_tasks = []
+        
+        # Handle image_id as list or single string
+        if isinstance(image_id_data, list):
+            # If image_id is a list, create a task for each image_id
+            if not image_id_data:  # Empty list
+                return func.HttpResponse(
+                    json.dumps({"error": "image_id list cannot be empty"}),
+                    status_code=400,
+                    mimetype="application/json"
+                )
+            
+            for i, img_id in enumerate(image_id_data):
+                if not isinstance(img_id, str) or not img_id.strip():
+                    return func.HttpResponse(
+                        json.dumps({"error": f"image_id at index {i} must be a non-empty string, got: {img_id}"}),
+                        status_code=400,
+                        mimetype="application/json"
+                    )
+                
+                logging.info(f"Scheduling processing for image: {img_id}")
+                task = process_single_image_async(
+                    img_id, user_email, account_url, container_name, partition_key, file_type
+                )
+                all_tasks.append(task)
+                
+        elif isinstance(image_id_data, str):
+            # If image_id is a single string
+            if not image_id_data.strip():
+                return func.HttpResponse(
+                    json.dumps({"error": "image_id cannot be empty"}),
+                    status_code=400,
+                    mimetype="application/json"
+                )
+            
+            logging.info(f"Scheduling processing for image: {image_id_data}")
+            task = process_single_image_async(
+                image_id_data, user_email, account_url, container_name, partition_key, file_type
+            )
+            all_tasks.append(task)
+        else:
+            return func.HttpResponse(
+                json.dumps({"error": f"image_id must be a string or list of strings, got {type(image_id_data).__name__}"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        if not all_tasks:
+            return func.HttpResponse(
+                json.dumps({"error": "No valid images to process"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        logging.info(f"Processing {len(all_tasks)} images concurrently")
+        
+        # Wait for all tasks to complete with timeout
+        try:
+            results = await asyncio.wait_for(
+                asyncio.gather(*all_tasks, return_exceptions=True),
+                timeout=300  # 5 minute timeout
+            )
+    
+        except asyncio.TimeoutError:
+            logging.error("Processing timed out after 5 minutes")
+            return func.HttpResponse(
+                json.dumps({"error": "Processing timed out"}),
+                status_code=408,
+                mimetype="application/json"
+            )
+        
+        # Process results - SIMPLE ARRAY RESPONSE AS REQUESTED
+        response_array = []
+        
+        for i, result in enumerate(results):
+            if isinstance(result, Exception):
+                # Add error result to array
+                response_array.append({
+                    "status": "Error",
+                    "image_id": "unknown"
+                })
+                logging.error(f"Error processing task {i}: {result}")
+            else:
+                # Add successful result to array
+                if isinstance(result, dict) and "image_id" in result:
+                    response_array.append({
+                        "status": "Success",
+                        "image_id": result["image_id"]
+                    })
+                else:
+                    response_array.append({
+                        "status": "Success",
+                        "image_id": "unknown"
+                    })
 
+        # Return simple array response - exactly as requested
         return func.HttpResponse(
-            body=f"Error: {e}",
-            status_code=500
+            body=json.dumps(response_array),
+            status_code=200,
+            mimetype="application/json"
+        )
+        
+    except Exception as e:
+        logging.error(f"Error in ProcessImages API: {e}", exc_info=True)
+        return func.HttpResponse(
+            body=json.dumps([{"status": "Error", "image_id": "system"}]),
+            status_code=500,
+            mimetype="application/json"
         )
 
 
+
+#--------Image Content History and Preview Files-----------------
 @app.function_name(name="ImageMyFiles")
 @app.route(route="ImageMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def imagecontentimagePreviewFileshistory(req: func.HttpRequest) -> func.HttpResponse:
+def imageMyFiles(req: func.HttpRequest) -> func.HttpResponse:
     logging.info("Python HTTP trigger function processed a request for Image Content History.")
 
     try:

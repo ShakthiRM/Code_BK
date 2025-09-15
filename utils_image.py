@@ -11,6 +11,7 @@ import pandas as pd
 import numpy as np
 import base64
 from utils_connections import get_sql_connection
+import asyncio
 
 #------------------
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
@@ -357,18 +358,97 @@ def analyze_image(data_url: str, extension: str, folder_name: str):
         # free_text = json_to_free_text(result_json)
 
 
-        result = {"status": "Success", "type": extension, "content": result_json}
+        result = {"status": "Success", "type": extension, "content": result_json,"image_id": folder_name}
 
         # Save analysis result to a file
         if result["status"] == "Success":
             logging.info("Saving the file to blob")
             save_to_file_image({"context": result["content"]}, folder_name, "final_content")
 
-        return result
+        return_res =  {"status": "Success", "image_id": folder_name}
+
+        return return_res
 
     except Exception as e:
         logging.error(f"Error in analyze_image: {e}", exc_info=True)
         return {"status": "Error", "message": str(e)}
+
+
+def find_image_files(container_name, image_id):
+    """Find image files in blob storage for given image_id"""
+    try:
+        container_client = blob_service_client.get_container_client(container_name)
+        blobs = container_client.list_blobs(name_starts_with=f"{image_id}/")
+        logging.info(f"Listing blobs for {image_id} in {container_name}")  
+        
+        image_files = []
+        for blob in blobs:
+            file_name = blob.name.split('/')[-1]
+            if file_name.lower().endswith(('.jpg', '.jpeg', '.png')):
+                image_files.append(file_name)
+                logging.info(f"Found image file: {file_name}")
+        
+        return image_files
+    except Exception as e:
+        logging.error(f"Error finding files for {image_id}: {e}")
+        return []
+
+async def process_single_image_async(image_id, user_email, account_url, container_name, partition_key, file_type):
+    """Process a single image asynchronously"""    
+    try:
+        # Validate inputs
+        if not image_id or not isinstance(image_id, str):
+            raise ValueError(f"image_id must be a non-empty string, got {type(image_id).__name__}: {image_id}")
+        if not user_email or not isinstance(user_email, str):
+            raise ValueError(f"user_email must be a non-empty string, got {type(user_email).__name__}: {user_email}")
+        
+        # Find image files for this specific image_id
+        image_files = find_image_files(container_name, image_id)
+        if not image_files:
+            raise ValueError(f"No image files found for image_id: {image_id}")
+        
+        file_name = image_files[0]
+        file_link = f"{image_id}/{file_name}"
+        
+        # Get event loop
+        loop = asyncio.get_event_loop()
+        
+        # Update SQL table to show processing status
+        await loop.run_in_executor(
+            None,
+            update_sql_table_image,
+            partition_key, image_id, "Processing", account_url, container_name,
+            user_email, file_name, file_type, None, file_link, None
+        )
+        
+        # Process the image (download, analyze, save results)
+        logging.info(f"Processing image: {image_id}")
+        result = await loop.run_in_executor(
+            None,
+            image_status_update,
+            file_type, file_name, image_id, partition_key
+        )
+        logging.info(f"Image processed: {image_id}")
+        
+        # Return simple structure for response array
+        return result
+        
+    except Exception as e:
+        logging.error(f"Error processing image {image_id}: {e}")
+        # Update status to failed
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(
+                None,
+                update_table_status_image,
+                partition_key, image_id, "Failed"
+            )
+        except:
+            pass
+        raise
+
+
+
 
 
 def image_status_update(file_type, file_name, image_id, partition_key):
@@ -387,9 +467,9 @@ def image_status_update(file_type, file_name, image_id, partition_key):
             results = {"status": "Error", "message": "Invalid content type"}
 
         if results["status"] == "Success":
-            update_table_status_image(partition_key, image_id, "Completed")
+            update_table_status_image(partition_key, image_id, "Completed", file_content=base64_str)
         else:
-            update_table_status_image(partition_key, image_id, "Failed")
+            update_table_status_image(partition_key, image_id, "Failed", file_content=results.get("message", "Unknown error"))
 
         return results
 
