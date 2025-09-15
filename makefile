@@ -1,7 +1,7 @@
 # Variables  
 REPO_NAME=gai-audience-assistant-azfunc
 ACR_NAME=commercialdmsacr.azurecr.io
-VERSION_TAG=v2.0.1
+VERSION_TAG=v2.0.2
 ACR_VERSION=$(ACR_NAME)/$(REPO_NAME):$(VERSION_TAG)
   
 # Build the Docker image  
