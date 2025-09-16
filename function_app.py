@@ -1295,6 +1295,51 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=prompt_version,
         )
         response_unformatted = res_llm_response["reply"]
+
+        if "Error generating response" in response_unformatted:
+            update_failed = f"""
+            UPDATE {GAI_Responses}
+            SET 
+            reply_unformatted = ?, 
+            reply_formatted = ?, 
+            status = 'FAILED',
+            end_time = ?
+            WHERE RowKey = ?
+            """
+            cursor.execute(update_failed, (
+            response_unformatted,         
+            response_unformatted,        
+            datetime.now(timezone.utc),    
+            row_key                        
+            ))
+            conn.commit()
+
+            output = {
+                "current_msg_intent": "",
+                "reply": response_unformatted,
+                "reply_unformatted": response_unformatted,
+                "followup_questions": [],  # empty
+                "search_intents": "",
+                "selected_retriever": retriever_type,
+                "source_docs": "[]",
+                "source_docs_all": "{\"retrieved_memory\": []}",
+                "source_ids": [],
+                "row_key": row_key,
+                "chat_session_id": chat_session_id,
+                "status": "Failed"
+            }
+            print("error output is",output)
+
+            cursor.close()
+            conn.close()
+
+            return func.HttpResponse(
+                body=json.dumps(output),
+                status_code=200,
+                mimetype="application/json"
+            )
+
+        ##--------------------------###Normal flow---------------------------
         update_query_1 = f"""
         UPDATE {GAI_Responses}
         SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?
@@ -1519,6 +1564,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             "reply": "Please try again!",
             "status":"Failed",
             "reply_unformatted": "Please try again!",
+            "followup_questions": [],
             "search_intents": "",
             "selected_retriever": "MarketingMessageSimplify",
             "source_docs": "[]",
