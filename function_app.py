@@ -67,7 +67,7 @@ from azure.storage.blob import (
 from azure.identity import DefaultAzureCredential
 from datetime import datetime, timedelta, timezone
 from utils_blob import update_sql_table,blog_status_update,upload_blob_data
-from utils_image import json_to_structured_text, process_single_image_async
+from utils_image import json_to_structured_text, process_single_image_async,update_sql_table_image
 from utils_sas import request_user_delegation_key
 
 MULTIMODAL_CONTAINER="ama-blog-content"
@@ -2993,6 +2993,8 @@ def upload_images(req: func.HttpRequest) -> func.HttpResponse:
         # Azure config
         account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
         container_name = "ama-image-content"
+        partition_key = "img785-89ac-51d0-a16e-187530"
+
 
         blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
         results = []
@@ -3010,9 +3012,23 @@ def upload_images(req: func.HttpRequest) -> func.HttpResponse:
 
             image_id = image_ids[idx]
             blob_name = f"{image_id}/{file_name}"
+            file_content = base64.b64encode(file_content_bytes).decode()
 
             # Upload to blob storage
             upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
+
+            update_sql_table_image(
+            partition_key=partition_key,
+            image_id=image_id,
+            status="Created",
+            account_url=account_url,
+            container_name=container_name,
+            user_email=user_email,
+            file_name=file_name,
+            file_type='image',
+            file_content=file_content,
+            file_link = blob_name
+        )
 
             results.append({
                 "image_id": image_id,

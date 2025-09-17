@@ -393,7 +393,7 @@ def find_image_files(container_name, image_id):
         logging.error(f"Error finding files for {image_id}: {e}")
         return []
 
-async def process_single_image_async(image_id, user_email, account_url, container_name, partition_key, file_type):
+async def process_single_image_async(image_id, user_email, container_name, partition_key, file_type):
     """Process a single image asynchronously"""    
     try:
         # Validate inputs
@@ -408,7 +408,6 @@ async def process_single_image_async(image_id, user_email, account_url, containe
             raise ValueError(f"No image files found for image_id: {image_id}")
         
         file_name = image_files[0]
-        file_link = f"{image_id}/{file_name}"
         
         # Get event loop
         loop = asyncio.get_event_loop()
@@ -416,9 +415,8 @@ async def process_single_image_async(image_id, user_email, account_url, containe
         # Update SQL table to show processing status
         await loop.run_in_executor(
             None,
-            update_sql_table_image,
-            partition_key, image_id, "Processing", account_url, container_name,
-            user_email, file_name, file_type, None, file_link, None
+            update_table_status_image,
+            partition_key, image_id, "Processing"
         )
         
         # Process the image (download, analyze, save results)
@@ -447,10 +445,6 @@ async def process_single_image_async(image_id, user_email, account_url, containe
             pass
         raise
 
-
-
-
-
 def image_status_update(file_type, file_name, image_id, partition_key):
     try:
         update_table_status_image(partition_key, image_id, "Processing")
@@ -467,7 +461,7 @@ def image_status_update(file_type, file_name, image_id, partition_key):
             results = {"status": "Error", "message": "Invalid content type"}
 
         if results["status"] == "Success":
-            update_table_status_image(partition_key, image_id, "Completed", file_content=base64_str)
+            update_table_status_image(partition_key, image_id, "Completed")
         else:
             update_table_status_image(partition_key, image_id, "Failed", file_content=results.get("message", "Unknown error"))
 
