@@ -3148,7 +3148,7 @@ async def process_images(req: func.HttpRequest) -> func.HttpResponse:
                 
                 logging.info(f"Scheduling processing for image: {img_id}")
                 task = process_single_image_async(
-                    img_id, user_email, account_url, container_name, partition_key, file_type
+                    img_id, user_email, container_name, partition_key, file_type
                 )
                 all_tasks.append(task)
                 
