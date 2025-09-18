@@ -15,6 +15,7 @@ from utils_connections import get_sql_connection
 # Azure Document Intelligence
 from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
+from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
@@ -182,14 +183,17 @@ def analyze_document_to_markdown(document: bytes) -> str:
     try:
         credential = DefaultAzureCredential()
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
-        
+        logging.info("entered document intelligence")
+
         poller = client.begin_analyze_document(
-            "prebuilt-layout",
-            #body=downloaded_content,
+           "prebuilt-layout",
             body=BytesIO(document),
             output_content_format=DocumentContentFormat.MARKDOWN
         )
+        logging.info(f"poller result:{poller}")
+
         result = poller.result()
+        logging.info("document intelligence result successful")
         # markdown_output = result.content or ""
         # markdown_cleaned = re.sub(r'<!--.*?-->', '', markdown_output, flags=re.DOTALL)
         # logging.info("Extracted content to Markdown.")
@@ -242,6 +246,7 @@ def process_document(downloaded_content: bytes, extension: str, folder_name: str
         elif extension in [".pdf",".docx",".doc", ".pptx", ".ppt"]:
             try:
                 content_raw = analyze_document_to_markdown(downloaded_content)
+                logging.info("processing step")
                 content = f"<Start_Content>\n\n{content_raw}\n\n<End_Content>"
                 result = {"status": "Success", "type": extension.lstrip("."), "content": content}
             except Exception as e:

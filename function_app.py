@@ -1188,6 +1188,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     MAX_CONVO_LENGTH = 5000
     retriever_type = "MarketingMessageSimplify"
     audience_id=activity["audience_id"]
+    logging.info(f"user email:{user_email}")
     if task_type== "Blog Review & Refine":
       blog_id=activity["blog_id"]
       query = append_blog_content_to_query(query, blog_id)
@@ -1295,6 +1296,10 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=prompt_version,
         )
         response_unformatted = res_llm_response["reply"]
+        aoai_endpoint = res_llm_response["aoai_endpoint"]
+        llm_error = res_llm_response.get("llm_error")
+        logging.info(f"llm_url is:{aoai_endpoint}")
+        logging.info(f"llm_error_message is:{llm_error}")
 
         if "Error generating response" in response_unformatted:
             update_failed = f"""
@@ -1303,13 +1308,21 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             reply_unformatted = ?, 
             reply_formatted = ?, 
             status = 'FAILED',
-            end_time = ?
+            end_time = ?,
+            retriever_final = ?,
+            no_of_iterations = ?
+            llm_url=?,
+            llm_error_message=?
             WHERE RowKey = ?
             """
             cursor.execute(update_failed, (
             response_unformatted,         
-            response_unformatted,        
-            datetime.now(timezone.utc),    
+            res_format_reply,        
+            datetime.now(timezone.utc),
+            retriever_type,
+            no_of_iterations,
+            aoai_endpoint, 
+            llm_error, 
             row_key                        
             ))
             conn.commit()
@@ -1326,7 +1339,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
                 "source_ids": [],
                 "row_key": row_key,
                 "chat_session_id": chat_session_id,
-                "status": "Failed"
+                "status": "Failed",
+                "llm_url":aoai_endpoint,
+                "llm_error_message":llm_error
             }
             print("error output is",output)
 
@@ -1342,11 +1357,11 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         ##--------------------------###Normal flow---------------------------
         update_query_1 = f"""
         UPDATE {GAI_Responses}
-        SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?
+        SET reply_unformatted = ?, retriever_final = ?, MessageTestingFile = ?, no_of_iterations = ?, llm_url=?, llm_error_message=?
         WHERE RowKey = ?
         """
         cursor.execute(update_query_1, (
-            response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations, row_key
+            response_unformatted, retriever_type, res_llm_response["MTFileName"], no_of_iterations,aoai_endpoint,llm_error, row_key
         ))
         conn.commit()
         res_format_reply = replace_format_reply(format_reply(response_unformatted))
@@ -1464,11 +1479,11 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         update_query_2 = f"""
         UPDATE {GAI_Responses}
-        SET reply_formatted = ?, end_time = ?, status = 'DONE'
+        SET reply_formatted = ?, end_time = ?, status = 'DONE',llm_url=?, llm_error_message=?
         WHERE RowKey = ?
         """
         cursor.execute(update_query_2, (
-            res_format_reply, datetime.now(timezone.utc), row_key
+            res_format_reply, datetime.now(timezone.utc),aoai_endpoint,llm_error, row_key
         ))
         conn.commit()
 
@@ -1530,7 +1545,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             "source_docs_all": "{\"retrieved_memory\": []}",
             "source_ids": [],
             "row_key":row_key,
-            "chat_session_id":chat_session_id
+            "chat_session_id":chat_session_id,
+            "llm_url":aoai_endpoint,
+            "llm_error_message":llm_error
         }
 
         
@@ -1571,7 +1588,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             "source_docs_all": "{\"retrieved_memory\": []}",
             "source_ids": [],
             "row_key":"",
-            "chat_session_id":""
+            "chat_session_id":"",
+            "llm_url":aoai_endpoint,
+            "llm_error_message":llm_error
         }
 
         return func.HttpResponse(
@@ -1700,7 +1719,7 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
         api_version=aoai_embed_api_version
     )
 
-    return llm, embed_model
+    return llm, embed_model, aoai_endpoint
 
 def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
@@ -1750,7 +1769,7 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
         api_version=aoai_embed_api_version
     )
 
-    return llm, embed_model
+    return llm, embed_model, aoai_endpoint
 
 ## Initialize Azure Tables
 def createAzTableClient(table_name):
@@ -2073,7 +2092,7 @@ class MarketingMessageScoring(BaseModel):
     extra_info: str = Field(description="All text regarding the marketing message.")
 
 def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, query: str, conversation: str, no_of_iterations:int,prompt_version=0) -> str:
-    
+    error_message = None 
     curr_persona_entity = get_persona_details(audience_row_key)
     nest_asyncio.apply()
     try:
@@ -2102,7 +2121,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
             'finetune': 500
         }
 
-        llm, embed_model = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
+        llm, embed_model,aoai_endpoint  = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
         
         Settings.llm = llm
         Settings.embed_model = embed_model
@@ -2128,7 +2147,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
             @background
             def get_response(query_engine, query, i): 
                 # async with sem:
-                llm, embed_model = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
+                llm, embed_model,aoai_endpoint = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
                 Settings.llm = llm
                 Settings.embed_model = embed_model
 
@@ -2144,6 +2163,8 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 except Exception as e:
                     logging.error(f"Error at iteration {i}: {e}")
                     print(f"Error at Iteration {i}: {e}")
+                    nonlocal error_message   
+                    error_message = str(e)
                     return "Error generating response. Please try again later."
 
             query_engine = marketingMessageRetriever(llm_curr=llm, embed_curr=embed_model, vector_store_index_curr=vector_store_index_curr, 
@@ -2164,7 +2185,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 # final_response = summarizer.get_response(query,text_chunks=[str(i) for i in qe_responses])
                 
             else:
-                llm, embed_model = get_llm_summarize(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected]) #8000
+                llm, embed_model,aoai_endpoint = get_llm_summarize(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected]) #8000
                 Settings.llm = llm
                 Settings.embed_model = embed_model
                 summarizer = TreeSummarize(verbose=True)
@@ -2190,7 +2211,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
         logger.exception(e)
         reply_with_citations, source_nodes= "Audience details not available!", json.dumps({"retrieved_memory": []})
         
-    return {"reply": reply_with_citations, "source_nodes": source_nodes , "no_of_iterations":no_of_iterations, "MTFileName":csv_file_name}
+    return {"reply": reply_with_citations, "source_nodes": source_nodes , "no_of_iterations":no_of_iterations, "MTFileName":csv_file_name, "aoai_endpoint":aoai_endpoint,  "llm_error": error_message }
 
 
 
@@ -2709,23 +2730,8 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         blob_name = f"{blog_id}/{file_name}"
         upload_blob_data(blob_service_client, container_name, blob_name, file_content_bytes)
         file_link=f"{blog_id}/{file_name}"
-        # try:
-        #     user_delegation_key = request_user_delegation_key(blob_service_client)
-        #     file_link=f"{blog_id}/{file_name}"
-        #     sas_token = generate_blob_sas(
-        #         account_name=storage_acct_name,
-        #         container_name=container_name,
-        #         blob_name=blob_name,
-        #         user_delegation_key=user_delegation_key,
-        #         permission=BlobSasPermissions(read=True),
-        #         start=datetime.now(timezone.utc) - timedelta(minutes=15),
-        #         expiry=datetime.now(timezone.utc) + timedelta(hours=2)
-        #     )
 
-        #     file_link = f"https://{storage_acct_name}.blob.core.windows.net/{container_name}/{blob_name}?{sas_token}"
-        # except Exception as e:
-        #     logging.error(f"SAS generation failed: {e}")
-        #     file_link = ""
+        
 
         # 4. Update SQL Table
         update_sql_table(
@@ -2738,13 +2744,37 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
             file_name=file_name,
             file_type=file_type,
             file_content=file_content,
-            file_link = file_link
+            file_link = file_link,
+            error_message=None
         )
 
         results = blog_status_update(file_type, file_name, blog_id, partition_key)
+        status = results.get("status", "Failed")
+        error_message = results.get("message", None)
+        if status == "Success":
+            status_code = 200
+            error_message = None
+        else:
+            # Processing error
+            status_code = 400
+            error_message = results.get("message")
+
+        update_sql_table(
+            partition_key=partition_key,
+            blog_id=blog_id,
+            status=status,
+            account_url=account_url,
+            container_name=MULTIMODAL_CONTAINER,
+            user_email=user_email,
+            file_name=file_name,
+            file_type=file_type,
+            file_content=file_content_bytes,
+            file_link=file_link,
+            error_message=error_message
+        )
         return func.HttpResponse(
             body=json.dumps(results),
-            status_code=200,
+            status_code=status_code,
             mimetype="application/json"
         )
 
@@ -2755,7 +2785,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         try:
             update_sql_table(
                 partition_key=partition_key,
-                folder_name=blog_id,
+                blog_id=blog_id,
                 status="UploadFailed",
                 account_url=blob_service_client.url,
                 container_name=MULTIMODAL_CONTAINER,
