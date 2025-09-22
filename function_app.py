@@ -1317,7 +1317,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             """
             cursor.execute(update_failed, (
             response_unformatted,         
-            res_format_reply,        
+            response_unformatted,        
             datetime.now(timezone.utc),
             retriever_type,
             no_of_iterations,
@@ -1572,7 +1572,31 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Error in promptflow")
 
         if 'cursor' in locals() and cursor:
-            cursor.close()
+            try:
+                update_error_query = f"""
+                UPDATE {GAI_Responses}
+                SET 
+                    reply_formatted = ?,
+                    reply_unformatted = ?,
+                    end_time = ?,
+                    status = 'FAILED',
+                    llm_url = ?,
+                    llm_error_message = ?
+                WHERE RowKey = ?
+             """
+                cursor.execute(update_error_query, (
+                "Please try again!",
+                "Please try again!",
+                datetime.now(timezone.utc),
+                aoai_endpoint if 'aoai_endpoint' in locals() else None,
+                str(e),   # <-- captured error message
+                row_key if 'row_key' in locals() else None
+                ))
+                conn.commit()
+            except Exception as sql_e:
+                logging.error(f"Failed to update SQL with error: {sql_e}")
+            finally:
+                cursor.close()           
         if 'conn' in locals() and conn:
             conn.close()
 
@@ -1666,13 +1690,38 @@ AzOAIConn_swc = {"api_base": "https://cap-dev-dms-swc-openai.openai.azure.com/",
 AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
+
+# AzOAIConn_westus3 = {"api_base": "https://cap-dev-dms-westus3-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
+# AzOAIConn_eastus2 = {"api_base": "https://cap-dev-dms-eastus2-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
+# AzOAIConn_westus = {"api_base": "https://cap-dev-dms-westus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
+
+AzOAIConn_Model1 = {
+    "api_base": os.getenv("AzOAIConn_API_BASE_1"),
+    "api_version": os.getenv("AzOAIConn_API_VERSION")
+}
+AzOAIConn_Model2 = {
+    "api_base": os.getenv("AzOAIConn_API_BASE_2"),
+    "api_version": os.getenv("AzOAIConn_API_VERSION")
+}
+AzOAIConn_Model3 = {
+    "api_base": os.getenv("AzOAIConn_API_BASE_3"),
+    "api_version": os.getenv("AzOAIConn_API_VERSION")
+}
+
+
+
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
-        "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
+        # "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+        #            {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+        #            {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}],
+
+        "gpt-4.1":  [{"conn": AzOAIConn_Model1, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
+                   {"conn": AzOAIConn_Model2, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
+                   {"conn": AzOAIConn_Model3, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"}], 
+
         "gpt-4o": [{"conn": AzOAIConn_cne, "model": "gpt-4o", "deployment": "cne-gpt-4o"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o", "deployment": "ncus-gpt-power-4o"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o", "deployment": "gpt-power-4o"}],   
@@ -1725,9 +1774,14 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
         "gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
-        "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
+        # "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+        #            {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
+        #            {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
+
+        "gpt-4.1":  [{"conn": AzOAIConn_Model1, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
+                   {"conn": AzOAIConn_Model2, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
+                   {"conn": AzOAIConn_Model3, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"}], 
+
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
@@ -2163,6 +2217,30 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 except Exception as e:
                     logging.error(f"Error at iteration {i}: {e}")
                     print(f"Error at Iteration {i}: {e}")
+                    try:
+                        logging.info(f"Retrying Iteration {i}...")
+                        llm_retry, embed_retry, aoai_endpoint_retry = get_llm_messaging(
+                            model_selected, curr_persona_entity,
+                            maxTokens=AzOAImodels_maxTokens[model_selected]
+                        )
+                        Settings.llm = llm_retry
+                        Settings.embed_model = embed_retry
+
+                        query_engine_retry = marketingMessageRetriever(
+                            llm_curr=llm_retry,
+                            embed_curr=embed_retry,
+                            vector_store_index_curr=vector_store_index_curr,
+                            qa_prompt=qa_prompt,
+                            topK=10,
+                            pop_filter=persona_odata_filter
+                        )
+
+                        curr_qe_response = query_engine_retry.query(query)
+                        logging.info(f"Iteration - {i} completed (retry)")
+                        return str(curr_qe_response.response)
+                    except Exception as retry_e:
+                        logging.error(f"Retry failed at Iteration {i}: {retry_e}")
+                        print(f"Retry failed at Iteration {i}: {retry_e}")
                     nonlocal error_message   
                     error_message = str(e)
                     return "Error generating response. Please try again later."
