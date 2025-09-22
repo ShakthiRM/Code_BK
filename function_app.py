@@ -1310,7 +1310,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             status = 'FAILED',
             end_time = ?,
             retriever_final = ?,
-            no_of_iterations = ?
+            no_of_iterations = ?,
             llm_url=?,
             llm_error_message=?
             WHERE RowKey = ?
