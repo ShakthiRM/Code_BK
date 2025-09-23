@@ -1,7 +1,7 @@
 # Variables  
 REPO_NAME=gai-audience-assistant-azfunc
 ACR_NAME=commercialdmsacr.azurecr.io
-VERSION_TAG=staging-v1.0.28
+VERSION_TAG=staging-v1.0.31
 #VERSION_TAG=v2.0.4
 ACR_VERSION=$(ACR_NAME)/$(REPO_NAME):$(VERSION_TAG)
   

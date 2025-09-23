@@ -1695,7 +1695,7 @@ AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
-        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4.1").replace("'",'"')), 
+        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')), 
         "gpt-4o": [{"conn": AzOAIConn_cne, "model": "gpt-4o", "deployment": "cne-gpt-4o"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o", "deployment": "ncus-gpt-power-4o"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o", "deployment": "gpt-power-4o"}],   
@@ -1747,7 +1747,7 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
         "gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
-        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4.1").replace("'",'"')), 
+        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')), 
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
@@ -2112,7 +2112,7 @@ class MarketingMessageScoring(BaseModel):
     extra_info: str = Field(description="All text regarding the marketing message.")
 
 def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, query: str, conversation: str, no_of_iterations:int,prompt_version=0) -> str:
-    error_message = None 
+    error_message, aoai_endpoints_used = "", ""
     curr_persona_entity = get_persona_details(audience_row_key)
     nest_asyncio.apply()
     try:
@@ -2166,6 +2166,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
 
             @background
             def get_response(query_engine, query, i): 
+                nonlocal error_message, aoai_endpoints_used
                 # async with sem:
                 llm, embed_model,aoai_endpoint = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
                 Settings.llm = llm
@@ -2177,12 +2178,14 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 print(f"Embedding Model Chosen - {embed_model.azure_deployment}")
 
                 try:
+                    aoai_endpoints_used += f'Initial - {aoai_endpoint}.. '
                     curr_qe_response = query_engine.query(query)
                     print(f"Iteration - {i} completed")
                     return str(curr_qe_response.response)
                 except Exception as e:
                     logging.error(f"Error at iteration {i}: {e}")
                     print(f"Error at Iteration {i}: {e}")
+                    error_message += f"Error at Iteration {i} {aoai_endpoint}: {e}.. "
                     try:
                         logging.info(f"Retrying Iteration {i}...")
                         llm_retry, embed_retry, aoai_endpoint_retry = get_llm_messaging(
@@ -2201,14 +2204,14 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                             pop_filter=persona_odata_filter
                         )
 
+                        aoai_endpoints_used += f'Retry - {aoai_endpoint_retry}.. '
                         curr_qe_response = query_engine_retry.query(query)
                         logging.info(f"Iteration - {i} completed (retry)")
                         return str(curr_qe_response.response)
                     except Exception as retry_e:
                         logging.error(f"Retry failed at Iteration {i}: {retry_e}")
                         print(f"Retry failed at Iteration {i}: {retry_e}")
-                    nonlocal error_message   
-                    error_message = str(e)
+                        error_message += f"Error during retry - Iteration {i} {aoai_endpoint_retry}: {retry_e}. "
                     return "Error generating response. Please try again later."
 
             query_engine = marketingMessageRetriever(llm_curr=llm, embed_curr=embed_model, vector_store_index_curr=vector_store_index_curr, 
@@ -2255,7 +2258,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
         logger.exception(e)
         reply_with_citations, source_nodes= "Audience details not available!", json.dumps({"retrieved_memory": []})
         
-    return {"reply": reply_with_citations, "source_nodes": source_nodes , "no_of_iterations":no_of_iterations, "MTFileName":csv_file_name, "aoai_endpoint":aoai_endpoint,  "llm_error": error_message }
+    return {"reply": reply_with_citations, "source_nodes": source_nodes , "no_of_iterations":no_of_iterations, "MTFileName":csv_file_name, "aoai_endpoint":aoai_endpoints_used,  "llm_error": error_message }
 
 
 
