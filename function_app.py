@@ -1691,37 +1691,11 @@ AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 
-# AzOAIConn_westus3 = {"api_base": "https://cap-dev-dms-westus3-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
-# AzOAIConn_eastus2 = {"api_base": "https://cap-dev-dms-eastus2-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
-# AzOAIConn_westus = {"api_base": "https://cap-dev-dms-westus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
-
-AzOAIConn_Model1 = {
-    "api_base": os.getenv("AzOAIConn_API_BASE_1"),
-    "api_version": os.getenv("AzOAIConn_API_VERSION")
-}
-AzOAIConn_Model2 = {
-    "api_base": os.getenv("AzOAIConn_API_BASE_2"),
-    "api_version": os.getenv("AzOAIConn_API_VERSION")
-}
-AzOAIConn_Model3 = {
-    "api_base": os.getenv("AzOAIConn_API_BASE_3"),
-    "api_version": os.getenv("AzOAIConn_API_VERSION")
-}
-
-
-
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
-        # "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-        #            {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-        #            {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}],
-
-        "gpt-4.1":  [{"conn": AzOAIConn_Model1, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
-                   {"conn": AzOAIConn_Model2, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
-                   {"conn": AzOAIConn_Model3, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"}], 
-
+        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4.1").replace("'",'"')), 
         "gpt-4o": [{"conn": AzOAIConn_cne, "model": "gpt-4o", "deployment": "cne-gpt-4o"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o", "deployment": "ncus-gpt-power-4o"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o", "deployment": "gpt-power-4o"}],   
@@ -1734,7 +1708,6 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
                       {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
                       {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
-
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -1774,14 +1747,7 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
         "gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
-        # "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-        #            {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-        #            {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
-
-        "gpt-4.1":  [{"conn": AzOAIConn_Model1, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
-                   {"conn": AzOAIConn_Model2, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"},
-                   {"conn": AzOAIConn_Model3, "model": "gpt-4.1", "deployment": "gpt-4.1_ama"}], 
-
+        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4.1").replace("'",'"')), 
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
