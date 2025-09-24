@@ -727,7 +727,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
 
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
-def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
+def MyTask(req: func.HttpRequest) -> func.HttpResponse:
     try:
         user_email = req.params.get("user_email")
         if not user_email:
@@ -754,14 +754,6 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(query, user_email)
         rows = cursor.fetchall()
 
-        if not rows:
-            return func.HttpResponse(
-                json.dumps({"error": f"No records found for user_email: {user_email}"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        #columns = [column[0] for column in cursor.description]
-
         result = [
             {
                 "chat_session_id": row[0],
@@ -778,7 +770,7 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     except Exception as e:
-        logging.exception("Error fetching prompt titles")
+        logging.exception("Error fetching My Task")
         return func.HttpResponse(
             json.dumps({"error": str(e)}),
             mimetype="application/json",
@@ -1160,6 +1152,32 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
 
     return chat_history
 
+ERROR_CODE_MAP = {
+    "timeout": 504,
+    "not found": 404,
+    "permission": 403,
+    "denied": 403,
+    "duplicate": 409
+}
+
+def get_status_code(e: Exception) -> int:
+    # Direct attribute from exception (preferred)
+    code = getattr(e, "status_code", None)
+    if code:
+        return int(code)
+
+    # Response object may hold it (e.g. requests)
+    if hasattr(e, "response") and getattr(e.response, "status_code", None):
+        return int(e.response.status_code)
+
+    # Fallback: keyword search in message
+    message = str(e).lower()
+    for keyword, mapped_code in ERROR_CODE_MAP.items():
+        if keyword in message:
+            return mapped_code
+
+    # Default
+    return 500
 
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
@@ -1350,7 +1368,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
             return func.HttpResponse(
                 body=json.dumps(output),
-                status_code=200,
+                status_code=500 if not llm_error else 400,
                 mimetype="application/json"
             )
 
@@ -1727,7 +1745,6 @@ AzOAIConn_dms = {"api_base": "https://cap-dev-dms-openai.openai.azure.com/", "ap
 AzOAIConn_swc = {"api_base": "https://cap-dev-dms-swc-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
-# AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
@@ -1744,9 +1761,8 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
             {"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
                       {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
-                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                    #   {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}
-                      ],
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
+
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
@@ -1794,9 +1810,8 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
         "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
                       {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
-                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                    #   {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}
-                      ],
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
+ 
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -3550,3 +3565,247 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
         if conn:
             conn.close()
         logging.info("SQL connection and cursor closed for Image preview Files")
+
+
+
+###---------------Impact Tracker --------------------
+
+@app.function_name(name="impacttracker_tasks")
+@app.route(route="impacttracker/tasks", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json["parameters"]
+        
+        user_email = parameters.get('user_email')
+        
+
+
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email  is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        sp_name ="GetAMAUserTasks_Staging"
+        sql_query = f"EXEC dbo.{sp_name} ?"
+
+        logging.info(f"Executing SQL SP - {sp_name} for user_email: {user_email}")
+        cursor.execute(sql_query, (user_email,))
+
+        
+        rows = cursor.fetchall()
+        column_names = [column[0] for column in cursor.description]
+        
+
+        data = [dict(zip(column_names, row)) for row in rows]
+
+        final_output = {
+            "success": True,
+            "data": data,
+            "count": len(rows),
+            "message": "Impact tracker tasks retrieved successfully"
+        } 
+
+        final_output_json = json.dumps(final_output, default=str, indent=4)     
+        
+    
+        logging.info("Successfully processed and generated task history output.")
+    
+        return func.HttpResponse(
+            final_output_json,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    
+    except Exception as e:
+        logging.exception("An unexpected error occurred in main function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for prompt history function.")
+
+
+@app.function_name(name="impacttracker_update")
+@app.route(route="impacttracker/update", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json["parameters"]
+
+        user_email = parameters.get('user_email')
+        impact_group_id=parameters.get('impact_group_id')             
+        tasks=parameters.get('tasks')
+        task_type=parameters.get('task_type')
+        audience_selected=parameters.get('audience_selected')
+        task_date=parameters.get('task_date')
+        impact_updated_on=datetime.now()
+        business_impact=parameters.get('business_impact')
+        cost_avoidance=parameters.get('cost_avoidance')
+        time_saving=parameters.get('time_saving')
+        marketing_leadership_email=parameters.get('marketing_leadership_email')
+  
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email  is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        sp_name ="staging.AddAMAImpactTracker"
+        # Execute stored procedure
+        sql_query = f"EXEC {sp_name} ?, ?, ?,?, ?, ?,?, ?, ?,?, ?"
+        cursor.execute(sql_query, 
+                       (user_email, 
+                        impact_group_id, 
+                        tasks,task_type,
+                        audience_selected,
+                        task_date,
+                        impact_updated_on,
+                        business_impact,
+                        cost_avoidance,
+                        time_saving,
+                        marketing_leadership_email)
+                        )        
+        
+        row = cursor.fetchone()
+        inserted_uuid = row[0] if row else None
+
+        conn.commit()
+        print(f"✅ Record inserted successfully. UUID: {inserted_uuid}")
+
+        print("Impact Tracker Updated Succesfully")
+
+
+        final_output = {
+            "success": True,
+            "data": {
+                "submission_id": inserted_uuid,
+                "submitted_at": impact_updated_on,
+                "tasks_submitted": 1
+            },
+            "message": "Impact feedback submitted successfully"
+        } 
+
+        final_output_json = json.dumps(final_output, default=str, indent=4)     
+        
+    
+        logging.info("Successfully processed and generated task history output.")
+    
+        return func.HttpResponse(
+            final_output_json,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    
+    except Exception as e:
+        logging.exception("An unexpected error occurred in main function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for prompt history function.")
+
+
+
+@app.function_name(name="impacttracker_snooze")
+@app.route(route="impacttracker/snooze", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+
+    try:
+        req_json = req.get_json()
+        parameters = req_json["parameters"]
+        
+        user_email = parameters.get('user_email')
+        snooze_days =parameters.get('snooze_days') 
+
+        reason = parameters.get('snooze_reason') 
+
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email  is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        try:            
+            snooze_days = int(snooze_days)
+        except ValueError as e:
+            return func.HttpResponse(
+                json.dumps({"error": "snooze_days should be a number"}),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        sp_name ="staging.SnoozeImpactForm"
+        # Execute stored procedure
+        sql_query = f"EXEC {sp_name} ?, ?, ?"
+        cursor.execute(sql_query, (user_email, snooze_days, reason))
+
+        # Commit the transaction
+        conn.commit()
+        print("Snooze record added/updated successfully.")
+
+
+        final_output = {
+            "success": True,
+            "data": {
+                "snooze_until": datetime.now() + timedelta(days=snooze_days)
+            },
+            "message": f"Modal snoozed for {snooze_days} days"
+        } 
+
+        final_output_json = json.dumps(final_output, default=str, indent=4)     
+        
+    
+        logging.info("Successfully processed and generated task history output.")
+    
+        return func.HttpResponse(
+            final_output_json,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    
+    except Exception as e:
+        logging.exception("An unexpected error occurred in main function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for prompt history function.")
