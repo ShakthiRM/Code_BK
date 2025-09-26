@@ -11,7 +11,7 @@ import pandas as pd
 import numpy as np
 from docx import Document
 import base64
-from utils_connections import get_sql_connection
+from utils.utils_connections import get_sql_connection
 # Azure Document Intelligence
 from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat

@@ -10,7 +10,7 @@ from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 import pandas as pd
 import numpy as np
 import base64
-from utils_connections import get_sql_connection
+from utils.utils_connections import get_sql_connection
 import asyncio
 
 #------------------
