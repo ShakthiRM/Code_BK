@@ -1245,7 +1245,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             status = 'FAILED',
             end_time = ?,
             retriever_final = ?,
-            no_of_iterations = ?
+            no_of_iterations = ?,
             llm_url=?,
             llm_error_message=?
             WHERE RowKey = ?
@@ -1507,7 +1507,31 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Error in promptflow")
 
         if 'cursor' in locals() and cursor:
-            cursor.close()
+            try:
+                update_error_query = f"""
+                UPDATE {GAI_Responses}
+                SET 
+                    reply_formatted = ?,
+                    reply_unformatted = ?,
+                    end_time = ?,
+                    status = 'FAILED',
+                    llm_url = ?,
+                    llm_error_message = ?
+                WHERE RowKey = ?
+             """
+                cursor.execute(update_error_query, (
+                "Please try again!",
+                "Please try again!",
+                datetime.now(timezone.utc),
+                aoai_endpoint if 'aoai_endpoint' in locals() else None,
+                str(e),   # <-- captured error message
+                row_key if 'row_key' in locals() else None
+                ))
+                conn.commit()
+            except Exception as sql_e:
+                logging.error(f"Failed to update SQL with error: {sql_e}")
+            finally:
+                cursor.close()           
         if 'conn' in locals() and conn:
             conn.close()
 
@@ -1601,13 +1625,12 @@ AzOAIConn_swc = {"api_base": "https://cap-dev-dms-swc-openai.openai.azure.com/",
 AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
+
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
-        "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
+        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')), 
         "gpt-4o": [{"conn": AzOAIConn_cne, "model": "gpt-4o", "deployment": "cne-gpt-4o"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o", "deployment": "ncus-gpt-power-4o"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o", "deployment": "gpt-power-4o"}],   
@@ -1620,7 +1643,6 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
                       {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
                       {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
-
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -1660,9 +1682,7 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
         "gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
-        "gpt-4.1": [{"conn": AzOAIConn_cne, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_ncus, "model": "gpt-4.1", "deployment": "gpt-4.1"},
-                   {"conn": AzOAIConn_dms, "model": "gpt-4.1", "deployment": "gpt-4.1"}], 
+        "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')), 
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
@@ -2027,7 +2047,7 @@ class MarketingMessageScoring(BaseModel):
     extra_info: str = Field(description="All text regarding the marketing message.")
 
 def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, query: str, conversation: str, no_of_iterations:int,prompt_version=0) -> str:
-    error_message = None 
+    error_message, aoai_endpoints_used = "", ""
     curr_persona_entity = get_persona_details(audience_row_key)
     nest_asyncio.apply()
     try:
@@ -2081,6 +2101,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
 
             @background
             def get_response(query_engine, query, i): 
+                nonlocal error_message, aoai_endpoints_used
                 # async with sem:
                 llm, embed_model,aoai_endpoint = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
                 Settings.llm = llm
@@ -2092,14 +2113,40 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 print(f"Embedding Model Chosen - {embed_model.azure_deployment}")
 
                 try:
+                    aoai_endpoints_used += f'Initial - {aoai_endpoint}.. '
                     curr_qe_response = query_engine.query(query)
                     print(f"Iteration - {i} completed")
                     return str(curr_qe_response.response)
                 except Exception as e:
                     logging.error(f"Error at iteration {i}: {e}")
                     print(f"Error at Iteration {i}: {e}")
-                    nonlocal error_message   
-                    error_message = str(e)
+                    error_message += f"Error at Iteration {i} {aoai_endpoint}: {e}.. "
+                    try:
+                        logging.info(f"Retrying Iteration {i}...")
+                        llm_retry, embed_retry, aoai_endpoint_retry = get_llm_messaging(
+                            model_selected, curr_persona_entity,
+                            maxTokens=AzOAImodels_maxTokens[model_selected]
+                        )
+                        Settings.llm = llm_retry
+                        Settings.embed_model = embed_retry
+
+                        query_engine_retry = marketingMessageRetriever(
+                            llm_curr=llm_retry,
+                            embed_curr=embed_retry,
+                            vector_store_index_curr=vector_store_index_curr,
+                            qa_prompt=qa_prompt,
+                            topK=10,
+                            pop_filter=persona_odata_filter
+                        )
+
+                        aoai_endpoints_used += f'Retry - {aoai_endpoint_retry}.. '
+                        curr_qe_response = query_engine_retry.query(query)
+                        logging.info(f"Iteration - {i} completed (retry)")
+                        return str(curr_qe_response.response)
+                    except Exception as retry_e:
+                        logging.error(f"Retry failed at Iteration {i}: {retry_e}")
+                        print(f"Retry failed at Iteration {i}: {retry_e}")
+                        error_message += f"Error during retry - Iteration {i} {aoai_endpoint_retry}: {retry_e}. "
                     return "Error generating response. Please try again later."
 
             query_engine = marketingMessageRetriever(llm_curr=llm, embed_curr=embed_model, vector_store_index_curr=vector_store_index_curr, 
@@ -2146,7 +2193,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
         logger.exception(e)
         reply_with_citations, source_nodes= "Audience details not available!", json.dumps({"retrieved_memory": []})
         
-    return {"reply": reply_with_citations, "source_nodes": source_nodes , "no_of_iterations":no_of_iterations, "MTFileName":csv_file_name, "aoai_endpoint":aoai_endpoint,  "llm_error": error_message }
+    return {"reply": reply_with_citations, "source_nodes": source_nodes , "no_of_iterations":no_of_iterations, "MTFileName":csv_file_name, "aoai_endpoint":aoai_endpoints_used,  "llm_error": error_message }
 
 
 
