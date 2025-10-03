@@ -14,16 +14,16 @@
             <!-- Heading -->
             <tr>
               <td style="background:#0a63ff;color:#ffffff;padding:14px 20px;font-size:16px;font-weight:600;">
-                Share Your Business Impact from AMA
+                ✨ Make your impact visible: Share how you influenced outcomes
               </td>
             </tr>
 
             <!-- Intro -->
             <tr>
-              <td style="padding:16px 20px;font-size:14px;color:#111827;">
+              <td style="padding:16px 20px;font-size:14px;color:#111827;line-height:1.5;">
                 Dear {{ user_name or 'AMA User' }},<br><br>
-                Please review your recent <strong>AI Messaging Assistant</strong> tasks below and 
-                share your business impact through the application</a>.
+                The AI Messaging Assistant (AMA) is designed to help you move faster, craft sharper messages, and reach your audiences with precision. But the true impact comes from <b>you</b> - the moments where your work shaped outcomes, influenced decisions, or unlocked new opportunities.<br><br>
+                As you review your recent AMA tasks below, please take a moment to reflect on the <b>business impact you helped create</b>. Whether it's boosting engagement, saving time, or sparking a new idea, your feedback is essential. <b>Your contributions roll up to Frontier Marketing</b> and are shared with leadership to highlight your impact, inform AMA improvements, and guide decisions on future feature development. Thank you for taking the time to share your impact!
               </td>
             </tr>
 
@@ -44,7 +44,7 @@
                       {% for task in tasks[:5] %}
                       <tr>
                         <td style="padding:10px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{ task.date_completed|default('N/A', true) }}</td>
-                        <td style="padding:10px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{ task.tasks|default('N/A', true) }}</td>
+                        <td style="padding:10px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{ task.tasks|default('N/A', true)|capitalize }}</td>
                         <td style="padding:10px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{ task.task_type|default('N/A', true) }}</td>
                         <td style="padding:10px;border:1px solid #e5e7eb;font-size:13px;color:#111827;">{{ task.audience_selected|default('N/A', true) }}</td>
                       </tr>

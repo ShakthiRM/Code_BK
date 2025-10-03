@@ -31,6 +31,32 @@ def get_impact_tracker_tasks(user_email):
     return data
 
 
+def get_impact_leadership():
+    
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    sp_name ="staging.GetAMALeaders"
+    sql_query = f"EXEC {sp_name}"
+
+    logging.info(f"{sql_query}")
+    cursor.execute(sql_query)
+
+        
+    rows = cursor.fetchall()
+    column_names = [column[0] for column in cursor.description]
+        
+
+    data = [dict(zip(column_names, row)) for row in rows]
+
+    if cursor:
+            cursor.close()
+    if conn:
+        conn.close()
+
+    return data
+
+
 def get_unique_ama_users():
           
     conn = get_sql_connection()

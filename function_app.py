@@ -68,7 +68,7 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import json_to_structured_text, process_single_image_async,update_sql_table_image
 from utils.utils_sas import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks, get_unique_ama_users
+from utils.utils_db import get_impact_tracker_tasks, get_unique_ama_users,get_impact_leadership
 
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
@@ -3493,8 +3493,41 @@ def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
             status_code=500
         )
         
-        logging.info("SQL connection and cursor closed for prompt history function.")
+       
+@app.function_name(name="impacttracker_leaders")
+@app.route(route="impacttracker/leadership", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
+    try:        
+        data = get_impact_leadership()
+
+        final_output = {
+            "success": True,
+            "data": data,
+            "count": len(data),
+            "message": "Leadership list for Impact tracker retrieved successfully"
+        } 
+
+        final_output_json = json.dumps(final_output, default=str, indent=4)     
+        
+    
+        logging.info("Successfully processed and generated Leadership list for Impact tracker.")
+    
+        return func.HttpResponse(
+            final_output_json,
+            mimetype="application/json",
+            status_code=200
+        )
+
+    
+    except Exception as e:
+        logging.exception("An unexpected error occurred in main function.")
+        return func.HttpResponse(
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
+            mimetype="application/json",
+            status_code=500
+        )
 
 
 
