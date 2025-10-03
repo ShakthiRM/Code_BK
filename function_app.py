@@ -662,7 +662,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
 
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
-def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
+def MyTask(req: func.HttpRequest) -> func.HttpResponse:
     try:
         user_email = req.params.get("user_email")
         if not user_email:
@@ -689,14 +689,6 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(query, user_email)
         rows = cursor.fetchall()
 
-        if not rows:
-            return func.HttpResponse(
-                json.dumps({"error": f"No records found for user_email: {user_email}"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        #columns = [column[0] for column in cursor.description]
-
         result = [
             {
                 "chat_session_id": row[0],
@@ -713,7 +705,7 @@ def get_prompt_titles(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     except Exception as e:
-        logging.exception("Error fetching prompt titles")
+        logging.exception("Error fetching My Task")
         return func.HttpResponse(
             json.dumps({"error": str(e)}),
             mimetype="application/json",
@@ -1095,6 +1087,32 @@ def build_chat_history(cursor, chat_session_id, user_email, task_type, blog_id=N
 
     return chat_history
 
+ERROR_CODE_MAP = {
+    "timeout": 504,
+    "not found": 404,
+    "permission": 403,
+    "denied": 403,
+    "duplicate": 409
+}
+
+def get_status_code(e: Exception) -> int:
+    # Direct attribute from exception (preferred)
+    code = getattr(e, "status_code", None)
+    if code:
+        return int(code)
+
+    # Response object may hold it (e.g. requests)
+    if hasattr(e, "response") and getattr(e.response, "status_code", None):
+        return int(e.response.status_code)
+
+    # Fallback: keyword search in message
+    message = str(e).lower()
+    for keyword, mapped_code in ERROR_CODE_MAP.items():
+        if keyword in message:
+            return mapped_code
+
+    # Default
+    return 500
 
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
@@ -1285,7 +1303,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
             return func.HttpResponse(
                 body=json.dumps(output),
-                status_code=200,
+                status_code=500 if not llm_error else 400,
                 mimetype="application/json"
             )
 
@@ -1606,7 +1624,45 @@ def test_sql_connection(req: func.HttpRequest) -> func.HttpResponse:
             "message": f"SQL connection Error - {str(e)}"
         }), status_code=500, mimetype="application/json")
 
-
+@app.function_name(name="test_openai_connection")
+@app.route(route="test_openai_connection", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def test_openai_connection(req: func.HttpRequest) -> func.HttpResponse:
+    logging.info('Python HTTP trigger function processed a request.')
+    try:
+        error_message = ""
+        req_json = req.get_json()
+        n = req_json.get("no_of_iterations", 5)
+        for i in range(n):
+            llm, embed_model, llm_endpoint,embed_endpoint = get_llm_messaging("gpt-4.1", "", 3500)
+            logging.info(f"Iteration {i+1}/{n} - LLM - {llm_endpoint}, Embedding - {embed_endpoint}. ")
+            error_message += f"LLM endpoint for iteration {i}: LLM - {llm_endpoint}, Embedding - {embed_endpoint}. "
+            try:
+                embed_res = embed_model.get_text_embedding("Hello")
+                error_message += f"Embedding model test success. "
+            except Exception as e_embed:
+                error_message += f"Embedding model test failed: {e_embed}. "
+                # logging.error(f"Embedding model test failed: {e_embed}")
+            try:
+                llm_res = llm.complete("Hello")
+                error_message += f"LLM model test success. "
+            except Exception as e_llm:
+                error_message += f"LLM model test failed: {e_llm}. "
+                # logging.error(f"LLM model test failed: {e_llm}")
+            error_message += f'''Iteration {i} completed.
+            
+            -----
+            
+            '''
+        logging.info("OpenAI connection test completed. - " + error_message)
+        return func.HttpResponse(json.dumps({
+            "status": "success",
+            "error_message": error_message,
+        }), status_code=200, mimetype="application/json")
+    except Exception as e:
+        return func.HttpResponse(json.dumps({
+            "status": "failure",
+            "error_message": error_message,
+        }), status_code=500, mimetype="application/json")
 
 ####utils_baseRetriever
 
@@ -1624,7 +1680,6 @@ AzOAIConn_dms = {"api_base": "https://cap-dev-dms-openai.openai.azure.com/", "ap
 AzOAIConn_swc = {"api_base": "https://cap-dev-dms-swc-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AzOAIConn_ncus = {"api_base": "https://cap-dev-dms-ncus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
-AzOAIConn_eus = {"api_base": "https://cap-dev-dms-eastus-openai.openai.azure.com/", "api_version": "2024-05-01-preview"}
 
 ## Initialize OpenAI models
 def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
@@ -1637,11 +1692,12 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}],   
-        "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
+        "embedding": [
+            {"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
                       {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
-                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
+
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
@@ -1676,7 +1732,7 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
         api_version=aoai_embed_api_version
     )
 
-    return llm, embed_model, aoai_endpoint
+    return llm, embed_model, aoai_endpoint, aoai_embed_endpoint
 
 def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
@@ -1689,8 +1745,8 @@ def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
         "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
                       {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
                       {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
-                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_eus, "model": "text-embedding-ada-002", "deployment": "text-embedding-ada-002"}],
+                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
+ 
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
 
@@ -2076,7 +2132,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
             'finetune': 500
         }
 
-        llm, embed_model,aoai_endpoint  = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
+        llm, embed_model,aoai_endpoint,aoai_embed_endpoint  = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
         
         Settings.llm = llm
         Settings.embed_model = embed_model
@@ -2103,7 +2159,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
             def get_response(query_engine, query, i): 
                 nonlocal error_message, aoai_endpoints_used
                 # async with sem:
-                llm, embed_model,aoai_endpoint = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
+                llm, embed_model,aoai_endpoint,aoai_embed_endpoint = get_llm_messaging(model_selected, curr_persona_entity, maxTokens=AzOAImodels_maxTokens[model_selected])
                 Settings.llm = llm
                 Settings.embed_model = embed_model
 
@@ -2113,17 +2169,17 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                 print(f"Embedding Model Chosen - {embed_model.azure_deployment}")
 
                 try:
-                    aoai_endpoints_used += f'Initial - {aoai_endpoint}.. '
+                    aoai_endpoints_used += f'Initial: LLM - {aoai_endpoint}, Embed - {aoai_embed_endpoint}. '
                     curr_qe_response = query_engine.query(query)
                     print(f"Iteration - {i} completed")
                     return str(curr_qe_response.response)
                 except Exception as e:
                     logging.error(f"Error at iteration {i}: {e}")
                     print(f"Error at Iteration {i}: {e}")
-                    error_message += f"Error at Iteration {i} {aoai_endpoint}: {e}.. "
+                    error_message += f"Error at Iteration {i} :: LLM - {aoai_endpoint}, Embed - {aoai_embed_endpoint}: {e}.. "
                     try:
                         logging.info(f"Retrying Iteration {i}...")
-                        llm_retry, embed_retry, aoai_endpoint_retry = get_llm_messaging(
+                        llm_retry, embed_retry, aoai_endpoint_retry,aoai_embed_endpoint_retry = get_llm_messaging(
                             model_selected, curr_persona_entity,
                             maxTokens=AzOAImodels_maxTokens[model_selected]
                         )
@@ -2139,14 +2195,14 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                             pop_filter=persona_odata_filter
                         )
 
-                        aoai_endpoints_used += f'Retry - {aoai_endpoint_retry}.. '
+                        aoai_endpoints_used += f'Retry: LLM - {aoai_endpoint_retry}, Embed - {aoai_embed_endpoint_retry}.. '
                         curr_qe_response = query_engine_retry.query(query)
                         logging.info(f"Iteration - {i} completed (retry)")
                         return str(curr_qe_response.response)
                     except Exception as retry_e:
                         logging.error(f"Retry failed at Iteration {i}: {retry_e}")
                         print(f"Retry failed at Iteration {i}: {retry_e}")
-                        error_message += f"Error during retry - Iteration {i} {aoai_endpoint_retry}: {retry_e}. "
+                        error_message += f"Error during retry Iteration {i} :: LLM - {aoai_endpoint_retry}, Embed - {aoai_embed_endpoint_retry}. "
                     return "Error generating response. Please try again later."
 
             query_engine = marketingMessageRetriever(llm_curr=llm, embed_curr=embed_model, vector_store_index_curr=vector_store_index_curr, 
