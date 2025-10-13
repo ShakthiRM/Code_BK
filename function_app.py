@@ -685,6 +685,8 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
         <h2 style="color:#1e8449;">Question :</h2>
         <p>{query}</p>
 
+        <span style="color:#1e8449; font-weight:bold; font-size:1.5em;">Audience:</span>&nbsp;<strong> {audience_selected}</strong>
+
         <h2 style="color:#1e8449;">Response :</h2>
         <p>{reply_formatted}</p>
 
