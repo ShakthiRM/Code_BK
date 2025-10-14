@@ -3920,12 +3920,25 @@ def process_impact_tracker_emails(unique_users=None):
     
     email_results = {
         "success": [],
-        "failed": []
+        "failed": [],
+        "skipped": []
     }
 
     for user in unique_users:
         try:
+            user_email = user.get('user_email')
+            if not user_email:
+                logging.warning("Missing user_email in unique_users entry, skipping...")
+                email_results["failed"].append({
+                    "email": None,
+                    "reason": "Missing user_email"
+                })
+                continue
             task_data = get_impact_tracker_tasks(user['user_email'])
+            if not task_data or len(task_data) == 0:
+                logging.info(f"No tasks found for {user_email}. Skipping email send.")
+                email_results["skipped"].append(user_email)
+                continue
             email_send_status = send_impact_tracker_email(user['user_email'], task_data)
             
             if email_send_status.get('status') == "Succeeded":
