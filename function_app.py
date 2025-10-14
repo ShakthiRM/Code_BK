@@ -69,6 +69,7 @@ from utils.utils_image import json_to_structured_text, process_single_image_asyn
 from utils.utils_sas import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
 from utils.utils_db import get_impact_tracker_tasks, get_unique_ama_users,get_impact_leadership
+from zoneinfo import ZoneInfo
 
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
@@ -609,6 +610,9 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
             )
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         latency = (end_time - start_time).total_seconds()
+        
+        now_pacific = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
+        now_pacific_str = now_pacific.strftime("%Y-%m-%d %H:%M:%S")
 
 
         html_content = f"""
@@ -638,7 +642,7 @@ def send_email(user_email,user_name, query,audience_selected, start_time,end_tim
                 "to": [{"address": user_email}]
             },
             "content": {
-                "subject": f"AI Messaging Assistant -  {audience_selected} - {now}",
+                "subject": f"AI Messaging Assistant -  {audience_selected} - {now_pacific_str}",
                 "html": html_content
             },
         }
@@ -1130,7 +1134,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     query_for_db = query
     audience_row_key = activity["audience_row_key"]
     #model_selected = activity["model_selected"]
-    model_selected="gpt-4.1"
+    model_selected=os.getenv("gpt_model","gpt-4o")
+    #model_selected="gpt-4.1"
+    #model_selected="gpt-4o"
     chat_session_id = activity["chat_session_id"]
     user_email = activity["user_email"]
     user_name = activity["user_name"]
@@ -1478,16 +1484,16 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         conn.commit()
         logging.info(f"Title generated and upserted to PromptTile: {generated_title}")
         
-        upload_success = upload_to_blob_storage(
-            raw_reply=str(response_unformatted),
-            formatted_reply=str(res_format_reply),
-            chat_key=chat_session_id
-        )
+        # upload_success = upload_to_blob_storage(
+        #     raw_reply=str(response_unformatted),
+        #     formatted_reply=str(res_format_reply),
+        #     chat_key=chat_session_id
+        # )
 
-        if upload_success:
-            print(f"Successfully uploaded chat response to blob storage for chat key: {chat_session_id}")
-        else:
-            print(f"Failed to upload chat response to blob storage for chat key: {chat_session_id}")
+        # if upload_success:
+        #     print(f"Successfully uploaded chat response to blob storage for chat key: {chat_session_id}")
+        # else:
+        #     print(f"Failed to upload chat response to blob storage for chat key: {chat_session_id}")
 
         output = {
             "current_msg_intent": "",
@@ -1626,45 +1632,123 @@ def test_sql_connection(req: func.HttpRequest) -> func.HttpResponse:
             "message": f"SQL connection Error - {str(e)}"
         }), status_code=500, mimetype="application/json")
 
+# @app.function_name(name="test_openai_connection")
+# @app.route(route="test_openai_connection", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+# def test_openai_connection(req: func.HttpRequest) -> func.HttpResponse:
+#     logging.info('Python HTTP trigger function processed a request.')
+#     try:
+#         error_message = ""
+#         req_json = req.get_json()
+#         n = req_json.get("no_of_iterations", 5)
+#         for i in range(n):
+#             llm, embed_model, llm_endpoint,embed_endpoint = get_llm_messaging("gpt-4.1", "", 3500)
+#             logging.info(f"Iteration {i+1}/{n} - LLM - {llm_endpoint}, Embedding - {embed_endpoint}. ")
+#             error_message += f"LLM endpoint for iteration {i}: LLM - {llm_endpoint}, Embedding - {embed_endpoint}. "
+#             try:
+#                 embed_res = embed_model.get_text_embedding("Hello")
+#                 error_message += f"Embedding model test success. "
+#             except Exception as e_embed:
+#                 error_message += f"Embedding model test failed: {e_embed}. "
+#                 # logging.error(f"Embedding model test failed: {e_embed}")
+#             try:
+#                 llm_res = llm.complete("Hello")
+#                 error_message += f"LLM model test success. "
+#             except Exception as e_llm:
+#                 error_message += f"LLM model test failed: {e_llm}. "
+#                 # logging.error(f"LLM model test failed: {e_llm}")
+#             error_message += f'''Iteration {i} completed.
+            
+#             -----
+            
+#             '''
+#         logging.info("OpenAI connection test completed. - " + error_message)
+#         return func.HttpResponse(json.dumps({
+#             "status": "success",
+#             "error_message": error_message,
+#         }), status_code=200, mimetype="application/json")
+#     except Exception as e:
+#         return func.HttpResponse(json.dumps({
+#             "status": "failure",
+#             "error_message": error_message,
+#         }), status_code=500, mimetype="application/json")
+
+
 @app.function_name(name="test_openai_connection")
 @app.route(route="test_openai_connection", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def test_openai_connection(req: func.HttpRequest) -> func.HttpResponse:
     logging.info('Python HTTP trigger function processed a request.')
+
+    results = []  # will hold structured results for each iteration
+
     try:
-        error_message = ""
         req_json = req.get_json()
         n = req_json.get("no_of_iterations", 5)
+
         for i in range(n):
-            llm, embed_model, llm_endpoint,embed_endpoint = get_llm_messaging("gpt-4.1", "", 3500)
-            logging.info(f"Iteration {i+1}/{n} - LLM - {llm_endpoint}, Embedding - {embed_endpoint}. ")
-            error_message += f"LLM endpoint for iteration {i}: LLM - {llm_endpoint}, Embedding - {embed_endpoint}. "
+            iteration_result = {
+                "iteration": i + 1,
+                "llm_endpoint": None,
+                "embedding_endpoint": None,
+                "embedding_status": "",
+                "embedding_error": "",
+                "llm_status": "",
+                "llm_error": "",
+                "llm_response": ""
+            }
+
             try:
-                embed_res = embed_model.get_text_embedding("Hello")
-                error_message += f"Embedding model test success. "
+                model_selected=os.getenv("gpt_model","gpt-4o")
+                llm, embed_model, llm_endpoint, embed_endpoint = get_llm_messaging("model_selected", "", 3500)
+                iteration_result["llm_endpoint"] = llm_endpoint
+                iteration_result["embedding_endpoint"] = embed_endpoint
+            except Exception as e_init:
+                iteration_result["llm_status"] = "initialization_failed"
+                iteration_result["llm_error"] = str(e_init)
+                results.append(iteration_result)
+                continue  # skip LLM and embed tests if init failed
+
+            # --- Embedding test ---
+            try:
+                _ = embed_model.get_text_embedding("Hello")
+                iteration_result["embedding_status"] = "success"
             except Exception as e_embed:
-                error_message += f"Embedding model test failed: {e_embed}. "
-                # logging.error(f"Embedding model test failed: {e_embed}")
+                iteration_result["embedding_status"] = "failed"
+                iteration_result["embedding_error"] = str(e_embed)
+
+            # --- LLM test ---
             try:
                 llm_res = llm.complete("Hello")
-                error_message += f"LLM model test success. "
+                iteration_result["llm_status"] = "success"
+                iteration_result["llm_response"] = str(llm_res)
             except Exception as e_llm:
-                error_message += f"LLM model test failed: {e_llm}. "
-                # logging.error(f"LLM model test failed: {e_llm}")
-            error_message += f'''Iteration {i} completed.
-            
-            -----
-            
-            '''
-        logging.info("OpenAI connection test completed. - " + error_message)
-        return func.HttpResponse(json.dumps({
-            "status": "success",
-            "error_message": error_message,
-        }), status_code=200, mimetype="application/json")
+                iteration_result["llm_status"] = "failed"
+                iteration_result["llm_error"] = str(e_llm)
+
+            results.append(iteration_result)
+
+        # Return clean JSON response for Bruno testing
+        return func.HttpResponse(
+            json.dumps({
+                "status": "success",
+                "iterations_run": n,
+                "results": results
+            }, indent=2),
+            status_code=200,
+            mimetype="application/json"
+        )
+
     except Exception as e:
-        return func.HttpResponse(json.dumps({
-            "status": "failure",
-            "error_message": error_message,
-        }), status_code=500, mimetype="application/json")
+        logging.error(f"OpenAI connection test failed: {e}")
+        return func.HttpResponse(
+            json.dumps({
+                "status": "failure",
+                "error": str(e),
+                "partial_results": results
+            }, indent=2),
+            status_code=500,
+            mimetype="application/json"
+        )
+
 
 ####utils_baseRetriever
 
@@ -1688,17 +1772,16 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
         "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')), 
-        "gpt-4o": [{"conn": AzOAIConn_cne, "model": "gpt-4o", "deployment": "cne-gpt-4o"},
-                   {"conn": AzOAIConn_ncus, "model": "gpt-4o", "deployment": "ncus-gpt-power-4o"},
-                   {"conn": AzOAIConn_dms, "model": "gpt-4o", "deployment": "gpt-power-4o"}],   
+        "gpt-4o":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')),                 
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}],   
-        "embedding": [
-            {"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
-                      {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
-                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
+        "embedding": json.loads(os.getenv("embedding_config").replace("'",'"')), 
+        # "embedding": [
+        #     {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"}],
+                      #{"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
+                      #{"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
+                      #{"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
 
         "gpt-35-instruct": [{"conn": AzOAIConn_dms, "model": "gpt-3.5-turbo-instruct", "deployment": "gpt-35-turbo-instruct"}],
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
@@ -1739,15 +1822,16 @@ def get_llm_messaging(model_selected, curr_persona_entity, maxTokens=3500):
 def get_llm_summarize(model_selected, curr_persona_entity, maxTokens=3500):
     ## Initialize OpenAI models
     AzOAImodels = { 
-        "gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
+        #"gpt-4o": [{"conn": AzOAIConn_swc, "model": "gpt-4o", "deployment": "swc-gpt-4o"}],
+        "gpt-4o":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')) , 
         "gpt-4.1":  json.loads(os.getenv("AzOAI_model_config_gpt_4_1").replace("'",'"')), 
         "gpt-4o-mini": [{"conn": AzOAIConn_swc, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_ncus, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"},
                    {"conn": AzOAIConn_dms, "model": "gpt-4o-mini", "deployment": "gpt-4o-mini"}], 
-        "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"},
-                      {"conn": AzOAIConn_cne, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"},
-                      {"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
-                      {"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
+        "embedding": json.loads(os.getenv("embedding_config").replace("'",'"')), 
+        # "embedding": [{"conn": AzOAIConn_ncus, "model": "text-embedding-ada-002", "deployment": "Text-embedding-ADA"}],
+                      #{"conn": AzOAIConn_dms, "model": "text-embedding-ada-002", "deployment": "EmbeddingAda"},
+                      #{"conn": AzOAIConn_swc, "model": "text-embedding-ada-002", "deployment": "Text-Embedding-ADA"}],
  
         "gpt-3.5": [{"conn": AzOAIConn_dms, "model": "gpt-35-turbo-16k", "deployment": "gpt-35-turbo-16k"}]
     }
@@ -2193,7 +2277,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                             embed_curr=embed_retry,
                             vector_store_index_curr=vector_store_index_curr,
                             qa_prompt=qa_prompt,
-                            topK=10,
+                            topK=3,
                             pop_filter=persona_odata_filter
                         )
 
@@ -2208,7 +2292,7 @@ def run_marketingMessagesRAGSimple(model_selected: str, audience_row_key: str, q
                     return "Error generating response. Please try again later."
 
             query_engine = marketingMessageRetriever(llm_curr=llm, embed_curr=embed_model, vector_store_index_curr=vector_store_index_curr, 
-                                                    qa_prompt=qa_prompt, topK=10, pop_filter=persona_odata_filter)
+                                                    qa_prompt=qa_prompt, topK=3, pop_filter=persona_odata_filter)
             
             start_time = time.time()
               
@@ -3801,7 +3885,8 @@ def send_impact_tracker_email(user_email, task_data=None):
         'user_name': 'AMA User',
         'tasks': task_data if task_data else [],
         'task_count': len(task_data) if task_data else 0,
-        'APP_URL': 'https://ama.microsoft.com'  # This should be configured based on environment
+        #'APP_URL': 'https://ama.microsoft.com' ,
+        'APP_URL' :'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/'  # This should be configured based on environment
     }
     
     html_content = template.render(template_context)
@@ -3831,7 +3916,7 @@ def process_impact_tracker_emails(unique_users=None):
     Returns a tuple of (success_status, response_data)
     """
     
-    unique_users = [{'user_email': "v-senallappa@microsoft.com"}]
+    #unique_users = [{'user_email': "v-senallappa@microsoft.com"}]
     
     email_results = {
         "success": [],
@@ -3893,7 +3978,18 @@ def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
 def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
     try:
         #unique_users = get_unique_ama_users()
-        unique_users = [{'user_email': "v-senallappa@microsoft.com"}]
+        req_json = req.get_json()
+        parameters = req_json["parameters"]
+        
+        user_email = parameters.get('user_email')
+        
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({"error": "User email  is required"}),
+                mimetype="application/json",
+                status_code=400
+            )
+        unique_users = [{'user_email':user_email}]
         
         success, response_data = process_impact_tracker_emails(unique_users)
         
