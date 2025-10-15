@@ -3,6 +3,9 @@ from utils.utils_connections import get_sql_connection
 import logging
 import os
 
+ama_user_task_sp = os.getenv("ama_user_task_sp", "GetAMAUserTasks_Staging")
+get_ama_leaders_sp = os.getenv("get_ama_leaders_sp","staging.GetAMALeaders")
+
 GAI_Responses= os.getenv("GAI_Responses", "GAI_Responses")
 
 def get_impact_tracker_tasks(user_email):
@@ -10,7 +13,7 @@ def get_impact_tracker_tasks(user_email):
     conn = get_sql_connection()
     cursor = conn.cursor()
 
-    sp_name ="GetAMAUserTasks_Staging"
+    sp_name = ama_user_task_sp
     sql_query = f"EXEC dbo.{sp_name} ?"
 
     logging.info(f"Executing SQL SP - {sp_name} for user_email: {user_email}")
@@ -36,7 +39,7 @@ def get_impact_leadership():
     conn = get_sql_connection()
     cursor = conn.cursor()
 
-    sp_name ="staging.GetAMALeaders"
+    sp_name = get_ama_leaders_sp
     sql_query = f"EXEC {sp_name}"
 
     logging.info(f"{sql_query}")

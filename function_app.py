@@ -103,7 +103,8 @@ PromptHistoryTitle=os.getenv("PromptHistoryTitle", "PromptHistoryTitle")
 PromptTable=os.getenv("PromptTable","PromptTable")
 ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
 UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
-
+add_impact_tracker_sp=os.getenv("add_impact_tracker_sp","staging.AddAMAImpactTracker")
+snooze_impact_form_sp=os.getenv("snooze_impact_form_sp","staging.SnoozeImpactForm")
 
 
 
@@ -3715,7 +3716,7 @@ def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
                 conn = get_sql_connection()
                 cursor = conn.cursor()
 
-                sp_name ="staging.AddAMAImpactTracker"
+                sp_name =add_impact_tracker_sp
                 # Execute stored procedure
                 sql_query = f"EXEC {sp_name} ?, ?, ?,?, ?, ?,?, ?, ?,?, ?"
                 cursor.execute(sql_query, 
@@ -3823,7 +3824,7 @@ def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
         conn = get_sql_connection()
         cursor = conn.cursor()
 
-        sp_name ="staging.SnoozeImpactForm"
+        sp_name =snooze_impact_form_sp
         # Execute stored procedure
         sql_query = f"EXEC {sp_name} ?, ?, ?"
         cursor.execute(sql_query, (user_email, snooze_days, reason))
