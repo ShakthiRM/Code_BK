@@ -79,7 +79,7 @@ def get_unique_ama_users():
     conn = get_sql_connection()
     cursor = conn.cursor()
     
-    query = "EXEC {db_schema}.GetAMALeaders" 
+    query = "EXEC {db_schema}.[GetAMAUsersForMail]" 
 
     cursor.execute(query)
     rows = cursor.fetchall()
