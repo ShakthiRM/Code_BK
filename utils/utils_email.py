@@ -1,0 +1,327 @@
+import os
+import logging
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from jinja2 import Environment, FileSystemLoader
+from azure.identity import DefaultAzureCredential
+from azure.communication.email import EmailClient
+from utils.utils_db import get_impact_tracker_tasks
+
+# Get Azure credential identifier from environment
+AZURE_CREDENTIAL_IDENTIFIER = int(os.getenv("azure_credential_identifier", 1))
+
+# Initialize Jinja environment
+jinja_env = Environment(loader=FileSystemLoader('templates'))
+
+logger = logging.getLogger(__name__)
+
+def process_impact_tracker_emails(unique_users=None):
+    """
+    Common function to process impact tracker emails for given users
+    Returns a tuple of (success_status, response_data)
+    """
+    
+    
+    
+    email_results = {
+        "success": [],
+        "failed": [],
+        "skipped": []
+    }
+
+    for user in unique_users:
+        try:
+            user_email = user.get('user_email')
+            if not user_email:
+                logging.warning("Missing user_email in unique_users entry, skipping...")
+                email_results["failed"].append({
+                    "email": None,
+                    "reason": "Missing user_email"
+                })
+                continue
+            task_data = get_impact_tracker_tasks(user['user_email'])
+            if not task_data or len(task_data) == 0:
+                logging.info(f"No tasks found for {user_email}. Skipping email send.")
+                email_results["skipped"].append(user_email)
+                continue
+            email_send_status = send_impact_tracker_email(user['user_email'], task_data)
+            
+            if email_send_status.get('status') == "Succeeded":
+                email_results["success"].append(user['user_email'])
+            else:
+                email_results["failed"].append({
+                    "email": user['user_email'],
+                    "reason": email_send_status.get('error', 'Unknown error')
+                })
+        except Exception as e:
+            logging.exception(f"Error sending email to {user['user_email']}")
+            email_results["failed"].append({
+                "email": user['user_email'],
+                "reason": str(e)
+            })
+
+    utc_timestamp = datetime.now(timezone.utc).isoformat()
+    
+    response_data = {
+        "success": True,
+        "data": {
+            "total_users": len(unique_users),
+            "successful_sends": len(email_results["success"]),
+            "failed_sends": len(email_results["failed"]),
+            "skipped_no_tasks":len(email_results["skipped"]),
+            "successful_recipients": email_results["success"],
+            "failed_recipients": email_results["failed"],
+            "timestamp": utc_timestamp
+        },
+        "message": f"Email sending completed. {len(email_results['success'])} successful, {len(email_results['failed'])} failed."
+    }
+
+    success = len(email_results["failed"]) == 0
+    return success, response_data
+
+def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations):
+    """
+    Send email with AI Messaging Assistant response.
+
+    Args:
+        user_email: Recipient email address
+        user_name: Recipient name
+        query: User's question
+        audience_selected: Selected audience
+        start_time: Request start time
+        end_time: Request end time
+        reply_formatted: Formatted AI response
+        no_of_iterations: Number of iterations
+
+    Returns:
+        dict: Status of email send operation
+    """
+    logging.info("Processing email sending request.")
+
+    try:
+        client = EmailClient(
+            endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
+            credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+        )
+
+        now_pacific = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
+        now_pacific_str = now_pacific.strftime("%Y-%m-%d %H:%M:%S")
+        latency = (end_time - start_time).total_seconds()
+
+        # Load and render the Jinja template
+        template = jinja_env.get_template('response_email.jinja')
+
+        template_context = {
+            'user_name': user_name,
+            'query': query,
+            'audience_selected': audience_selected,
+            'reply_formatted': reply_formatted,
+            'timestamp': now_pacific_str
+        }
+
+        html_content = template.render(template_context)
+
+        message = {
+            "senderAddress": "notifications@mail.ama.microsoft.com",
+            "recipients": {
+                "to": [{"address": user_email}]
+            },
+            "content": {
+                "subject": f"AI Messaging Assistant - {audience_selected} - {now_pacific_str}",
+                "html": html_content
+            },
+        }
+
+        poller = client.begin_send(message)
+        result = poller.result()
+
+        logging.info("Email sent successfully.")
+        return {
+            "status": "success",
+            "message": "Email sent successfully."
+        }
+
+    except Exception as ex:
+        logging.error(f"Exception occurred: {str(ex)}")
+        return {
+            "status": "error",
+            "message": "Failed to send email.",
+            "details": str(ex)
+        }
+
+
+def send_impact_tracker_email(user_email, task_data=None):
+    """
+    Send impact tracker reminder email.
+
+    Args:
+        user_email: Recipient email address
+        task_data: List of task data to include in email
+
+    Returns:
+        Result from email client
+    """
+    logging.info("Processing impact tracker email sending request.")
+
+    client = EmailClient(
+        endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
+        credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+    )
+
+    # Load and render the Jinja template
+    template = jinja_env.get_template('impact_email.jinja')
+
+    # Prepare template context
+    template_context = {
+        'user_name': 'AMA User',
+        'tasks': task_data if task_data else [],
+        'task_count': len(task_data) if task_data else 0,
+        'APP_URL': 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/'  # This should be configured based on environment
+    }
+
+    html_content = template.render(template_context)
+    message = {
+        "senderAddress": "notifications@mail.ama.microsoft.com",
+        "recipients": {
+            "to": [{"address": user_email}]
+        },
+        "content": {
+            "subject": "AI Messaging Assistant - Impact Submission Reminder",
+            "html": html_content
+        },
+    }
+
+    logging.info(f"Sending Impact Tracker Reminder Mail to {user_email}")
+
+    poller = client.begin_send(message)
+    result = poller.result()
+
+    return result
+
+
+def send_health_check_email(recipients, health_results):
+    """
+    Send health check report email with detailed performance metrics.
+
+    Args:
+        recipients: List of email addresses to receive the report
+        health_results: Dictionary containing health check results with structure:
+            {
+                "timestamp": "ISO timestamp",
+                "overall_status": "healthy|unhealthy",
+                "trigger": "timer|manual",
+                "summary": {
+                    "total_checks": int,
+                    "passed": int,
+                    "failed": int,
+                    "avg_latency": float
+                },
+                "checks": [
+                    {
+                        "category": str,
+                        "instance": str,
+                        "status": "healthy|unhealthy",
+                        "latency_seconds": float,
+                        "endpoint": str (optional),
+                        "details": str,
+                        "error": str (if unhealthy),
+                        "is_slow": bool
+                    },
+                    ...
+                ]
+            }
+
+    Returns:
+        dict: Status of email send operation with structure:
+            {"status": "success|error", "message": str, "details": str (optional)}
+    """
+    logging.info(f"Processing health check email for {len(recipients)} recipient(s).")
+
+    try:
+        client = EmailClient(
+            endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
+            credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+        )
+
+        # Calculate next check time (2 hours from now)
+        from datetime import timedelta
+        next_check = datetime.now(timezone.utc) + timedelta(hours=2)
+        next_check_str = next_check.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+        # Convert timestamp to PST
+        now_pst = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
+        timestamp_pst = now_pst.strftime("%Y-%m-%d %H:%M:%S PST")
+
+        # Prepare failed checks for alert section
+        failed_checks = [
+            {
+                "category": check["category"],
+                "instance": check["instance"],
+                "error": check.get("error", "Unknown error")
+            }
+            for check in health_results.get("checks", [])
+            if check.get("status") != "healthy"
+        ]
+
+        # Load and render the Jinja template
+        template = jinja_env.get_template('health_check_email.jinja')
+
+        template_context = {
+            'timestamp': health_results.get("timestamp", ""),
+            'timestamp_pst': timestamp_pst,
+            'overall_status': health_results.get("overall_status", "unknown"),
+            'trigger': health_results.get("trigger", "unknown"),
+            'summary': health_results.get("summary", {
+                "total_checks": 0,
+                "passed": 0,
+                "failed": 0,
+                "avg_latency": 0.0
+            }),
+            'checks': health_results.get("checks", []),
+            'failed_checks': failed_checks,
+            'next_check_time': next_check_str
+        }
+
+        html_content = template.render(template_context)
+
+        # Determine subject line based on status
+        status_emoji = "✅" if health_results.get("overall_status") == "healthy" else "❌"
+        status_text = health_results.get("overall_status", "UNKNOWN").upper()
+        timestamp_short = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+        subject = f"{status_emoji} [Health Check] Critical Functions - {status_text} - {timestamp_short}"
+
+        # Prepare recipients list
+        recipient_list = [{"address": email} for email in recipients]
+
+        message = {
+            "senderAddress": "notifications@mail.ama.microsoft.com",
+            "recipients": {
+                "to": recipient_list
+            },
+            "content": {
+                "subject": subject,
+                "html": html_content
+            },
+        }
+
+        logging.info(f"Sending health check email to {len(recipients)} recipients: {recipients}")
+
+        poller = client.begin_send(message)
+        result = poller.result()
+
+        logging.info(f"Health check email sent successfully. Status: {result.status}")
+
+        return {
+            "status": "success",
+            "message": f"Health check email sent successfully to {len(recipients)} recipient(s).",
+            "email_status": result.status
+        }
+
+    except Exception as ex:
+        logging.error(f"Failed to send health check email: {str(ex)}")
+        return {
+            "status": "error",
+            "message": "Failed to send health check email.",
+            "details": str(ex)
+        }
