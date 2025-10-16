@@ -14,7 +14,7 @@ def get_impact_tracker_tasks(user_email):
     cursor = conn.cursor()
 
     sp_name = ama_user_task_sp
-    sql_query = f"EXEC dbo.{sp_name} ?"
+    sql_query = f"EXEC {sp_name} ?"
 
     logging.info(f"Executing SQL SP - {sp_name} for user_email: {user_email}")
     cursor.execute(sql_query, (user_email,))
