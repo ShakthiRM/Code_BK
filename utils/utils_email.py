@@ -176,7 +176,7 @@ def send_impact_tracker_email(user_email, task_data=None):
         'user_name': 'AMA User',
         'tasks': task_data if task_data else [],
         'task_count': len(task_data) if task_data else 0,
-        'APP_URL': 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/'  # This should be configured based on environment
+        'APP_URL': 'https://ama.microsoft.com/'  # This should be configured based on environment
     }
 
     html_content = template.render(template_context)
@@ -186,7 +186,7 @@ def send_impact_tracker_email(user_email, task_data=None):
             "to": [{"address": user_email}]
         },
         "content": {
-            "subject": "AI Messaging Assistant - Impact Submission Reminder",
+            "subject": "Submit your Impact",
             "html": html_content
         },
     }
