@@ -238,11 +238,11 @@ def update_table_status(partition_key, blog_id, status, **kwargs):
         cursor.close()
         conn.close()
 
-        logging.info(f"✅ SQL table updated for {blog_id} - status: {status}")
+        logging.info(f"SQL table updated for {blog_id} - status: {status}")
         return True
 
     except Exception as e:
-        logging.info(f"❌ Failed to update SQL table_status: {e}")
+        logging.info(f"Failed to update SQL table_status: {e}")
         return False
     
 # Azure Document Intelligence

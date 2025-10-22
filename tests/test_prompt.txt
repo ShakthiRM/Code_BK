@@ -1,0 +1,81 @@
+Input: You are given a set of 10 marketing headlines created for Microsoft 365 Copilot
+
+Product benefit: Helps you write, analyze, plan, and create faster using AI bundled with Word, Excel, Outlook, and more.
+
+Goal: Evaluate and rank the headlines based on how effective and compelling they are for this audience.
+
+Get More Done, Stress Less With Microsoft 365 Copilot
+Your Trusted Assistant For Smarter Workdays
+Unlock Productivity With AI-Powered Microsoft 365 Copilot
+Transform Busywork Into Business Growth
+Work Confidently With Copilot By Your Side
+Make Every Minute Count With Microsoft 365 Copilot
+Simplify Tasks, Amplify Success.
+AI That Understands Your Work, So You Don't Have To.
+Focus On What Matters, Let Copilot Handle The Rest
+Leverage Microsoft 365 Copilot: Your Partner In Productivity
+
+Output Table Format:
+
+Return your response as a table with these columns:
+
+Rank
+Headline
+Emotional Appeal
+Clarity
+Relevance
+Product Benefit Fit
+Microsoft Brand Fit.
+Total Score.
+Score reasoning.
+Suggested rewrite.
+Why it is better.
+
+Performance Summary by Tier:
+
+After ranking all headlines, categorize them into Top-Performing, Mid-Performing, and Bottom-Performing groups. For each headline, you should provide two to three sentences explaining why it scored in that tier, noting strengths and weaknesses.
+
+Actionable Thematic Summary & Recommendations:
+
+After completing the table, you should provide a Thematic Summary & Recommendations.
+
+Include:
+
+Key Themes: Top three to five recurring ideas, emotions, and/or promises that resonate most.
+What Works: Specific elements that scored highly (words, tone, phrasing, etc.).
+Areas to Improve: Common weaknesses across lower-scoring headlines.
+Actionable Recommendations: Three to five concrete suggestions for crafting future headlines (tone, word choice, emotional pull, memorability, etc.).
+
+Each section should be brief (three to five sentences) and practical enough for marketers to apply immediately.
+
+Scoring Criteria (1-10 scale for each):
+
+Emotional Appeal - How well the headline evokes emotion (i.e., excitement, relief, confidence).
+Clarity - How clearly and quickly the headline communicates its message.
+Relevance - How directly the headline connects to the audience's needs, challenges, and/or goals.
+Product Benefit Fit - How well the headline reflects and/or reinforces the core benefits of the product.
+Microsoft Brand Fit - How well the headline reflects Microsoft's brand personality (i.e., trusted, empowering, solution-focused).
+
+Ranking Instructions:
+
+You can calculate Total Score: (Emotional Appeal + Clarity + Relevance + Product Benefit Fit + Brand Fit)
+There is a need to rank all headlines in descending order by Total Score
+In case of ties, there is use of Emotional Appeal as the first tiebreaker, and then Clarity
+You should ensure unique rank numbers (no duplicates)
+
+Rewrite Guidelines:
+
+You should keep headlines concise and benefit-driven
+There is a need to ensure clarity and emotional resonance
+You can match the brand voice (i.e., trusted, empowering, solution-focused for Microsoft)
+There should be emphasis on clear, compelling product value for the target audience
+You can suggest an improved version for each headline based on evaluation scores and reasoning.
+For high-scoring headlines, you should suggest only light refinements and/or leave unchanged.
+For lower-scoring headlines, there is focus on improving clarity, emotional resonance, memorability, and/or brand alignment.
+You should keep headlines concise, emotionally engaging, and aligned with Microsoft's trusted and empowering brand voice.
+
+Score Reasoning Instructions:
+
+For each score, you should provide one to two sentences explaining why the score was given.
+You can include notes on strengths (what works) and/or weaknesses (what could be improved).
+There is a need to use this reasoning to guide the Suggested Rewrite.

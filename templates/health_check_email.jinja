@@ -137,9 +137,9 @@
                 <td>
                     <span class="status-badge {% if check.status == 'healthy' %}{% if check.is_slow %}status-slow{% else %}status-healthy{% endif %}{% else %}status-unhealthy{% endif %}">
                         {% if check.status == 'healthy' %}
-                            {% if check.is_slow %}⚡ SLOW{% else %}✓ HEALTHY{% endif %}
+                            {% if check.is_slow %}SLOW{% else %}HEALTHY{% endif %}
                         {% else %}
-                            ✗ UNHEALTHY
+                            UNHEALTHY
                         {% endif %}
                     </span>
                 </td>

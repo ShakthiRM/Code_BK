@@ -638,13 +638,76 @@ async def _run_parallel_queries(
     return responses, all_metrics, error_message
 
 
+def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
+    start_time = time.time()
+
+    try:
+        # Load the brand guidelines template
+        template = jinja_env.get_template('response_refinement.jinja')
+
+        # Render the prompt with the original response
+        refinement_prompt = template.render(original_response=response_text)
+
+        # Get LLM instance for refinement
+        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=16000)
+
+        logging.info("Applying brand guidelines to response...")
+
+        # Make LLM call to refine the response
+        response = llm.complete(refinement_prompt)
+        refined_text = str(response.text).strip()
+
+        # Calculate metrics
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+
+        input_tokens = num_tokens_from_string(refinement_prompt)
+        output_tokens = num_tokens_from_string(refined_text)
+
+        metrics = {
+            "brand_guidelines_applied": True,
+            "brand_guidelines_latency_seconds": latency,
+            "brand_guidelines_llm_used": aoai_endpoint,
+            "brand_guidelines_input_tokens": input_tokens,
+            "brand_guidelines_output_tokens": output_tokens,
+            "brand_guidelines_success": True,
+            "brand_guidelines_error": ""
+        }
+
+        logging.info(f"Brand guidelines applied successfully in {latency}s")
+        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
+
+        return refined_text, metrics
+
+    except Exception as e:
+        # If refinement fails, return original response with error metrics
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+
+        error_msg = f"Brand guidelines refinement failed: {str(e)}"
+        logging.error(error_msg)
+
+        metrics = {
+            "brand_guidelines_applied": False,
+            "brand_guidelines_latency_seconds": latency,
+            "brand_guidelines_llm_used": "error",
+            "brand_guidelines_input_tokens": 0,
+            "brand_guidelines_output_tokens": 0,
+            "brand_guidelines_success": False,
+            "brand_guidelines_error": error_msg
+        }
+
+        # Return original response if refinement fails
+        return response_text, metrics
+
+
 def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response") -> dict:
-    
+
     from utils.utils_openai import topK
 
     if task=="follow_up":
         topK = 1
-   
+
     error_message = ""
     csv_file_name = ""
     all_metrics = []
@@ -662,9 +725,20 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     audience_name = getIfExists(curr_persona_entity, 'audience_name_formatted', None)
     audience_description_frontend = getIfExists(curr_persona_entity, 'Summary', "Not available")
     audience_description_backend = get_backend_summary(curr_persona_entity=curr_persona_entity)
+    
 
-    logging.info(f"OData filter: {persona_odata_filter}")
-    logging.info(f"Vector store topK: {topK}")
+    logging.info("=" * 60)    
+    logging.info("PERSONA CONFIGURATION DETAILS")
+    logging.info("=" * 60)
+    logging.info(f"Task: {task}")
+    logging.info(f"Persona Name: {audience_name}")
+    logging.info(f"Index Name: {index_name}")
+    logging.info(f"Metadata String Column: {metadata_string_column}")
+    logging.info(f"Frontend Description: {audience_description_frontend[:100]}...")
+    logging.info(f"Backend Description: {audience_description_backend[:100]}...")
+    logging.info(f"OData Filter: {persona_odata_filter}")
+    logging.info(f"Vector Store TopK: {topK}")
+    logging.info("=" * 60)
 
     try:
         if task=="follow_up":
@@ -744,6 +818,12 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         source_nodes = json.dumps({"retrieved_memory": []})
         error_message = f"Initialization failed: {str(e)}"
 
+    # Apply brand guidelines to the response (skip for follow-up task)
+    brand_guidelines_metrics = {}
+    if task != "follow_up" and reply_with_citations not in ["Please try again!", "Audience details not available!"]:
+        logging.info("Applying brand guidelines to response...")
+        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
+
     # Calculate overall execution time
     overall_end_time = time.time()
     overall_latency_seconds = round(overall_end_time - overall_start_time, 2)
@@ -769,8 +849,11 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "llm_endpoints_used": llm_endpoints_used,
         "embed_endpoints_used": embed_endpoints_used,
         "timestamp": datetime.utcnow().isoformat(),
-        "individual_metrics": all_metrics
+        "individual_metrics": all_metrics,
+        "brand_guidelines_metrics": brand_guidelines_metrics
     }
+
+    
 
     # Return comprehensive response with metrics
     return {
@@ -796,8 +879,8 @@ def extract_and_validate_parameters(req):
     activity = req.get_json().get("parameters", {})
 
     required_fields = [
-        "row_key", "query", "audience_row_key",
-        "user_email", "user_name", "task_type", "audience_selected", "tasks"
+        "row_key", "query", "audiences_list",
+        "user_email", "user_name", "task_type", "tasks"
     ]
 
     missing_fields = [field for field in required_fields if not activity.get(field)]
@@ -805,23 +888,39 @@ def extract_and_validate_parameters(req):
     if missing_fields:
         raise ValueError(f"Missing required field(s): {', '.join(missing_fields)}")
 
+    # Validate audiences_list
+    audiences_list = activity.get("audiences_list", [])
+    if not isinstance(audiences_list, list) or len(audiences_list) == 0:
+        raise ValueError("audiences_list must be a non-empty array")
+    
+    if len(audiences_list) > 2:
+        raise ValueError("audiences_list can contain maximum 2 audiences")
+    
+    # Validate each audience object
+    for idx, audience in enumerate(audiences_list):
+        required_audience_fields = ["audience_row_key", "audience_id", "audience_selected"]
+        missing_audience_fields = [field for field in required_audience_fields if not audience.get(field)]
+        if missing_audience_fields:
+            raise ValueError(f"Audience at index {idx} is missing required field(s): {', '.join(missing_audience_fields)}")
+
     params = {
         'row_key': activity["row_key"],
         'query': activity["query"],
-        'audience_row_key': activity["audience_row_key"],
+        'audiences_list': audiences_list,
         'chat_session_id': activity["chat_session_id"],
         'user_email': activity["user_email"],
         'user_name': activity["user_name"],
-        'no_of_iterations': activity["no_of_iterations"],
+        'no_of_iterations': activity.get("no_of_iterations", "1"),
         'task_type': activity["task_type"],
-        'feedback': activity["feedback"],
-        'audience_selected': activity["audience_selected"],
+        'feedback': activity.get("feedback", ""),
         'tasks': activity["tasks"],
         'prompt_version': int(activity.get("prompt_version", 1)),
-        'audience_id': activity["audience_id"],
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
-        'need_followup': bool(activity.get("need_followup",True))
+        'model_selected': activity.get("model_selected", "gpt-4o"),
+        'rag_index': activity.get("rag_index"),
+        'question_type': activity.get("question_type"),
+        'questionType_reason': activity.get("questionType_reason")
     }
 
     return params
@@ -920,5 +1019,354 @@ def parse_followup_response(response_text, task_type, audience):
         followup_questions.append({"title": "", "Question": ""})
 
     return generated_title, followup_questions[:3]
+
+
+# ============================================================================
+# MULTI-AUDIENCE SUPPORT FUNCTIONS
+# ============================================================================
+
+def is_multi_audience_request(params: dict) -> bool:
+    """
+    Check if the request is for multiple audiences.
+
+    Args:
+        params: Request parameters dictionary
+
+    Returns:
+        True if audiences_list contains 2 audiences
+    """
+    audiences_list = params.get('audiences_list', [])
+    return len(audiences_list) == 2
+
+
+async def run_multi_audience_queries(
+    audiences_list: List[dict],
+    query: str,
+    conversation: str,
+    no_of_iterations: int,
+    prompt_version: int
+) -> Tuple[List[dict], str]:
+    """
+    Run parallel queries for multiple audiences (1 or 2).
+
+    Args:
+        audiences_list: List of audience dictionaries with row_key, id, and selected name
+        query: User query
+        conversation: Formatted conversation history
+        no_of_iterations: Number of iterations for each query
+        prompt_version: Prompt version to use
+
+    Returns:
+        Tuple of (list of response dicts, error_message)
+    """
+    if len(audiences_list) > 2:
+        raise ValueError(f"Expected maximum 2 audiences, got {len(audiences_list)}")
+
+    logging.info(f"Running queries for {len(audiences_list)} audience(s)")
+
+    async def run_single_query(audience: dict) -> dict:
+        """Run a single audience query in the event loop."""
+        try:
+            audience_row_key = audience['audience_row_key']
+            audience_id = audience['audience_id']
+            audience_selected = audience['audience_selected']
+            
+            logging.info(f"Processing audience - Row Key: {audience_row_key}, ID: {audience_id}, Selected: {audience_selected}")
+            
+            # Get the current event loop
+            loop = asyncio.get_running_loop()
+
+            result = await loop.run_in_executor(
+                None,
+                lambda: run_marketingMessagesRAGSimple(
+                    audience_row_key=audience_row_key,
+                    query=query,
+                    conversation=conversation,
+                    no_of_iterations=no_of_iterations,
+                    prompt_version=prompt_version
+                )
+            )
+            
+            logging.info(f"Completed query for audience: {audience_selected}")
+            logging.info(f"Result keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
+            
+            # Log a sample of the llm_logs to debug the brand guidelines issue
+            if isinstance(result, dict) and 'llm_logs' in result:
+                logs_preview = result['llm_logs'][:300] if isinstance(result['llm_logs'], str) else str(result['llm_logs'])[:300]
+                logging.info(f"LLM logs preview for {audience_selected}: {logs_preview}...")
+            
+            return {
+                "success": True,
+                "result": result,  # This should contain all the detailed metrics from run_marketingMessagesRAGSimple
+                "audience_row_key": audience_row_key,
+                "audience_id": audience_id,
+                "audience_selected": audience_selected
+            }
+        except Exception as e:
+            logging.error(f"Error querying audience {audience.get('audience_selected')}: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "audience_row_key": audience.get('audience_row_key', ''),
+                "audience_id": audience.get('audience_id', ''),
+                "audience_selected": audience.get('audience_selected', ''),
+                "result": {
+                    "reply": f"Error generating response for this audience: {str(e)}",
+                    "source_nodes": json.dumps({"retrieved_memory": []}),
+                    "no_of_iterations": no_of_iterations,
+                    "MTFileName": "",
+                    "aoai_endpoint": "error",
+                    "llm_logs": json.dumps({"status": "error", "error": str(e)})
+                }
+            }
+
+    # Execute all queries in parallel
+    results = await asyncio.gather(
+        *[run_single_query(audience) for audience in audiences_list],
+        return_exceptions=True
+    )
+
+    # Check for exceptions
+    error_message = ""
+    processed_results = []
+
+    for i, result in enumerate(results):
+        if isinstance(result, Exception):
+            error_msg = f"Audience {i+1} query failed: {str(result)}"
+            logging.error(error_msg)
+            error_message += f"{error_msg}. "
+            processed_results.append({
+                "success": False,
+                "error": str(result),
+                "audience_row_key": audiences_list[i].get('audience_row_key', ''),
+                "audience_id": audiences_list[i].get('audience_id', ''),
+                "audience_selected": audiences_list[i].get('audience_selected', ''),
+                "result": {
+                    "reply": "Error generating response",
+                    "source_nodes": json.dumps({"retrieved_memory": []}),
+                    "no_of_iterations": no_of_iterations,
+                    "MTFileName": "",
+                    "aoai_endpoint": "error",
+                    "llm_logs": json.dumps({"status": "error", "error": str(result)})
+                }
+            })
+        else:
+            processed_results.append(result)
+            if not result.get("success"):
+                error_message += f"Audience {i+1} query had errors. "
+
+    logging.info(f"Multi-audience queries completed. Errors: {error_message or 'None'}")
+    return processed_results, error_message
+
+
+def highlight_differences_between_responses(response1: str, response2: str, audience1_name: str, audience2_name: str) -> Tuple[str, str]:
+    """
+    Add highlights to show differences between two responses for multi-audience scenarios.
+    
+    Args:
+        response1: First audience response (plain text)
+        response2: Second audience response (plain text)
+        audience1_name: Name of first audience
+        audience2_name: Name of second audience
+    
+    Returns:
+        Tuple of (highlighted_response1, highlighted_response2)
+    """
+    # Simple word-level highlighting for now
+    # You can enhance this with more sophisticated diff algorithms
+    
+    words1 = set(response1.lower().split())
+    words2 = set(response2.lower().split())
+    
+    unique_to_1 = words1 - words2
+    unique_to_2 = words2 - words1
+    
+    # Add CSS class for highlighting unique content
+    highlighted1 = response1
+    highlighted2 = response2
+    
+    # For now, return original responses
+    # TODO: Implement sophisticated diff highlighting
+    logging.info(f"Highlighting differences between {audience1_name} and {audience2_name}")
+    
+    return highlighted1, highlighted2
+
+
+async def generate_similarities_differences(
+    responses_list: List[dict],
+    audiences_list: List[dict]
+) -> str:
+    """
+    Generate a comparison analysis of similarities and differences between two audience responses.
+    
+    Args:
+        responses_list: List of response dicts with reply_unformatted
+        audiences_list: List of audience dicts with metadata
+    
+    Returns:
+        HTML string with comparison analysis, or empty string for single audience
+    """
+    if len(responses_list) != 2 or len(audiences_list) != 2:
+        logging.info("Single audience - skipping similarities/differences generation")
+        return ""
+    
+    try:
+        logging.info("Generating similarities and differences analysis for multi-audience")
+        
+        response1 = responses_list[0].get('reply_unformatted', '')
+        response2 = responses_list[1].get('reply_unformatted', '')
+        audience1_name = audiences_list[0].get('audience_selected', 'Audience 1')
+        audience2_name = audiences_list[1].get('audience_selected', 'Audience 2')
+        
+        # Load comparison prompt template
+        prompt_template = jinja_env.get_template('similarities_differences_prompt.jinja')
+        comparison_prompt = prompt_template.render(
+            response1=response1,
+            response2=response2,
+            audience1_name=audience1_name,
+            audience2_name=audience2_name
+        )
+        
+        # Get LLM instance
+        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=4000)
+        
+        # Generate comparison
+        response = llm.complete(comparison_prompt)
+        comparison_content = str(response.text).strip()
+        
+        # Load response template and wrap content
+        response_template = jinja_env.get_template('similarities_differences_response.jinja')
+        html_output = response_template.render(
+            audience1_name=audience1_name,
+            audience2_name=audience2_name,
+            comparison_content=comparison_content
+        )
+        
+        logging.info("Similarities/differences analysis generated successfully")
+        return html_output
+        
+    except Exception as e:
+        logging.error(f"Error generating similarities/differences: {e}")
+        return ""
+
+
+def safe_parse_llm_logs(llm_logs_data) -> dict:
+    """
+    Safely parse LLM logs data with robust error handling.
+    
+    Args:
+        llm_logs_data: Can be string, dict, or other type
+        
+    Returns:
+        Dict containing parsed logs or error information
+    """
+    if isinstance(llm_logs_data, dict):
+        return llm_logs_data
+    
+    if isinstance(llm_logs_data, str):
+        # Handle empty or whitespace-only strings
+        llm_logs_data = llm_logs_data.strip()
+        if not llm_logs_data:
+            return {"error": "Empty logs string"}
+        
+        # Check if it starts with invalid characters
+        if llm_logs_data.startswith('.') or llm_logs_data.startswith(','):
+            logging.warning(f"Invalid JSON format detected, starts with: '{llm_logs_data[:10]}'")
+            return {
+                "error": "Invalid JSON format", 
+                "raw_preview": llm_logs_data[:100] if len(llm_logs_data) > 100 else llm_logs_data
+            }
+        
+        try:
+            return json.loads(llm_logs_data)
+        except json.JSONDecodeError as e:
+            logging.error(f"JSON decode error at position {e.pos}: {e.msg}")
+            logging.error(f"Problematic JSON content: {llm_logs_data[:200]}...")
+            return {
+                "error": f"JSON decode error: {e.msg}",
+                "position": e.pos,
+                "raw_preview": llm_logs_data[:200] if len(llm_logs_data) > 200 else llm_logs_data
+            }
+        except Exception as e:
+            logging.error(f"Unexpected error parsing logs: {str(e)}")
+            return {
+                "error": f"Unexpected parsing error: {str(e)}",
+                "raw_preview": str(llm_logs_data)[:200] if len(str(llm_logs_data)) > 200 else str(llm_logs_data)
+            }
+    
+    # Handle non-string, non-dict types
+    logging.warning(f"Unexpected llm_logs type: {type(llm_logs_data)}")
+    return {
+        "error": f"Unexpected data type: {type(llm_logs_data)}",
+        "raw_data": str(llm_logs_data)[:200] if len(str(llm_logs_data)) > 200 else str(llm_logs_data)
+    }
+
+
+def format_multi_audience_responses(
+    processed_results: List[dict],
+    is_multi_audience: bool
+) -> List[dict]:
+    """
+    Format responses for the new response structure.
+    
+    Args:
+        processed_results: List of query results from run_multi_audience_queries
+        is_multi_audience: Whether this is a multi-audience request
+    
+    Returns:
+        List of formatted response objects
+    """
+    formatted_responses = []
+    
+    for result_data in processed_results:
+        result = result_data.get("result", {})
+        
+        # Get unformatted and formatted replies
+        unformatted = result.get("reply", "Error generating response")
+        formatted = replace_format_reply(format_reply(unformatted))
+        
+        # Extract LLM logs with robust error handling
+        llm_logs_raw = result.get("llm_logs", "{}")
+        llm_logs = safe_parse_llm_logs(llm_logs_raw)
+        
+        # Log debug information if parsing failed
+        if "error" in llm_logs:
+            logging.warning(f"LLM logs parsing failed for audience {result_data.get('audience_selected', 'unknown')}: {llm_logs.get('error')}")
+            if "raw_preview" in llm_logs:
+                logging.debug(f"Raw logs preview: {llm_logs['raw_preview']}")
+        
+        # Extract error message if any
+        llm_error_message = ""
+        if not result_data.get("success", True):
+            llm_error_message = result_data.get("error", "Unknown error")
+        elif llm_logs.get("status") == "failure":
+            llm_error_message = llm_logs.get("error_message", "LLM generation failed")
+        elif "error" in llm_logs:
+            # Add JSON parsing error to the error message
+            llm_error_message = f"Log parsing error: {llm_logs.get('error', 'Unknown parsing issue')}"
+        
+        formatted_responses.append({
+            "audience_row_key": result_data.get("audience_row_key", ""),
+            "audience_id": result_data.get("audience_id", ""),
+            "audience_selected": result_data.get("audience_selected", ""),
+            "reply": formatted,
+            "reply_unformatted": unformatted,
+            "llm_url": result.get("aoai_endpoint", ""),
+            "llm_error_message": llm_error_message
+        })
+    
+    # Add highlights for multi-audience scenarios
+    if is_multi_audience and len(formatted_responses) == 2:
+        logging.info("Adding highlights for multi-audience responses")
+        # Highlight differences in unformatted text
+        highlighted1, highlighted2 = highlight_differences_between_responses(
+            formatted_responses[0]['reply_unformatted'],
+            formatted_responses[1]['reply_unformatted'],
+            formatted_responses[0]['audience_selected'],
+            formatted_responses[1]['audience_selected']
+        )
+        # Note: Currently not modifying responses, but structure is ready for enhancement
+    
+    return formatted_responses
 
 

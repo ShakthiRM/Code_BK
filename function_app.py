@@ -23,14 +23,16 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import _build_response_output,get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_response_failed,update_final_response, update_response_error, update_followup_questions, update_followup_error 
+from utils.utils_db import _build_response_output, _build_new_response_output, get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_response_failed,update_final_response, update_response_error, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
 from utils.utils_email import send_email, process_impact_tracker_emails
 
 from utils.utils_blob import blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
         format_conversation,  run_marketingMessagesRAGSimple,
-        format_reply, replace_format_reply, generate_followup_questions        
+        format_reply, replace_format_reply, generate_followup_questions,
+        is_multi_audience_request, run_multi_audience_queries,
+        format_multi_audience_responses, generate_similarities_differences
     )
 
 logger = logging.getLogger(__name__)
@@ -329,73 +331,15 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         user_email = user_name 
         chat_session_id = parameters.get('chat_session_id')
 
-
         if not user_email:
             return func.HttpResponse(
                 json.dumps({"error": "User email  is required"}),
                 mimetype="application/json",
                 status_code=400
             )
-        conn = get_sql_connection()
-        cursor = conn.cursor()
-        columns_to_fetch = [
-            "RowKey",
-            "start_time",
-            "audience_selected",
-            "query",
-            "reply_formatted",
-            "reply_unformatted",
-            "status",
-            "tasks",
-            "task_type",
-            "audience_row_key",
-            "audience_id",
-            "blog_id",
-            "image_id"
-
-        ]
-        columns_str = ", ".join(columns_to_fetch)
-        sql_query = f" SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID= ? ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on {GAI_Responses} for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
-        cursor.execute(sql_query, user_email,chat_session_id)
-        
-        rows = cursor.fetchall()
-        column_names = [column[0] for column in cursor.description]
-        first_row_dict = dict(zip(column_names, rows[0]))
-
-        status=first_row_dict["status"]
-        audience_row_key = first_row_dict["audience_row_key"]
-        task_type = first_row_dict["task_type"]
-        audience_selected = first_row_dict["audience_selected"]
-        audience_id=first_row_dict["audience_id"]
-        tasks = first_row_dict["tasks"]
-        blog_id=first_row_dict["blog_id"]
-        image_id=first_row_dict["image_id"]
-        chat_history = [
-            {
-                "row_key": row_dict["RowKey"],
-                "start_time": row_dict["start_time"],
-                "query": row_dict["query"],
-                "reply": row_dict["reply_formatted"],
-                "reply_unformatted": row_dict["reply_unformatted"]
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))] 
-        ]
-        final_output = {
-            "status": status,
-            "audience_row_key": audience_row_key,
-            "task_type": task_type,
-            "audience_selected": audience_selected,
-            "audience_id":audience_id,
-            "tasks": tasks,
-            "chat_history": chat_history
-        }
-        if task_type == "Blog Review & Refine" and blog_id:
-            final_output["blog_id"] = blog_id
-        elif task_type == "Image" and image_id:
-            final_output["image_id"] = image_id.split(",")
+        # Fetch prompt history from database using utility function
+        final_output = get_prompt_history(user_email, chat_session_id)
         
         output_str = json.dumps(final_output, ensure_ascii=False)
 
@@ -422,6 +366,13 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=400
         )
+    except ValueError as ve:
+        logging.error(f"No data found: {ve}")
+        return func.HttpResponse(
+            json.dumps({"error": str(ve)}),
+            mimetype="application/json",
+            status_code=404
+        )
     except pyodbc.Error as db_err:
         logging.exception(f"Database error occurred: {db_err}")
         return func.HttpResponse(
@@ -436,12 +387,6 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=500
         )
-    finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
-        logging.info("SQL connection and cursor closed for prompt history function.")
 
 @app.function_name(name="OverallFeedback")
 @app.route(route="OverallFeedback", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
@@ -696,7 +641,7 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="share_session_history")
 @app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+    logging.info('Python HTTP trigger function processed a request for Share Session History.')
 
     try:
         share_session_id = req.params.get("share_session_id")
@@ -707,56 +652,10 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json",
                 status_code=400
             )
-        conn = get_sql_connection()
-        cursor = conn.cursor()
-        columns_to_fetch = [
-            "RowKey",
-            "start_time",
-            "audience_selected",
-            "query",
-            "reply_formatted",
-            "reply_unformatted",
-            "status",
-            "tasks",
-            "task_type",
-            "audience_row_key",
-            "audience_id"
-        ]
-        columns_str = ", ".join(columns_to_fetch)
-        sql_query = f" SELECT {columns_str} FROM {GAI_Responses} WHERE RowKey IN (SELECT RowKey FROM {ShareChatSessionMapping} WHERE ShareSessionID = ?) ORDER BY start_time ASC"
         
-        logging.info(f"Executing SQL query on {GAI_Responses} for share_session_id: {share_session_id}")
-        cursor.execute(sql_query, share_session_id)
+        # Fetch share session history from database using utility function
+        final_output = get_share_session_history(share_session_id)
         
-        rows = cursor.fetchall()
-        column_names = [column[0] for column in cursor.description]
-        first_row_dict = dict(zip(column_names, rows[0]))
-
-        audience_row_key = first_row_dict["audience_row_key"]
-        task_type = first_row_dict["task_type"]
-        audience_selected = first_row_dict["audience_selected"]
-        audience_id=first_row_dict["audience_id"]
-        tasks = first_row_dict["tasks"]
-        chat_history = [
-            {
-                "row_key": row_dict["RowKey"],
-                "start_time": row_dict["start_time"],
-                "query": row_dict["query"],
-                "reply": row_dict["reply_formatted"],
-                "reply_unformatted": row_dict["reply_unformatted"]
-            }
-            for row in rows
-            for row_dict in [dict(zip(column_names, row))] 
-        ]
-        final_output = {
-            "audience_row_key": audience_row_key,
-            "task_type": task_type,
-            "audience_selected": audience_selected,
-            "audience_id":audience_id,
-            "tasks": tasks,
-            "chat_history": chat_history
-        }
-
         output_str = json.dumps(final_output, ensure_ascii=False)
 
         logging.info("Successfully processed and generated share session history output.")
@@ -768,19 +667,12 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             status_code=200
         )
 
-    except json.JSONDecodeError as e:
-        logging.error(f"Invalid JSON in request body: {e}")
+    except ValueError as ve:
+        logging.error(f"No data found: {ve}")
         return func.HttpResponse(
-            json.dumps({"error": "Invalid JSON format in request body."}),
+            json.dumps({"error": str(ve)}),
             mimetype="application/json",
-            status_code=400
-        )
-    except KeyError as e:
-        logging.error(f"Missing parameter in request: {e}")
-        return func.HttpResponse(
-            json.dumps({"error": f"Missing required parameter in request: {e}"}),
-            mimetype="application/json",
-            status_code=400
+            status_code=404
         )
     except pyodbc.Error as db_err:
         logging.exception(f"Database error occurred: {db_err}")
@@ -790,18 +682,12 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             status_code=500
         )
     except Exception as e:
-        logging.exception("An unexpected error occurred in main function.")
+        logging.exception("An unexpected error occurred in share_session_history function.")
         return func.HttpResponse(
             json.dumps({"error": "Something went wrong.", "details": str(e)}),
             mimetype="application/json",
             status_code=500
         )
-    finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
-        logging.info("SQL connection and cursor closed for share session history function.")
 
 
 
@@ -810,7 +696,7 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
-    
+
     combined_llm_logs={}
     retriever_type = "MarketingMessageSimplify"
     logging.info('Python HTTP trigger function processed a request.')
@@ -821,6 +707,10 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         query = prepare_query(params['query'], params['task_type'], params)
         logging.info(f"user email:{params['user_email']}")
 
+        # Check if this is a multi-audience request
+        audiences_list = params['audiences_list']
+        is_multi_audience = is_multi_audience_request(params)
+        logging.info(f"Multi-audience request: {is_multi_audience}, audiences count: {len(audiences_list)}")
 
         chat_history = build_chat_history(
             params['chat_session_id'],
@@ -832,91 +722,169 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         logging.info(f"Chat history: {chat_history}")
         res_format_conversation,trimmed_conversation = format_conversation(history=chat_history)
-        
+
         starttime = datetime.now(timezone.utc)
 
         insert_initial_response(params['task_type'], params, trimmed_conversation)
 
-        res_llm_response = run_marketingMessagesRAGSimple(
-            audience_row_key=params['audience_row_key'],
-            query=query,
-            conversation=trimmed_conversation,
-            no_of_iterations=int(params['no_of_iterations']),
-            prompt_version=params['prompt_version'],
+        # Run queries for all audiences (single or multi)
+        logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
+
+        # Create new event loop for this thread if needed
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_closed():
+                raise RuntimeError("Event loop is closed")
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+
+        # Run queries in parallel (works for both single and multi-audience)
+        processed_results, error_message = loop.run_until_complete(
+            run_multi_audience_queries(
+                audiences_list=audiences_list,
+                query=query,
+                conversation=trimmed_conversation,
+                no_of_iterations=int(params['no_of_iterations']),
+                prompt_version=params['prompt_version']
+            )
         )
 
-        response_unformatted = res_llm_response["reply"]
-        aoai_endpoint = res_llm_response["aoai_endpoint"]
-        res_llm_logs = res_llm_response.get("llm_logs")
-        logging.info(f"llm_url is:{aoai_endpoint}")
-        logging.info(f"llm_logs is:{res_llm_logs}")
+        # Format responses for new structure
+        formatted_responses = format_multi_audience_responses(
+            processed_results=processed_results,
+            is_multi_audience=is_multi_audience
+        )
 
-        combined_llm_logs = {
-            "main_response": json.loads(res_llm_logs) if isinstance(res_llm_logs, str) else res_llm_logs,
-            "followup_generation": {}
-        }
-        
+        # Check for errors
+        if error_message:
+            logging.warning(f"Query execution had errors: {error_message}")
 
-        if "Error generating response" in response_unformatted:
-            combined_llm_logs = json.dumps(combined_llm_logs)
-            raise Exception("Error generating response")
-
-            
-
-        res_format_reply = replace_format_reply(format_reply(response_unformatted))
         endtime = datetime.now(timezone.utc)
 
-        # Conditionally generate follow-up questions based on need_followup parameter
-        if params.get('need_followup', True):  # Default is True for backward compatibility
-            logging.info("Generating follow-up questions as need_followup=True")
-            generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-                query, response_unformatted, params['audience_selected'], params['task_type'],
-                trimmed_conversation,  params['audience_row_key'], params['prompt_version'])
+        # Generate follow-up questions using first audience's data
+        logging.info("Generating follow-up questions")
+        
+        first_audience = audiences_list[0]
+        first_response = formatted_responses[0]
+        
+        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
+            query=query,
+            response=first_response['reply_unformatted'],
+            audience=first_audience['audience_selected'],
+            task_type=params['task_type'],
+            conversation=trimmed_conversation,
+            audience_key=first_audience['audience_row_key'],
+            prompt_version=params['prompt_version']
+        )
 
-            # Combine both LLM logs (main response + followup) into a single comprehensive log
-            combined_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
-        else:
-            logging.info("Skipping follow-up generation as need_followup=False")
-            # Provide default empty follow-ups when not needed
-            generated_title = "Query Response"
-            followup_questions = [{"title": "", "Question": ""}] * 3
-            # No followup logs to add
-            combined_llm_logs["followup_generation"] = {"skipped": True, "reason": "need_followup parameter set to False"}
+        # Generate similarities/differences for multi-audience
+        # TODO: Enable this when ready to generate comparison analysis
+        similarities_differences = ""
+        # if is_multi_audience:
+        #     similarities_differences = loop.run_until_complete(
+        #         generate_similarities_differences(
+        #             responses_list=formatted_responses,
+        #             audiences_list=audiences_list
+        #         )
+        #     )
 
-        combined_llm_logs = json.dumps(combined_llm_logs)
-
-        # Build single unified response that serves both API output and DB storage
-        output = _build_response_output(
-            reply=res_format_reply,
-            reply_unformatted=response_unformatted,
+        # Build new response output
+        output = _build_new_response_output(
+            responses=formatted_responses,
             followup_questions=followup_questions,
             row_key=params['row_key'],
             chat_session_id=params['chat_session_id'],
-            llm_url=aoai_endpoint,
-            llm_logs=combined_llm_logs,
-            retriever_type=retriever_type
+            similarities_differences=similarities_differences
         )
 
-        # Extract DB-specific fields from output for database update
+        # Prepare data for database update (using first audience for backward compatibility)
+        # For multi-audience, we store responses as JSON in the existing columns
+        db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
+            r['audience_id']: r['reply'] for r in formatted_responses
+        })
+        db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
+            r['audience_id']: r['reply_unformatted'] for r in formatted_responses
+        })
+        
+        # Combine LLM URLs and logs
+        all_llm_urls = [r['llm_url'] for r in formatted_responses if r['llm_url']]
+        combined_llm_url = ", ".join(set(all_llm_urls))
+        
+        # Build comprehensive LLM logs with detailed metrics for each audience
+        comprehensive_llm_logs = {
+            "type": "multi_audience" if is_multi_audience else "single_audience",
+            "audiences": {},
+            "followup_generation": json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
+        }
+        
+        # Extract detailed metrics from each audience's response
+        for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
+            aud_id = audience['audience_id']
+            result = response_data.get("result", {})
+            
+            logging.info(f"Processing logs for audience {aud_id}")
+            logging.info(f"Response data keys: {list(response_data.keys())}")
+            logging.info(f"Result keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
+            
+            # Parse the detailed llm_logs from the individual audience response
+            llm_logs_str = result.get("llm_logs", "{}")
+            logging.info(f"LLM logs type for {aud_id}: {type(llm_logs_str)}")
+            if isinstance(llm_logs_str, str):
+                logging.info(f"LLM logs preview for {aud_id}: {llm_logs_str[:500]}...")
+            
+            try:
+                detailed_logs = json.loads(llm_logs_str) if isinstance(llm_logs_str, str) else llm_logs_str
+            except Exception as parse_error:
+                logging.error(f"Failed to parse detailed logs for {aud_id}: {parse_error}")
+                detailed_logs = {"error": f"Failed to parse detailed logs: {str(parse_error)}"}
+            
+            # Extract key metrics from detailed logs for easier access
+            main_response_metrics = detailed_logs.get("individual_metrics", [])
+            brand_guidelines_metrics = detailed_logs.get("brand_guidelines_metrics", {})
+            
+            logging.info(f"Brand guidelines metrics for {aud_id}: {brand_guidelines_metrics}")
+            logging.info(f"Individual metrics count for {aud_id}: {len(main_response_metrics)}")
+            
+            comprehensive_llm_logs["audiences"][aud_id] = {
+                "llm_url": result.get("aoai_endpoint", ""),
+                "error_message": response_data.get("error", ""),
+                "success": response_data.get("success", True),
+                "response_latency_seconds": detailed_logs.get("overall_latency_seconds", 0),
+                "llm_endpoints_used": detailed_logs.get("llm_endpoints_used", []),
+                "embed_endpoints_used": detailed_logs.get("embed_endpoints_used", []),
+                "iterations": detailed_logs.get("iterations", 1),
+                "iterations_completed": detailed_logs.get("iterations_completed", 1),
+                "total_retries": detailed_logs.get("total_retries", 0),
+                "status": detailed_logs.get("status", "unknown"),
+                "individual_metrics": main_response_metrics,  # Detailed per-iteration metrics
+                "brand_guidelines_metrics": brand_guidelines_metrics,  # Brand guidelines application metrics
+                "timestamp": detailed_logs.get("timestamp", ""),
+                "raw_logs_preview": str(detailed_logs)[:200] + "..." if detailed_logs else "No logs"
+            }
+
         results = {
-            'reply_unformatted': output['reply_unformatted'],
-            'reply_formatted': output['reply'],
-            'retriever_type': output['selected_retriever'],
-            'mt_filename': res_llm_response["MTFileName"],
+            'reply_unformatted': db_reply_unformatted,
+            'reply_formatted': db_reply_formatted,
+            'retriever_type': retriever_type,
+            'mt_filename': '',  # Not used in new structure
             'no_of_iterations': params['no_of_iterations'],
-            'aoai_endpoint': output['llm_url'],
-            'llm_logs': output['llm_logs'],
-            'followup_questions': output['followup_questions'],
+            'aoai_endpoint': combined_llm_url,
+            'llm_logs': json.dumps(comprehensive_llm_logs),
+            'followup_questions': followup_questions,
             'generated_title': generated_title
         }
 
         update_final_response(params['row_key'], params['chat_session_id'],
                             params['user_email'], results)
 
+        # Get audience names for email
+        audience_names = ";".join([aud['audience_selected'] for aud in audiences_list])
+        
         email_thread = threading.Thread(
             target=send_email,
-            args=(params['user_email'], params['user_name'], query, params['audience_selected'],
-                  starttime, endtime, res_format_reply, params['no_of_iterations'])
+            args=(params['user_email'], params['user_name'], query, audience_names,
+                  starttime, endtime, db_reply_formatted, params['no_of_iterations'])
         )
         email_thread.start()
 
@@ -930,18 +898,46 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as e:
         logging.exception("Error in promptflow")
 
-        error_output = _build_response_output(
-            reply="Please try again!",
-            reply_unformatted="Please try again!",
-            followup_questions=[],
+        # Build error response in new format
+        error_responses = []
+        if 'audiences_list' in locals() and params.get('audiences_list'):
+            for audience in params['audiences_list']:
+                error_responses.append({
+                    "audience_row_key": audience.get('audience_row_key', ''),
+                    "audience_id": audience.get('audience_id', ''),
+                    "audience_selected": audience.get('audience_selected', ''),
+                    "reply": "<p class='bot-response-paragraph'>Please try again!</p>",
+                    "reply_unformatted": "Please try again!",
+                    "llm_url": "",
+                    "llm_error_message": str(e)
+                })
+        else:
+            # Fallback if params not available
+            error_responses.append({
+                "audience_row_key": "",
+                "audience_id": "",
+                "audience_selected": "",
+                "reply": "<p class='bot-response-paragraph'>Please try again!</p>",
+                "reply_unformatted": "Please try again!",
+                "llm_url": "",
+                "llm_error_message": str(e)
+            })
+
+        error_output = _build_new_response_output(
+            responses=error_responses,
+            followup_questions=[{"title": "", "Question": ""}] * 3,
             row_key=params.get('row_key', '') if 'params' in locals() else '',
             chat_session_id=params.get('chat_session_id', '') if 'params' in locals() else '',
-            llm_url=aoai_endpoint if 'aoai_endpoint' in locals() else None,
-            llm_logs=combined_llm_logs if 'llm_logs' in locals() else None,
-            status="Failed"
+            similarities_differences=""
         )
 
-        update_response_error(error_output['llm_url'], error_output['llm_logs'], str(e), error_output['row_key'])
+        if 'params' in locals() and params.get('row_key'):
+            update_response_error(
+                "", 
+                json.dumps({"error": str(e)}), 
+                str(e), 
+                params['row_key']
+            )
 
         return func.HttpResponse(
             body=json.dumps(error_output),
@@ -2219,21 +2215,21 @@ def health_check_timer(health_timer: func.TimerRequest) -> None:
 
     # Log individual check results
     for check in health_results["checks"]:
-        status_symbol = "✓" if check["status"] == "healthy" else "✗"
-        slow_indicator = "⚡" if check.get("is_slow", False) else ""
+        status_symbol = "OK" if check["status"] == "healthy" else "FAIL"
+        slow_indicator = " SLOW" if check.get("is_slow", False) else ""
         logging.info(f'{status_symbol}{slow_indicator} {check["category"]} - {check["instance"]}: '
                     f'{check["latency_seconds"]:.3f}s')
 
     logging.info('='*80)
 
     if health_results["overall_status"] == "unhealthy":
-        logging.error('⚠️  ALERT: Health check detected failures! Please investigate.')
+        logging.error('ALERT: Health check detected failures! Please investigate.')
         logging.error('Failed checks:')
         for check in health_results["checks"]:
             if check["status"] != "healthy":
                 logging.error(f'  - {check["category"]} ({check["instance"]}): {check.get("error", "Unknown error")}')
     else:
-        logging.info('✓ All health checks passed successfully.')
+        logging.info('All health checks passed successfully.')
 
     # Log full results as JSON for Application Insights
     logging.info(f'Health check JSON results: {json.dumps(health_results, indent=2)}')

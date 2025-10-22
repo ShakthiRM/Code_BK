@@ -77,7 +77,7 @@ def run_all_health_checks(trigger="manual"):
             "details": "Connection successful",
             "is_slow": is_slow
         })
-        logger.info(f"[HEALTH CHECK] ✓ Database: OK ({latency:.3f}s)")
+        logger.info(f"[HEALTH CHECK] OK Database: OK ({latency:.3f}s)")
         health_results["summary"]["passed"] += 1
 
     except Exception as e:
@@ -93,7 +93,7 @@ def run_all_health_checks(trigger="manual"):
             "error": str(e),
             "is_slow": False
         })
-        logger.error(f"[HEALTH CHECK] ✗ Database FAILED: {e}")
+        logger.error(f"[HEALTH CHECK] FAIL Database FAILED: {e}")
         health_results["overall_status"] = "unhealthy"
         health_results["summary"]["failed"] += 1
 
@@ -145,7 +145,7 @@ def run_all_health_checks(trigger="manual"):
                 "details": "openai test successful",
                 "is_slow": is_slow
             })
-            logger.info(f"[HEALTH CHECK] ✓ LLM instance {instance_idx}: OK ({latency:.3f}s)")
+            logger.info(f"[HEALTH CHECK] OK LLM instance {instance_idx}: OK ({latency:.3f}s)")
             health_results["summary"]["passed"] += 1
 
         except Exception as e:
@@ -161,7 +161,7 @@ def run_all_health_checks(trigger="manual"):
                 "error": str(e),
                 "is_slow": False
             })
-            logger.error(f"[HEALTH CHECK] ✗ LLM instance {instance_idx} FAILED: {e}")
+            logger.error(f"[HEALTH CHECK] FAIL LLM instance {instance_idx} FAILED: {e}")
             health_results["overall_status"] = "unhealthy"
             health_results["summary"]["failed"] += 1
 
@@ -195,7 +195,7 @@ def run_all_health_checks(trigger="manual"):
                 "details": "Embedding test successful",
                 "is_slow": is_slow
             })
-            logger.info(f"[HEALTH CHECK] ✓ Embedding instance {instance_idx}: OK ({latency:.3f}s)")
+            logger.info(f"[HEALTH CHECK] OK Embedding instance {instance_idx}: OK ({latency:.3f}s)")
             health_results["summary"]["passed"] += 1
 
         except Exception as e:
@@ -211,7 +211,7 @@ def run_all_health_checks(trigger="manual"):
                 "error": str(e),
                 "is_slow": False
             })
-            logger.error(f"[HEALTH CHECK] ✗ Embedding instance {instance_idx} FAILED: {e}")
+            logger.error(f"[HEALTH CHECK] FAIL Embedding instance {instance_idx} FAILED: {e}")
             health_results["overall_status"] = "unhealthy"
             health_results["summary"]["failed"] += 1
 
@@ -261,7 +261,7 @@ def run_all_health_checks(trigger="manual"):
             "details": f"Generated {len(response_text)} chars response",
             "is_slow": is_slow
         })
-        logger.info(f"[HEALTH CHECK] ✓ Promptflow: OK ({latency:.3f}s, {len(response_text)} chars)")
+        logger.info(f"[HEALTH CHECK] OK Promptflow: OK ({latency:.3f}s, {len(response_text)} chars)")
         health_results["summary"]["passed"] += 1
 
     except Exception as e:
@@ -277,7 +277,7 @@ def run_all_health_checks(trigger="manual"):
             "error": str(e),
             "is_slow": False
         })
-        logger.error(f"[HEALTH CHECK] ✗ Promptflow FAILED: {e}")
+        logger.error(f"[HEALTH CHECK] FAIL Promptflow FAILED: {e}")
         health_results["overall_status"] = "unhealthy"
         health_results["summary"]["failed"] += 1
 
@@ -323,7 +323,7 @@ def run_all_health_checks(trigger="manual"):
             "details": f"Generated title: '{generated_title}', {len(followup_questions)} questions",
             "is_slow": is_slow
         })
-        logger.info(f"[HEALTH CHECK] ✓ Generate followup: OK ({latency:.3f}s, title: {generated_title})")
+        logger.info(f"[HEALTH CHECK] OK Generate followup: OK ({latency:.3f}s, title: {generated_title})")
         health_results["summary"]["passed"] += 1
 
     except Exception as e:
@@ -339,7 +339,7 @@ def run_all_health_checks(trigger="manual"):
             "error": str(e),
             "is_slow": False
         })
-        logger.error(f"[HEALTH CHECK] ✗ Generate followup FAILED: {e}")
+        logger.error(f"[HEALTH CHECK] FAIL Generate followup FAILED: {e}")
         health_results["overall_status"] = "unhealthy"
         health_results["summary"]["failed"] += 1
 

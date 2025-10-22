@@ -82,15 +82,16 @@ def process_impact_tracker_emails(unique_users=None):
 def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations):
     """
     Send email with AI Messaging Assistant response.
+    Supports both single and multi-audience responses.
 
     Args:
         user_email: Recipient email address
         user_name: Recipient name
         query: User's question
-        audience_selected: Selected audience
+        audience_selected: Selected audience (can be semicolon-separated for multi-audience)
         start_time: Request start time
         end_time: Request end time
-        reply_formatted: Formatted AI response
+        reply_formatted: Formatted AI response (string for single, JSON object string for multi-audience)
         no_of_iterations: Number of iterations
 
     Returns:
@@ -99,6 +100,8 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
     logging.info("Processing email sending request.")
 
     try:
+        import json
+
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
             credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
@@ -108,16 +111,50 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
         now_pacific_str = now_pacific.strftime("%Y-%m-%d %H:%M:%S")
         latency = (end_time - start_time).total_seconds()
 
-        # Load and render the Jinja template
-        template = jinja_env.get_template('response_email.jinja')
+        # Check if this is a multi-audience response
+        is_multi_audience = False
+        multi_audience_responses = None
 
-        template_context = {
-            'user_name': user_name,
-            'query': query,
-            'audience_selected': audience_selected,
-            'reply_formatted': reply_formatted,
-            'timestamp': now_pacific_str
-        }
+        try:
+            # Try to parse reply_formatted as JSON (multi-audience format)
+            parsed_response = json.loads(reply_formatted)
+            if isinstance(parsed_response, dict) and len(parsed_response) > 0:
+                # Check if all values are strings (audience_id -> response mapping)
+                if all(isinstance(v, str) for v in parsed_response.values()):
+                    is_multi_audience = True
+                    multi_audience_responses = parsed_response
+                    logging.info(f"Detected multi-audience response with {len(parsed_response)} audiences")
+        except (json.JSONDecodeError, ValueError):
+            # Not JSON, treat as single audience
+            pass
+
+        # Load and render the appropriate Jinja template
+        if is_multi_audience:
+            # Use multi-audience email template
+            template = jinja_env.get_template('response_email_multi.jinja')
+
+            template_context = {
+                'user_name': user_name,
+                'query': query,
+                'audience_selected': audience_selected,
+                'multi_audience_responses': multi_audience_responses,
+                'timestamp': now_pacific_str
+            }
+
+            subject = f"AI Messaging Assistant - Multi-Audience Response - {now_pacific_str}"
+        else:
+            # Use single-audience email template
+            template = jinja_env.get_template('response_email.jinja')
+
+            template_context = {
+                'user_name': user_name,
+                'query': query,
+                'audience_selected': audience_selected,
+                'reply_formatted': reply_formatted,
+                'timestamp': now_pacific_str
+            }
+
+            subject = f"AI Messaging Assistant - {audience_selected} - {now_pacific_str}"
 
         html_content = template.render(template_context)
 
@@ -127,7 +164,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 "to": [{"address": user_email}]
             },
             "content": {
-                "subject": f"AI Messaging Assistant - {audience_selected} - {now_pacific_str}",
+                "subject": subject,
                 "html": html_content
             },
         }
@@ -285,11 +322,10 @@ def send_health_check_email(recipients, health_results):
         html_content = template.render(template_context)
 
         # Determine subject line based on status
-        status_emoji = "✅" if health_results.get("overall_status") == "healthy" else "❌"
         status_text = health_results.get("overall_status", "UNKNOWN").upper()
         timestamp_short = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-        subject = f"{status_emoji} [Health Check] Critical Functions - {status_text} - {timestamp_short}"
+        subject = f"[Health Check] Critical Functions - {status_text} - {timestamp_short}"
 
         # Prepare recipients list
         recipient_list = [{"address": email} for email in recipients]
