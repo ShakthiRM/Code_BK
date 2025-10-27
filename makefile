@@ -1,7 +1,7 @@
 # Variables  
 REPO_NAME=gai-audience-assistant-azfunc
 ACR_NAME=commercialdmsacr.azurecr.io
-VERSION_TAG=staging-v1.0.52-multi_audience
+VERSION_TAG=staging-v1.0.54-multi_audience
 #VERSION_TAG=v2.0.4
 ACR_VERSION=$(ACR_NAME)/$(REPO_NAME):$(VERSION_TAG)
   
@@ -28,5 +28,7 @@ update:
   
 # All-in-one command to build, tag, login, push, and provide instructions for updating Azure Functions  
 deploy: build tag push update  
+
+start: sudo systemctl start docker
   
 .PHONY: build tag login push update deploy

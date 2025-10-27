@@ -35,6 +35,7 @@ AzOAIConn_dms = json.loads(os.getenv("AOAI_Conn_dms", "{}"))
 GAI_Responses = os.getenv("GAI_Responses", "GAI_Responses")
 PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
 
+need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 
 
 jinja_env = Environment(loader=FileSystemLoader('templates'))
@@ -833,9 +834,12 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     # Apply brand guidelines to the response (skip for follow-up task)
     brand_guidelines_metrics = {}
-    if task != "follow_up" and reply_with_citations not in ["Please try again!", "Audience details not available!"]:
+    
+    if need_brand_guidelines==1:
         logging.info("Applying brand guidelines to response...")
         reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
+    else:
+        logging.info("!!Skipping brand guidelines evaluation!!")
 
     # Calculate overall execution time
     overall_end_time = time.time()
