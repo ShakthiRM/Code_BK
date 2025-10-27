@@ -24,6 +24,7 @@ from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
 from utils.utils_openai import get_llm_instance,AzOAImodels_maxTokens,model_selected,max_history_length
+from utils.utils_db import get_task_critical_instructions
 
 credential = DefaultAzureCredential()
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
@@ -238,10 +239,21 @@ def format_conversation(history: list) -> str:
 
     for history_item in history:
         try:
-            conversation_history.append({
-                "speaker": "user",
-                "message": history_item["inputs"]["query"]
-            })
+            # conversation_history.append({
+            #     "speaker": "user",
+            #     "message": history_item["inputs"]["query"]
+            # })
+            if "inputs" in history_item and "query" in history_item["inputs"]:
+                conversation_history.append({
+                    "speaker": "user",
+                    "message": history_item["inputs"]["query"]
+                })
+
+            if "outputs" in history_item and "reply" in history_item["outputs"]:
+                conversation_history.append({
+                    "speaker": "assistant",
+                    "message": history_item["outputs"]["reply"]
+                })
         except Exception as e:
             logging.error(f"Error parsing history input: {e}")
             pass
@@ -927,6 +939,13 @@ def extract_and_validate_parameters(req):
 
 
 def prepare_query(query, task_type, params):
+
+    task_critical_instructions = get_task_critical_instructions(task_type)
+    if task_critical_instructions:
+        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
+        logging.info(f"Appended task_critical_instructions to query for task_type: {task_type}")
+    else:
+        logging.info(f"No Critical instructions to append for task_type: {task_type}")
     if task_type == "Blog Review & Refine":
         blog_id = params.get('blog_id')
         if blog_id:
