@@ -456,44 +456,90 @@ def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="FeedbackUpdate")
 @app.route(route="FeedbackUpdate", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
-    
     try:
         # Parse input JSON
         req_json = req.get_json()
         params = req_json.get("parameters", {})
-        chat_session_id =params.get("chat_session_id")   
-        row_key = params.get("row_key")        
-        feedback =params.get("feedback")  
+        chat_session_id = params.get("chat_session_id")
+        row_key = params.get("row_key")
+        audience_row_key = params.get("audience_row_key")
+        feedback = params.get("feedback")
 
-        if not row_key or feedback is None:
+        if not row_key or feedback is None or not chat_session_id:
             return func.HttpResponse(
-                "Missing 'RowKey' or 'Feedback' in request.",
+                "Missing 'row_key', 'feedback', or 'chat_session_id' in request.",
                 status_code=400
             )
+
         conn = get_sql_connection()
         cursor = conn.cursor()
-        query = f"SELECT COUNT(*) FROM {GAI_Responses} WHERE RowKey = ? And  ChatSessionID =?"
-        cursor.execute(query, (row_key,chat_session_id))
-        row_exists = cursor.fetchone()[0]
 
-        if row_exists == 0:
+        # Fetch audience_row_key and current feedback for the given row
+        select_query = f"""
+            SELECT audience_row_key, Feedback 
+            FROM {GAI_Responses}
+            WHERE RowKey = ? AND ChatSessionID = ?
+        """
+        cursor.execute(select_query, (row_key, chat_session_id))
+        result = cursor.fetchone()
+
+        if not result:
             cursor.close()
             conn.close()
             return func.HttpResponse(
-                f"No record found with RowKey = {row_key} or ChatSessionID ={chat_session_id}",
+                f"No record found with RowKey = {row_key} or ChatSessionID = {chat_session_id}",
                 status_code=404
             )
-        update_query = f"UPDATE {GAI_Responses} SET Feedback = ? WHERE RowKey = ? and ChatSessionID =?"
-        cursor.execute(update_query, (feedback, row_key, chat_session_id ))
+
+        db_audience_row_key_str, current_feedback = result
+        is_multi_audience = ";" in (db_audience_row_key_str or "")
+
+        # --- Multi-audience case ---
+        if is_multi_audience:
+            audience_keys = [k.strip() for k in db_audience_row_key_str.split(";") if k.strip()]
+            
+            # Validate provided audience_row_key
+            if not audience_row_key or audience_row_key not in audience_keys:
+                cursor.close()
+                conn.close()
+                return func.HttpResponse(
+                    f"Invalid or missing audience_row_key. Must be one of {audience_keys}",
+                    status_code=400
+                )
+
+            # Load existing feedback as JSON if available
+            feedback_dict = {}
+            if current_feedback and current_feedback.strip().startswith("{"):
+                try:
+                    feedback_dict = json.loads(current_feedback)
+                except json.JSONDecodeError:
+                    feedback_dict = {}
+
+            # Update feedback only for this audience
+            feedback_dict[audience_row_key] = feedback
+            updated_feedback = json.dumps(feedback_dict, ensure_ascii=False)
+
+        # --- Single audience case ---
+        else:
+            updated_feedback = feedback
+
+        # --- Update database ---
+        update_query = f"""
+            UPDATE {GAI_Responses}
+            SET Feedback = ?
+            WHERE RowKey = ? AND ChatSessionID = ?
+        """
+        cursor.execute(update_query, (updated_feedback, row_key, chat_session_id))
         conn.commit()
 
-        # Clean up
         cursor.close()
         conn.close()
 
-        logging.info(f"Successfully updated feedback for RowKey = {row_key} and ChatSessionID={chat_session_id }")
+        logging.info(
+            f"Successfully updated feedback for RowKey = {row_key}, ChatSessionID = {chat_session_id}, audience_row_key = {audience_row_key or 'single'}"
+        )
         return func.HttpResponse(
-            f"Successfully updated feedback for RowKey = {row_key} and ChatSessionId ={chat_session_id }",
+            f"Successfully updated feedback for RowKey = {row_key}, ChatSessionID = {chat_session_id}, audience_row_key = {audience_row_key or 'single'}",
             status_code=200
         )
 
@@ -503,6 +549,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
             f"Error updating feedback: {str(e)}",
             status_code=500
         )
+    
 
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
@@ -571,6 +618,7 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
         share_session_id = parameters['share_session_id']
         chat_session_id = parameters['chat_session_id']
         row_key = parameters['row_key']
+        audience_row_key = parameters.get('audience_row_key')
 
         insert_query = f"""
             WITH NumberedResults AS (  
@@ -579,6 +627,7 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
                     RowKey,   
                     ? as ShareSessionID,
                     user_email,  
+                    ? as audience_row_key,
                     ROW_NUMBER() OVER (ORDER BY start_time ASC) as RowNum  
                 FROM {GAI_Responses}
                 WHERE ChatSessionID = ? 
@@ -586,14 +635,14 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
             )  
 
             INSERT INTO {ShareChatSessionMapping} (
-            ChatSessionID, RowKey, ShareSessionID, user_email
+            ChatSessionID, RowKey, ShareSessionID, user_email,audience_row_key
             )
-            SELECT ChatSessionID, RowKey, ShareSessionID, user_email 
+            SELECT ChatSessionID, RowKey, ShareSessionID, user_email, audience_row_key
             FROM NumberedResults  
             WHERE RowNum <= (SELECT RowNum FROM NumberedResults WHERE RowKey = ?)  
             """
         cursor.execute(insert_query, (
-            share_session_id, chat_session_id, user_email, row_key
+            share_session_id, audience_row_key,chat_session_id, user_email, row_key
         ))
         conn.commit()
 
@@ -652,14 +701,25 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json",
                 status_code=400
             )
-        
-        # Fetch share session history from database using utility function
-        final_output = get_share_session_history(share_session_id)
-        
-        output_str = json.dumps(final_output, ensure_ascii=False)
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        cursor.execute(f"SELECT audience_row_key FROM {ShareChatSessionMapping} WHERE ShareSessionID = ?", (share_session_id,))
+        result = cursor.fetchone()
 
-        logging.info("Successfully processed and generated share session history output.")
-        logging.debug(f"Output JSON (first 500 chars): {output_str[:500]}...")
+        if not result or not result[0]:
+            return func.HttpResponse(
+                json.dumps({"error": f"No audience_row_key found for share_session_id: {share_session_id}"}),
+                mimetype="application/json",
+                status_code=404
+            )
+
+        audience_row_key = result[0].strip()
+
+        # ✅ Fetch the main share session history (will handle multi/single audience)
+        final_output = get_share_session_history(share_session_id, audience_row_key)
+
+        output_str = json.dumps(final_output, ensure_ascii=False)
+        logging.info("Successfully processed and generated filtered share session history output.")
 
         return func.HttpResponse(
             output_str,
@@ -667,20 +727,6 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             status_code=200
         )
 
-    except ValueError as ve:
-        logging.error(f"No data found: {ve}")
-        return func.HttpResponse(
-            json.dumps({"error": str(ve)}),
-            mimetype="application/json",
-            status_code=404
-        )
-    except pyodbc.Error as db_err:
-        logging.exception(f"Database error occurred: {db_err}")
-        return func.HttpResponse(
-            json.dumps({"error": "Database query failed.", "details": str(db_err)}),
-            mimetype="application/json",
-            status_code=500
-        )
     except Exception as e:
         logging.exception("An unexpected error occurred in share_session_history function.")
         return func.HttpResponse(
@@ -688,11 +734,12 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=500
         )
-
-
-
-
-
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+       
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
@@ -802,10 +849,10 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         # Prepare data for database update (using first audience for backward compatibility)
         # For multi-audience, we store responses as JSON in the existing columns
         db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_id']: r['reply'] for r in formatted_responses
+            r['audience_row_key']: r['reply'] for r in formatted_responses
         })
         db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_id']: r['reply_unformatted'] for r in formatted_responses
+            r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
         })
         
         # Combine LLM URLs and logs

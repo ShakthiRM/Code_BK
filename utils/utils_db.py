@@ -4,6 +4,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from utils.utils_openai import model_selected
+import json
 
 db_schema = os.getenv("ama_db_schema", "staging")
 
@@ -664,8 +665,6 @@ def _build_new_response_output(
 
 
 def get_prompt_history(user_email, chat_session_id):
-   
-    import json
     
     conn = get_sql_connection()
     cursor = conn.cursor()
@@ -685,7 +684,7 @@ def get_prompt_history(user_email, chat_session_id):
             "audience_id",
             "blog_id",
             "image_id",
-            #"similarities_differences",
+            "similarities_differences",
             "Feedback"
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -695,7 +694,6 @@ def get_prompt_history(user_email, chat_session_id):
         cursor.execute(sql_query, user_email, chat_session_id)
         
         rows = cursor.fetchall()
-        
         if not rows:
             raise ValueError(f"No prompt history found for user_email: {user_email} and chat_session_id: {chat_session_id}")
         
@@ -711,12 +709,11 @@ def get_prompt_history(user_email, chat_session_id):
         blog_id = first_row_dict["blog_id"]
         image_id = first_row_dict["image_id"]
         
-        # Parse semicolon-separated audience data (handles single audience without semicolon)
+        # Parse semicolon-separated audience data
         audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
         audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
         audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
         
-        # Ensure we have at least one audience entry
         if not audience_row_key_list:
             audience_row_key_list = [audience_row_keys or ""]
         if not audience_selected_list:
@@ -724,7 +721,7 @@ def get_prompt_history(user_email, chat_session_id):
         if not audience_id_list:
             audience_id_list = [audience_ids or ""]
         
-        # Build audiences array (always returns list, even for single audience)
+        # Build audiences list
         audiences = []
         max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
         for idx in range(max_len):
@@ -734,48 +731,53 @@ def get_prompt_history(user_email, chat_session_id):
                 "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
             })
         
-        # Build chat history with multi-audience support
+        # Build chat history
         chat_history = []
         for row in rows:
             row_dict = dict(zip(column_names, row))
             reply_formatted = row_dict["reply_formatted"]
             reply_unformatted = row_dict["reply_unformatted"]
-            similarities_differences = None  # row_dict.get("similarities_differences")
+            feedback_value = row_dict.get("Feedback")
+            similarities_differences = None
             
-            # Try to parse replies as JSON (multi-audience format)
             responses = []
             is_multi_audience = False
-            
+
             try:
-                # Check if reply is JSON format (multi-audience)
+                # If formatted reply looks like JSON => multi-audience
                 if reply_formatted and reply_formatted.strip().startswith("{"):
                     reply_dict = json.loads(reply_formatted)
                     reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
+                    feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
                     is_multi_audience = True
-                    
-                    # Create response for each audience
+
+                    # Create one response per audience
                     for audience in audiences:
-                        aud_id = audience["audience_id"]
                         aud_row_key = audience["audience_row_key"]
+                        aud_id = audience["audience_id"]
                         responses.append({
                             "audience_row_key": aud_row_key,
-                            "reply": reply_dict.get(aud_id, ""),
-                            "reply_unformatted": reply_unformatted_dict.get(aud_id, "")
+                            "reply": reply_dict.get(aud_row_key, ""),
+                            "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
+                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
                         })
                 else:
-                    # Single audience format - still return as list with one element
+                    # Single-audience case
+                    feedback_val = feedback_value if isinstance(feedback_value, str) else ""
                     responses.append({
                         "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
                         "reply": reply_formatted or "",
-                        "reply_unformatted": reply_unformatted or ""
+                        "reply_unformatted": reply_unformatted or "",
+                        "feedback": feedback_val
                     })
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
-                # Fallback to single audience format - still return as list with one element
-                logging.warning(f"Failed to parse reply as JSON, treating as single audience: {e}")
+                logging.warning(f"Failed to parse reply/feedback JSON, using fallback: {e}")
+                feedback_val = feedback_value if isinstance(feedback_value, str) else ""
                 responses.append({
                     "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
                     "reply": reply_formatted or "",
-                    "reply_unformatted": reply_unformatted or ""
+                    "reply_unformatted": reply_unformatted or "",
+                    "feedback": feedback_val
                 })
             
             chat_history.append({
@@ -786,7 +788,7 @@ def get_prompt_history(user_email, chat_session_id):
                 "similarities_differences": similarities_differences if is_multi_audience and len(audiences) > 1 else None
             })
         
-        # Build final output
+        # Final output
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
@@ -795,7 +797,6 @@ def get_prompt_history(user_email, chat_session_id):
             "chat_history": chat_history
         }
         
-        # Add optional fields
         if task_type == "Blog Review & Refine" and blog_id:
             final_output["blog_id"] = blog_id
         elif task_type == "Image" and image_id:
@@ -811,75 +812,53 @@ def get_prompt_history(user_email, chat_session_id):
         logging.info("SQL connection and cursor closed for get_prompt_history function.")
 
 
-def get_share_session_history(share_session_id):
-    
+def get_share_session_history(share_session_id, audience_row_key):
     import json
-    
     conn = get_sql_connection()
     cursor = conn.cursor()
-    
+
     try:
         columns_to_fetch = [
-            "RowKey",
-            "start_time",
-            "audience_selected",
-            "query",
-            "reply_formatted",
-            "reply_unformatted",
-            "tasks",
-            "task_type",
-            "audience_row_key",
-            "audience_id",
-            "blog_id",
-            "image_id"
+            "RowKey", "start_time", "audience_selected", "query",
+            "reply_formatted", "reply_unformatted", "tasks", "task_type",
+            "audience_row_key", "audience_id", "blog_id", "image_id"
         ]
         columns_str = ", ".join(columns_to_fetch)
-        
-        # Get RowKeys from ShareChatSessionMapping table
+
         sql_query = f"""
-            SELECT {columns_str} 
-            FROM {GAI_Responses} 
+            SELECT {columns_str}
+            FROM {GAI_Responses}
             WHERE RowKey IN (
-                SELECT RowKey 
-                FROM {os.getenv('ShareChatSessionMapping', 'ShareChatSessionMapping')} 
+                SELECT RowKey
+                FROM {ShareChatSessionMapping}
                 WHERE ShareSessionID = ?
-            ) 
+            )
             ORDER BY start_time ASC
         """
-        
-        logging.info(f"Executing SQL query on {GAI_Responses} for share_session_id: {share_session_id}")
-        cursor.execute(sql_query, share_session_id)
-        
+
+        cursor.execute(sql_query, (share_session_id,))
         rows = cursor.fetchall()
-        
         if not rows:
             raise ValueError(f"No share session history found for share_session_id: {share_session_id}")
-        
-        column_names = [column[0] for column in cursor.description]
+
+        column_names = [col[0] for col in cursor.description]
         first_row_dict = dict(zip(column_names, rows[0]))
 
-        audience_row_keys = first_row_dict["audience_row_key"]
+        # Extract metadata
         task_type = first_row_dict["task_type"]
         audience_selected_names = first_row_dict["audience_selected"]
         audience_ids = first_row_dict["audience_id"]
+        audience_row_keys = first_row_dict["audience_row_key"]
         tasks = first_row_dict["tasks"]
         blog_id = first_row_dict["blog_id"]
         image_id = first_row_dict["image_id"]
-        
-        # Parse semicolon-separated audience data (handles single audience without semicolon)
+
+        # Build audience lists
         audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
         audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
         audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
-        
-        # Ensure we have at least one audience entry
-        if not audience_row_key_list:
-            audience_row_key_list = [audience_row_keys or ""]
-        if not audience_selected_list:
-            audience_selected_list = [audience_selected_names or ""]
-        if not audience_id_list:
-            audience_id_list = [audience_ids or ""]
-        
-        # Build audiences array (always returns list, even for single audience)
+
+        # Map audiences
         audiences = []
         max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
         for idx in range(max_len):
@@ -888,77 +867,97 @@ def get_share_session_history(share_session_id):
                 "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
                 "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
             })
-        
-        # Build chat history with multi-audience support
+
+        # ✅ Filter only the requested audience
+        filtered_audience = [a for a in audiences if a["audience_row_key"] == audience_row_key]
+        if not filtered_audience:
+            logging.warning(f"Audience row key {audience_row_key} not found in session, returning empty audience.")
+            filtered_audience = [{"audience_row_key": audience_row_key, "audience_id": "", "audience_selected": ""}]
+
+        # Build chat history
         chat_history = []
         for row in rows:
             row_dict = dict(zip(column_names, row))
             reply_formatted = row_dict["reply_formatted"]
             reply_unformatted = row_dict["reply_unformatted"]
-            
-            # Try to parse replies as JSON (multi-audience format)
+
             responses = []
-            is_multi_audience = False
-            
             try:
-                # Check if reply is JSON format (multi-audience)
+                # Multi-audience (JSON)
                 if reply_formatted and reply_formatted.strip().startswith("{"):
                     reply_dict = json.loads(reply_formatted)
-                    reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
-                    is_multi_audience = True
-                    
-                    # Create response for each audience
-                    for audience in audiences:
-                        aud_id = audience["audience_id"]
-                        aud_row_key = audience["audience_row_key"]
-                        responses.append({
-                            "audience_row_key": aud_row_key,
-                            "reply": reply_dict.get(aud_id, ""),
-                            "reply_unformatted": reply_unformatted_dict.get(aud_id, "")
-                        })
-                else:
-                    # Single audience format - still return as list with one element
+                    unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                     responses.append({
-                        "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
+                        "audience_row_key": audience_row_key,
+                        "reply": reply_dict.get(audience_row_key, ""),
+                        "reply_unformatted": unformatted_dict.get(audience_row_key, "")
+                    })
+                else:
+                    # Single audience (plain text)
+                    responses.append({
+                        "audience_row_key": audience_row_key,
                         "reply": reply_formatted or "",
                         "reply_unformatted": reply_unformatted or ""
                     })
-            except (json.JSONDecodeError, TypeError, AttributeError) as e:
-                # Fallback to single audience format - still return as list with one element
-                logging.warning(f"Failed to parse reply as JSON, treating as single audience: {e}")
+            except Exception as e:
+                logging.warning(f"Error parsing reply JSON: {e}")
                 responses.append({
-                    "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
+                    "audience_row_key": audience_row_key,
                     "reply": reply_formatted or "",
                     "reply_unformatted": reply_unformatted or ""
                 })
-            
+
             chat_history.append({
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": responses,
-                "similarities_differences": None  # Always null for share session (no comparison in shared view)
+                "similarities_differences": None
             })
-        
-        # Build final output (same structure as prompthistory but without status)
+
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
-            "audiences": audiences,
+            "audiences": filtered_audience,
             "chat_history": chat_history
         }
-        
+
         # Add optional fields
         if task_type == "Blog Review & Refine" and blog_id:
             final_output["blog_id"] = blog_id
         elif task_type == "Image" and image_id:
             final_output["image_id"] = image_id.split(",") if isinstance(image_id, str) else image_id
-        
+
         return final_output
-        
+
     finally:
-        if cursor:
-            cursor.close()
-        if conn:
-            conn.close()
-        logging.info("SQL connection and cursor closed for get_share_session_history function.")
+        cursor.close()
+        conn.close()
+
+def get_task_critical_instructions(task_type):
+    logging.info(f"Fetching task_critical_instructions for task_type: {task_type}")
+
+    try:
+        conn = get_sql_connection()  
+        cursor = conn.cursor()
+
+        sql_query = f"""
+            SELECT TOP 1 Task_Critical_Instructions
+            FROM {PromptTable}
+            WHERE Task = ?
+        """
+        cursor.execute(sql_query, (task_type,))
+        row = cursor.fetchone()
+
+        if row and row[0]:
+            logging.info(f"Fetched task_critical_instructions for task_type: {task_type}")
+            return row[0]
+        else:
+            logging.info(f"No task_critical_instructions found for task_type: {task_type}")
+            return ""
+    except Exception as e:
+        logging.error(f"Error fetching task_critical_instructions: {e}")
+        return ""
+    finally:
+        cursor.close()
+        conn.close()

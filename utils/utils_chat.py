@@ -26,7 +26,6 @@ from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_fi
 from utils.utils_openai import get_llm_instance,AzOAImodels_maxTokens,model_selected,max_history_length
 from utils.utils_db import get_task_critical_instructions
 
-
 credential = DefaultAzureCredential()
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
 
@@ -941,14 +940,12 @@ def extract_and_validate_parameters(req):
 
 
 def prepare_query(query, task_type, params):
-    
     task_critical_instructions = get_task_critical_instructions(task_type)
     if task_critical_instructions:
         query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
         logging.info(f"Appended task_critical_instructions to query for task_type: {task_type}")
     else:
-        logging.info(f"No Critical instructions to append for task_type: {task_type}")   
-    
+        logging.info(f"No Critical instructions to append for task_type: {task_type}")
     if task_type == "Blog Review & Refine":
         blog_id = params.get('blog_id')
         if blog_id:
