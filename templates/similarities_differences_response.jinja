@@ -1,6 +1,31 @@
-<div class="similarities-differences-container">
-    <h2 class="comparison-header">Comparison Analysis: {{ audience1_name }} vs {{ audience2_name }}</h2>
-    <div class="comparison-content">
-        {{ comparison_content }}
+<div class="similarities-differences-container" style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 20px 0;">
+    <h2 style="text-align: center; font-size: 20px; font-weight: 600; margin-bottom: 20px; color: #000;">
+        Value Prop: {{ audience1_name }} vs {{ audience2_name }}
+    </h2>
+    
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+        <!-- Key Similarities Section -->
+        <div style="background-color: #d4f4dd; padding: 20px; border-radius: 8px;">
+            <h3 style="color: #2d7d46; font-size: 16px; font-weight: 600; margin-bottom: 15px;">
+                Key Similarities
+            </h3>
+            <ul style="color: #1a1a1a; font-size: 14px; line-height: 1.6; margin: 0; padding-left: 20px;">
+                {% for similarity in similarities %}
+                <li style="margin-bottom: 10px;">{{ similarity }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        
+        <!-- Key Differences Section -->
+        <div style="background-color: #cfe2ff; padding: 20px; border-radius: 8px;">
+            <h3 style="color: #0d47a1; font-size: 16px; font-weight: 600; margin-bottom: 15px;">
+                Key Differences
+            </h3>
+            <ul style="color: #1a1a1a; font-size: 14px; line-height: 1.6; margin: 0; padding-left: 20px;">
+                {% for difference in differences %}
+                <li style="margin-bottom: 10px;">{{ difference }}</li>
+                {% endfor %}
+            </ul>
+        </div>
     </div>
 </div>

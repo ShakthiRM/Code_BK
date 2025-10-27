@@ -24,6 +24,8 @@ from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
 from utils.utils_openai import get_llm_instance,AzOAImodels_maxTokens,model_selected,max_history_length
+from utils.utils_db import get_task_critical_instructions
+
 
 credential = DefaultAzureCredential()
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
@@ -238,10 +240,21 @@ def format_conversation(history: list) -> str:
 
     for history_item in history:
         try:
-            conversation_history.append({
-                "speaker": "user",
-                "message": history_item["inputs"]["query"]
-            })
+            # conversation_history.append({
+            #     "speaker": "user",
+            #     "message": history_item["inputs"]["query"]
+            # })
+            if "inputs" in history_item and "query" in history_item["inputs"]:
+                conversation_history.append({
+                    "speaker": "user",
+                    "message": history_item["inputs"]["query"]
+                })
+
+            if "outputs" in history_item and "reply" in history_item["outputs"]:
+                conversation_history.append({
+                    "speaker": "assistant",
+                    "message": history_item["outputs"]["reply"]
+                })
         except Exception as e:
             logging.error(f"Error parsing history input: {e}")
             pass
@@ -396,6 +409,7 @@ def marketingMessageRetriever(vector_store_index_curr, qa_prompt, topK, output_c
  
 
     retriever_qf = vector_store_index_curr.as_retriever(
+
         similarity_top_k=topK,
         vector_store_kwargs={"pop_filter": pop_filter}
     )
@@ -927,6 +941,14 @@ def extract_and_validate_parameters(req):
 
 
 def prepare_query(query, task_type, params):
+    
+    task_critical_instructions = get_task_critical_instructions(task_type)
+    if task_critical_instructions:
+        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
+        logging.info(f"Appended task_critical_instructions to query for task_type: {task_type}")
+    else:
+        logging.info(f"No Critical instructions to append for task_type: {task_type}")   
+    
     if task_type == "Blog Review & Refine":
         blog_id = params.get('blog_id')
         if blog_id:
@@ -1159,43 +1181,10 @@ async def run_multi_audience_queries(
     return processed_results, error_message
 
 
-def highlight_differences_between_responses(response1: str, response2: str, audience1_name: str, audience2_name: str) -> Tuple[str, str]:
-    """
-    Add highlights to show differences between two responses for multi-audience scenarios.
-    
-    Args:
-        response1: First audience response (plain text)
-        response2: Second audience response (plain text)
-        audience1_name: Name of first audience
-        audience2_name: Name of second audience
-    
-    Returns:
-        Tuple of (highlighted_response1, highlighted_response2)
-    """
-    # Simple word-level highlighting for now
-    # You can enhance this with more sophisticated diff algorithms
-    
-    words1 = set(response1.lower().split())
-    words2 = set(response2.lower().split())
-    
-    unique_to_1 = words1 - words2
-    unique_to_2 = words2 - words1
-    
-    # Add CSS class for highlighting unique content
-    highlighted1 = response1
-    highlighted2 = response2
-    
-    # For now, return original responses
-    # TODO: Implement sophisticated diff highlighting
-    logging.info(f"Highlighting differences between {audience1_name} and {audience2_name}")
-    
-    return highlighted1, highlighted2
-
-
 async def generate_similarities_differences(
     responses_list: List[dict],
     audiences_list: List[dict]
-) -> str:
+) -> Tuple[str, Dict[str, Any]]:
     """
     Generate a comparison analysis of similarities and differences between two audience responses.
     
@@ -1204,11 +1193,27 @@ async def generate_similarities_differences(
         audiences_list: List of audience dicts with metadata
     
     Returns:
-        HTML string with comparison analysis, or empty string for single audience
+        Tuple of (HTML string with comparison analysis or empty string, metrics dict with logs)
     """
+    start_time = time.time()
+    metrics = {
+        "comparison_generated": False,
+        "comparison_latency_seconds": 0,
+        "comparison_llm_used": "",
+        "comparison_input_tokens": 0,
+        "comparison_output_tokens": 0,
+        "comparison_success": False,
+        "comparison_error": "",
+        "similarities_count": 0,
+        "differences_count": 0
+    }
+    
     if len(responses_list) != 2 or len(audiences_list) != 2:
         logging.info("Single audience - skipping similarities/differences generation")
-        return ""
+        end_time = time.time()
+        metrics["comparison_latency_seconds"] = round(end_time - start_time, 2)
+        metrics["comparison_error"] = "Not a multi-audience request"
+        return "", metrics
     
     try:
         logging.info("Generating similarities and differences analysis for multi-audience")
@@ -1228,26 +1233,83 @@ async def generate_similarities_differences(
         )
         
         # Get LLM instance
-        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=4000)
+        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=1000, timeout=60)
+        metrics["comparison_llm_used"] = aoai_endpoint
+        
+        # Calculate input tokens
+        input_tokens = num_tokens_from_string(comparison_prompt)
+        metrics["comparison_input_tokens"] = input_tokens
         
         # Generate comparison
         response = llm.complete(comparison_prompt)
         comparison_content = str(response.text).strip()
         
-        # Load response template and wrap content
+        # Calculate output tokens
+        output_tokens = num_tokens_from_string(comparison_content)
+        metrics["comparison_output_tokens"] = output_tokens
+        
+        # Parse JSON response
+        similarities = []
+        differences = []
+        
+        try:
+            # Try to extract JSON from the response
+            # Handle cases where LLM might wrap JSON in markdown code blocks
+            json_str = comparison_content
+            if '```json' in json_str:
+                json_str = json_str.split('```json')[1].split('```')[0].strip()
+            elif '```' in json_str:
+                json_str = json_str.split('```')[1].split('```')[0].strip()
+            
+            parsed_data = json.loads(json_str)
+            similarities = parsed_data.get('similarities', [])[:5]  # Limit to 5
+            differences = parsed_data.get('differences', [])[:5]  # Limit to 5
+            
+            metrics["similarities_count"] = len(similarities)
+            metrics["differences_count"] = len(differences)
+            
+            logging.info(f"Parsed {len(similarities)} similarities and {len(differences)} differences")
+            
+        except json.JSONDecodeError as e:
+            logging.error(f"Failed to parse JSON response: {e}")
+            logging.error(f"Response content: {comparison_content[:500]}...")
+            # Fallback to empty lists
+            similarities = []
+            differences = []
+            metrics["comparison_error"] = f"JSON parsing failed: {str(e)}"
+        
+        # Load response template and render with parsed data
         response_template = jinja_env.get_template('similarities_differences_response.jinja')
         html_output = response_template.render(
             audience1_name=audience1_name,
             audience2_name=audience2_name,
-            comparison_content=comparison_content
+            similarities=similarities,
+            differences=differences
         )
         
-        logging.info("Similarities/differences analysis generated successfully")
-        return html_output
+        # Calculate final latency
+        end_time = time.time()
+        metrics["comparison_latency_seconds"] = round(end_time - start_time, 2)
+        metrics["comparison_generated"] = True
+        metrics["comparison_success"] = True
+        
+        logging.info(f"Similarities/differences analysis generated successfully in {metrics['comparison_latency_seconds']}s")
+        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
+        
+        return html_output, metrics
         
     except Exception as e:
-        logging.error(f"Error generating similarities/differences: {e}")
-        return ""
+        # Ensure we always return empty string and error metrics
+        end_time = time.time()
+        metrics["comparison_latency_seconds"] = round(end_time - start_time, 2)
+        metrics["comparison_error"] = str(e)
+        
+        error_msg = f"Error generating similarities/differences: {e}"
+        logging.error(error_msg)
+        logging.exception(e)
+        
+        # Always return empty string on exception
+        return "", metrics
 
 
 def safe_parse_llm_logs(llm_logs_data) -> dict:
@@ -1355,18 +1417,7 @@ def format_multi_audience_responses(
             "llm_error_message": llm_error_message
         })
     
-    # Add highlights for multi-audience scenarios
-    if is_multi_audience and len(formatted_responses) == 2:
-        logging.info("Adding highlights for multi-audience responses")
-        # Highlight differences in unformatted text
-        highlighted1, highlighted2 = highlight_differences_between_responses(
-            formatted_responses[0]['reply_unformatted'],
-            formatted_responses[1]['reply_unformatted'],
-            formatted_responses[0]['audience_selected'],
-            formatted_responses[1]['audience_selected']
-        )
-        # Note: Currently not modifying responses, but structure is ready for enhancement
-    
+
     return formatted_responses
 
 

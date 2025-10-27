@@ -120,6 +120,7 @@
                 <th>Status</th>
                 <th>Latency (s)</th>
                 <th>Success Criteria</th>
+                <th>Error Details</th>
             </tr>
         </thead>
         <tbody>
@@ -166,6 +167,13 @@
                         • Exactly 3 questions<br>
                         • Each with title & Question<br>
                         • Max latency: &lt; 25s
+                    {% endif %}
+                </td>
+                <td class="error-details" style="font-size: 9pt;">
+                    {% if check.status != 'healthy' and check.error %}
+                        {{ check.error }}
+                    {% else %}
+                        <span style="color: #28a745;">✓ OK</span>
                     {% endif %}
                 </td>
             </tr>

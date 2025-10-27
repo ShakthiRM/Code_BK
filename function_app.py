@@ -779,15 +779,16 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         )
 
         # Generate similarities/differences for multi-audience
-        # TODO: Enable this when ready to generate comparison analysis
         similarities_differences = ""
-        # if is_multi_audience:
-        #     similarities_differences = loop.run_until_complete(
-        #         generate_similarities_differences(
-        #             responses_list=formatted_responses,
-        #             audiences_list=audiences_list
-        #         )
-        #     )
+        similarities_differences_metrics = {}
+        if is_multi_audience:
+            similarities_differences, similarities_differences_metrics = loop.run_until_complete(
+                generate_similarities_differences(
+                    responses_list=formatted_responses,
+                    audiences_list=audiences_list
+                )
+            )
+            logging.info(f"Similarities/differences generation completed: {similarities_differences_metrics.get('comparison_success', False)}")
 
         # Build new response output
         output = _build_new_response_output(
@@ -815,7 +816,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         comprehensive_llm_logs = {
             "type": "multi_audience" if is_multi_audience else "single_audience",
             "audiences": {},
-            "followup_generation": json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
+            "followup_generation": json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs,
+            "similarities_differences": similarities_differences_metrics
         }
         
         # Extract detailed metrics from each audience's response
@@ -872,7 +874,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             'aoai_endpoint': combined_llm_url,
             'llm_logs': json.dumps(comprehensive_llm_logs),
             'followup_questions': followup_questions,
-            'generated_title': generated_title
+            'generated_title': generated_title,
+            'response_comparison': similarities_differences
         }
 
         update_final_response(params['row_key'], params['chat_session_id'],
@@ -884,7 +887,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         email_thread = threading.Thread(
             target=send_email,
             args=(params['user_email'], params['user_name'], query, audience_names,
-                  starttime, endtime, db_reply_formatted, params['no_of_iterations'])
+                  starttime, endtime, db_reply_formatted, params['no_of_iterations'], 
+                  similarities_differences)
         )
         email_thread.start()
 
@@ -2180,16 +2184,6 @@ def health_check_timer(health_timer: func.TimerRequest) -> None:
     """
     Timer trigger that runs every 2 hours to test critical functions.
 
-    Schedule: 0 0 */2 * * * (every 2 hours at minute 0)
-    - Runs at: 00:00, 02:00, 04:00, 06:00, 08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 20:00, 22:00
-
-    Tests:
-    - Database connectivity with latency tracking
-    - All Azure OpenAI instances (LLM + embedding models)
-    - Promptflow: End-to-end RAG pipeline
-    - Generate followup: Follow-up question generation
-
-    Sends email report with detailed performance metrics to configured recipients.
     """
     if health_timer.past_due:
         logging.warning('[HEALTH CHECK] Timer is past due!')

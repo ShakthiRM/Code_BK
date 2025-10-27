@@ -6,9 +6,30 @@ Compare and contrast the following two responses generated for different audienc
 **{{ audience2_name }} Response:**
 {{ response2 }}
 
-Please provide:
-1. **Key Similarities**: Common themes, messages, or approaches in both responses
-2. **Key Differences**: Distinct approaches, tone, or emphasis for each audience
-3. **Audience-Specific Adaptations**: How each response is tailored to its target audience
+Please analyze and provide:
+1. **Key Similarities**: Common themes, messages, or approaches in both responses (maximum 5 points)
+2. **Key Differences**: Distinct approaches, tone, or emphasis for each audience (maximum 5 points)
 
-Format your response in HTML with proper headings and structure.
+**Important Instructions:**
+- Provide NO MORE THAN 5 bullet points for similarities
+- Provide NO MORE THAN 5 bullet points for differences
+- Be concise and specific
+- Focus on the most important distinctions and commonalities
+
+**Output Format:** Return your response as a JSON object with this exact structure:
+```json
+{
+  "similarities": [
+    "First similarity point",
+    "Second similarity point",
+    ...
+  ],
+  "differences": [
+    "First difference point",
+    "Second difference point",
+    ...
+  ]
+}
+```
+
+Return ONLY the JSON object, no additional text or markdown formatting.

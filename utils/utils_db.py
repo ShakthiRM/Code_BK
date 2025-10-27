@@ -11,6 +11,8 @@ GAI_Responses= os.getenv("GAI_Responses", "GAI_Responses")
 PromptHistoryTitle = os.getenv("PromptHistoryTitle", "PromptHistoryTitle")
 PersonaListGet=os.getenv("PersonaListGet", "PersonaListGet")
 DEFAULT_PARTITION_KEY = os.getenv("DEFAULT_PARTITION_KEY", "c837d785-89ac-51d0-a16e-27c9b2d7u3e0")
+PromptTable=os.getenv("PromptTable","PromptTable")
+ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
 
 
 def get_persona_details(persona_row_key):
@@ -205,7 +207,8 @@ def update_final_response(row_key, chat_session_id, user_email, results):
             status = 'DONE',
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
-            Followup_Title3 = ?, Followup_Question3 = ?
+            Followup_Title3 = ?, Followup_Question3 = ?,
+            response_comparison = ?
         WHERE RowKey = ?
     """
 
@@ -224,6 +227,7 @@ def update_final_response(row_key, chat_session_id, user_email, results):
         results['followup_questions'][1]["Question"],
         results['followup_questions'][2]["title"],
         results['followup_questions'][2]["Question"],
+        results['response_comparison'],
         row_key
     ))
     conn.commit()
@@ -647,32 +651,12 @@ def _build_new_response_output(
     chat_session_id: str,
     similarities_differences: str = ""
 ) -> dict:
-    """
-    Build new standardized output response for promptflow function with audiences_list structure.
-
-    Args:
-        responses: List of response dictionaries, each containing:
-                   - audience_row_key
-                   - audience_id
-                   - audience_selected
-                   - reply (formatted HTML)
-                   - reply_unformatted (plain text)
-                   - llm_url
-                   - llm_error_message
-        followup_questions: List of followup question dictionaries
-        row_key: Database row key identifier
-        chat_session_id: Chat session identifier
-        similarities_differences: HTML string with comparison analysis (for multi-audience only)
-                                  Currently disabled, always returns null
-
-    Returns:
-        Dictionary with new response structure
-    """
+   
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
         "responses": responses,
-        "similarities_differences": None,  # Always null for now - feature disabled
+        "similarities_differences": similarities_differences,
         "followup_questions": followup_questions
     }
 
@@ -701,7 +685,8 @@ def get_prompt_history(user_email, chat_session_id):
             "audience_id",
             "blog_id",
             "image_id",
-            #"similarities_differences"
+            #"similarities_differences",
+            "Feedback"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"

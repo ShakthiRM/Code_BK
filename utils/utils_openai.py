@@ -34,7 +34,7 @@ AzOAImodels_maxTokens = {
 model_selected = os.getenv("gpt_model", "gpt-4o")
 topK=os.getenv("topK", 5)
 
-def get_llm_instance(selected_instance=0, maxTokens=None):
+def get_llm_instance(selected_instance=0, maxTokens=None, timeout=360):
 
     if maxTokens is None:
         maxTokens=AzOAImodels_maxTokens[model_selected]
@@ -58,7 +58,7 @@ def get_llm_instance(selected_instance=0, maxTokens=None):
         api_version=aoai_api_version,
         temperature=0.4,
         max_tokens=maxTokens,
-        timeout=360
+        timeout=timeout
     )
 
     curr_AzOAI_embed_model = curr_AzOAI_embed_details['conn']

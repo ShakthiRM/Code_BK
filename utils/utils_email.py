@@ -79,9 +79,9 @@ def process_impact_tracker_emails(unique_users=None):
     success = len(email_results["failed"]) == 0
     return success, response_data
 
-def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations):
+def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations, similarities_differences=""):
     """
-    Send email with AI Messaging Assistant response.
+    Send email with AI assistant response.
     Supports both single and multi-audience responses.
 
     Args:
@@ -93,6 +93,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
         end_time: Request end time
         reply_formatted: Formatted AI response (string for single, JSON object string for multi-audience)
         no_of_iterations: Number of iterations
+        similarities_differences: HTML content for similarities/differences comparison (multi-audience only)
 
     Returns:
         dict: Status of email send operation
@@ -138,6 +139,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 'query': query,
                 'audience_selected': audience_selected,
                 'multi_audience_responses': multi_audience_responses,
+                'similarities_differences': similarities_differences,
                 'timestamp': now_pacific_str
             }
 
@@ -240,37 +242,6 @@ def send_health_check_email(recipients, health_results):
     """
     Send health check report email with detailed performance metrics.
 
-    Args:
-        recipients: List of email addresses to receive the report
-        health_results: Dictionary containing health check results with structure:
-            {
-                "timestamp": "ISO timestamp",
-                "overall_status": "healthy|unhealthy",
-                "trigger": "timer|manual",
-                "summary": {
-                    "total_checks": int,
-                    "passed": int,
-                    "failed": int,
-                    "avg_latency": float
-                },
-                "checks": [
-                    {
-                        "category": str,
-                        "instance": str,
-                        "status": "healthy|unhealthy",
-                        "latency_seconds": float,
-                        "endpoint": str (optional),
-                        "details": str,
-                        "error": str (if unhealthy),
-                        "is_slow": bool
-                    },
-                    ...
-                ]
-            }
-
-    Returns:
-        dict: Status of email send operation with structure:
-            {"status": "success|error", "message": str, "details": str (optional)}
     """
     logging.info(f"Processing health check email for {len(recipients)} recipient(s).")
 
