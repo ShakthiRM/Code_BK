@@ -825,6 +825,12 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=params['prompt_version']
         )
 
+        if is_multi_audience:
+            default_static_prompt= {'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}
+            static_prompt = os.getenv("FOLLOWUP_STATIC_PROMPT_MULTI_AUDIENCE",default_static_prompt)
+            followup_questions.append(static_prompt)
+
+
         # Generate similarities/differences for multi-audience
         similarities_differences = ""
         similarities_differences_metrics = {}
@@ -2226,12 +2232,19 @@ def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="health_check_timer")
-@app.timer_trigger(schedule="0 0 */2 * * *", arg_name="health_timer", run_on_startup=False)
+@app.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
 def health_check_timer(health_timer: func.TimerRequest) -> None:
     """
-    Timer trigger that runs every 2 hours to test critical functions.
+    Timer trigger that runs every 1 hour to test critical functions.
 
     """
+    # Check if health check is enabled via environment variable (default: 1 = enabled)
+    run_health_check = int(os.getenv("RUN_HEALTH_CHECK", "1"))
+    
+    if run_health_check != 1:
+        logging.info('[HEALTH CHECK] Health check disabled via RUN_HEALTH_CHECK environment variable. Skipping execution.')
+        return
+    
     if health_timer.past_due:
         logging.warning('[HEALTH CHECK] Timer is past due!')
 

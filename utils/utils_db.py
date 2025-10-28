@@ -684,7 +684,7 @@ def get_prompt_history(user_email, chat_session_id):
             "audience_id",
             "blog_id",
             "image_id",
-            "similarities_differences",
+            "response_comparison",
             "Feedback"
         ]
         columns_str = ", ".join(columns_to_fetch)
@@ -738,7 +738,7 @@ def get_prompt_history(user_email, chat_session_id):
             reply_formatted = row_dict["reply_formatted"]
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
-            similarities_differences = None
+            similarities_differences = row_dict.get("response_comparison")
             
             responses = []
             is_multi_audience = False

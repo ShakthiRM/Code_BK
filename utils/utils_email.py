@@ -251,9 +251,9 @@ def send_health_check_email(recipients, health_results):
             credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
         )
 
-        # Calculate next check time (2 hours from now)
+        # Calculate next check time (1 hour from now)
         from datetime import timedelta
-        next_check = datetime.now(timezone.utc) + timedelta(hours=2)
+        next_check = datetime.now(timezone.utc) + timedelta(hours=1)
         next_check_str = next_check.strftime("%Y-%m-%d %H:%M:%S UTC")
 
         # Convert timestamp to PST
@@ -294,9 +294,15 @@ def send_health_check_email(recipients, health_results):
 
         # Determine subject line based on status
         status_text = health_results.get("overall_status", "UNKNOWN").upper()
-        timestamp_short = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        
+        # Convert timestamp to PST for subject line
+        now_pst = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
+        timestamp_short_pst = now_pst.strftime("%Y-%m-%d %H:%M PST")
+        
+        # Add status icon
+        status_icon = "✅" if health_results.get("overall_status") == "healthy" else "❌"
 
-        subject = f"[Health Check] Critical Functions - {status_text} - {timestamp_short}"
+        subject = f"{status_icon} [Health Check] Critical Functions - {status_text} - {timestamp_short_pst}"
 
         # Prepare recipients list
         recipient_list = [{"address": email} for email in recipients]

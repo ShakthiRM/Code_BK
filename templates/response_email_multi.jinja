@@ -3,9 +3,6 @@
 
 <p>Thank you for using <strong>AI Messaging Assistant</strong>, powered by Microsoft Research + Insights. Your AI-crafted multi-audience response is below. Review it, refine if needed, and use it to support a fast, informed business decision.</p>
 
-<h2 style="color:#1e8449;">Question:</h2>
-<p>{{ query }}</p>
-
 <h2 style="color:#1e8449;">Multi-Audience Responses:</h2>
 
 {% for audience_id, response_html in multi_audience_responses.items() %}
@@ -21,6 +18,10 @@
     {{ similarities_differences }}
 </div>
 {% endif %}
+
+<h2 style="color:#1e8449;">Question:</h2>
+<p>{{ query }}</p>
+
 
 <p>Kindly contact <strong>amahelp@microsoft.com</strong> for any queries and feedback.</p>
 

@@ -8,28 +8,46 @@ This module contains minimal test data for validating critical functions:
 The data is designed to be lightweight and fast to execute.
 """
 
+import os
+
+# Load the test query from file
+def load_test_query():
+    """Load test query from test_prompt.txt file."""
+    test_prompt_path = os.path.join(os.path.dirname(__file__), 'test_prompt.txt')
+    try:
+        with open(test_prompt_path, 'r') as f:
+            return f.read()
+    except FileNotFoundError:
+        # Fallback to a simple query if file not found
+        return "Testing --- What are the key features developers should know about AI services?"
+
 # Test audience/persona row key - should exist in your PersonaListGet table
 # Update this to match a valid RowKey in your database
 TEST_AUDIENCE_ROW_KEY = "64e96480-2588-4963-a870-575f5e0b606d"  
 
-# Test parameters for promptflow
+# Test parameters for promptflow (new multi-audience format)
 TEST_PROMPTFLOW_PARAMS = {
-    "row_key": "health-check-test-row",
-    "query": "Testing --- What are the key features developers should know about AI services?",
-    "audience_row_key": TEST_AUDIENCE_ROW_KEY,
-    "chat_session_id": "health-check-session",
-    "user_email": "health-check@system.test",
-    "user_name": "Health Check System",
-    "no_of_iterations": 1, 
-    "task_type": "Blank Workbook",
-    "feedback": "",
-    "audience_selected": "BDM",
-    "tasks": "Health Check",
-    "prompt_version": 1,
-    "audience_id": "bdm",
-    "blog_id": None,
-    "image_id": None,
-    "need_followup": False  # Skip followup in promptflow test for speed
+    "parameters": {
+        "query": load_test_query(),
+        "audiences_list": [
+            {
+                "audience_row_key": TEST_AUDIENCE_ROW_KEY,
+                "audience_id": "bdm",
+                "audience_selected": "BDM"
+            }
+        ],
+        "user_email": "health-check@system.test",
+        "user_name": "Health Check System",
+        "tasks": "create",
+        "chat_session_id": "health-check-session",
+        "row_key": "health-check-test-row",
+        "task_type": "Blank Workbook",
+        "no_of_iterations": "1",
+        "prompt_version": 1,
+        "model_selected": "gpt-4o",
+        "feedback": "",
+        "need_followup": False  # Skip followup in promptflow test for speed
+    }
 }
 
 # Test parameters for generate_followup
@@ -37,7 +55,7 @@ TEST_FOLLOWUP_PARAMS = {
     "row_key": "health-check-followup-row",
     "chat_session_id": "health-check-session",
     "user_email": "health-check@system.test",
-    "query": "What are the key features developers should know about AI services?",
+    "query": load_test_query(),
     "response_unformatted": """Developers should be aware of these key AI service features:
 
 1. **Natural Language Processing**: Advanced text understanding and generation capabilities
@@ -54,25 +72,27 @@ These features enable developers to build intelligent applications efficiently."
     "prompt_version": 1
 }
 
-# Expected validation criteria
+# Expected validation criteria (updated for multi-audience response format)
 EXPECTED_RESPONSE_CRITERIA = {
     "min_length": 50,  # Response should be at least 50 characters
     "max_length": 50000,  # Response should not exceed 50k characters
-    "required_fields": ["reply", "status", "row_key", "chat_session_id"],
-    "success_status": ["success", "Success"]
+    "required_fields": ["row_key", "chat_session_id", "responses", "followup_questions"],
+    "response_fields": ["audience_row_key", "audience_id", "audience_selected", "reply", "llm_url"]
 }
 
 EXPECTED_FOLLOWUP_CRITERIA = {
-    "num_questions": 3,  # Should generate exactly 3 follow-up questions
+    "num_questions": 3, 
     "required_fields": ["status", "followup_questions", "generated_title"],
     "question_fields": ["title", "Question"]
 }
 
 # Health check email configuration
 HEALTH_CHECK_EMAIL_RECIPIENTS = [
-    "v-senallappa@microsoft.com",  # Add your team emails here
-    # "team-member-2@microsoft.com",
-    # "team-member-3@microsoft.com",
+    "v-senallappa@microsoft.com",  
+    # "v-sabirami@microsoft.com",
+    # "v-kmosha@microsoft.com",
+    # "v-jshubham@microsoft.com",
+    # "v-sanjuyadav@microsoft.com"
 ]
 
 # Performance thresholds (in seconds)

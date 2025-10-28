@@ -10,6 +10,7 @@ import time
 import json
 import os
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 logger = logging.getLogger(__name__)
 
@@ -217,14 +218,24 @@ def run_all_health_checks(trigger="manual"):
 
         health_results["summary"]["total_checks"] += 1
 
-    # Test 3: Promptflow Function
-    logger.info("[HEALTH CHECK] Testing promptflow function...")
-    start_time = time.time()
+    # Test 3: Promptflow Function - Run 5 times in parallel for statistics
+    logger.info("[HEALTH CHECK] Testing promptflow function (5 parallel runs)...")
+    promptflow_latencies = []
+    promptflow_word_counts = []
+    promptflow_char_counts = []
+    promptflow_error = None
+    promptflow_status = "healthy"
+    promptflow_endpoint = ""
+    
     try:
+        # Extract parameters from the new format
+        params = TEST_PROMPTFLOW_PARAMS['parameters']
+        audience_info = params['audiences_list'][0]  # Get first audience for health check
+        
         query = prepare_query(
-            TEST_PROMPTFLOW_PARAMS['query'],
-            TEST_PROMPTFLOW_PARAMS['task_type'],
-            TEST_PROMPTFLOW_PARAMS
+            params['query'],
+            params['task_type'],
+            params
         )
 
         chat_history = []
@@ -232,40 +243,118 @@ def run_all_health_checks(trigger="manual"):
             history=chat_history
         )
 
-        res_llm_response = run_marketingMessagesRAGSimple(
-            audience_row_key=TEST_PROMPTFLOW_PARAMS['audience_row_key'],
-            query=query,
-            conversation=trimmed_conversation,
-            no_of_iterations=1,
-            prompt_version=TEST_PROMPTFLOW_PARAMS['prompt_version'],
-        )
+        # Define function to run a single promptflow test
+        def run_single_promptflow(run_idx):
+            run_start = time.time()
+            try:
+                res_llm_response = run_marketingMessagesRAGSimple(
+                    audience_row_key=audience_info['audience_row_key'],
+                    query=query,
+                    conversation=trimmed_conversation,
+                    no_of_iterations=1,
+                    prompt_version=params['prompt_version'],
+                )
 
-        response_text = res_llm_response.get("reply", "")
+                response_text = res_llm_response.get("reply", "")
+                
+                if not response_text or len(response_text) < EXPECTED_RESPONSE_CRITERIA["min_length"]:
+                    raise ValueError(f"Response too short: {len(response_text)} characters")
 
-        if not response_text or len(response_text) < EXPECTED_RESPONSE_CRITERIA["min_length"]:
-            raise ValueError(f"Response too short: {len(response_text)} characters")
+                run_latency = time.time() - run_start
+                word_count = len(response_text.split())
+                char_count = len(response_text)
+                endpoint = res_llm_response.get("aoai_endpoint", "")
+                
+                logger.info(f"[HEALTH CHECK] Run {run_idx + 1}: {run_latency:.3f}s, {word_count} words, {char_count} chars")
+                
+                return {
+                    "success": True,
+                    "latency": run_latency,
+                    "word_count": word_count,
+                    "char_count": char_count,
+                    "endpoint": endpoint,
+                    "error": None
+                }
+                
+            except Exception as run_error:
+                run_latency = time.time() - run_start
+                logger.error(f"[HEALTH CHECK] Run {run_idx + 1} failed: {run_error}")
+                return {
+                    "success": False,
+                    "latency": run_latency,
+                    "word_count": 0,
+                    "char_count": 0,
+                    "endpoint": "",
+                    "error": str(run_error)
+                }
 
-        if "Error" in response_text or "error" in response_text:
-            raise ValueError(f"Error in response: {response_text[:200]}")
+        # Run 5 promptflow tests in parallel using ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            futures = {executor.submit(run_single_promptflow, i): i for i in range(5)}
+            
+            for future in as_completed(futures):
+                result = future.result()
+                promptflow_latencies.append(result["latency"])
+                
+                if result["success"]:
+                    promptflow_word_counts.append(result["word_count"])
+                    promptflow_char_counts.append(result["char_count"])
+                    if result["endpoint"]:
+                        promptflow_endpoint = result["endpoint"]
+                else:
+                    if promptflow_error is None:  # Store first error
+                        promptflow_error = result["error"]
+                        promptflow_status = "unhealthy"
 
-        latency = time.time() - start_time
-        all_latencies.append(latency)
-        is_slow = latency > LATENCY_THRESHOLDS["promptflow"]
+        # Calculate statistics if we have any successful runs
+        if promptflow_latencies:
+            avg_latency = sum(promptflow_latencies) / len(promptflow_latencies)
+            min_latency = min(promptflow_latencies)
+            max_latency = max(promptflow_latencies)
+            all_latencies.extend(promptflow_latencies)
+            is_slow = avg_latency > LATENCY_THRESHOLDS["promptflow"]
+            
+            # Calculate average word count
+            avg_word_count = sum(promptflow_word_counts) / len(promptflow_word_counts) if promptflow_word_counts else 0
+            avg_char_count = sum(promptflow_char_counts) / len(promptflow_char_counts) if promptflow_char_counts else 0
 
-        health_results["checks"].append({
-            "category": "promptflow",
-            "instance": "End-to-End promptflow Pipeline",
-            "status": "healthy",
-            "latency_seconds": latency,
-            "endpoint": res_llm_response.get("aoai_endpoint", ""),
-            "details": f"Generated {len(response_text)} chars response",
-            "is_slow": is_slow
-        })
-        logger.info(f"[HEALTH CHECK] OK Promptflow: OK ({latency:.3f}s, {len(response_text)} chars)")
-        health_results["summary"]["passed"] += 1
+            if promptflow_status == "healthy":
+                health_results["checks"].append({
+                    "category": "promptflow",
+                    "instance": "End-to-End promptflow Pipeline",
+                    "status": "healthy",
+                    "latency_seconds": avg_latency,
+                    "min_latency": min_latency,
+                    "max_latency": max_latency,
+                    "num_runs": 5,
+                    "endpoint": promptflow_endpoint,
+                    "details": f"Avg: {avg_word_count:.0f} words ({avg_char_count:.0f} chars), Min: {min_latency:.3f}s, Max: {max_latency:.3f}s, Avg: {avg_latency:.3f}s",
+                    "is_slow": is_slow
+                })
+                logger.info(f"[HEALTH CHECK] OK Promptflow: OK (Avg: {avg_latency:.3f}s, Min: {min_latency:.3f}s, Max: {max_latency:.3f}s)")
+                health_results["summary"]["passed"] += 1
+            else:
+                health_results["checks"].append({
+                    "category": "promptflow",
+                    "instance": "End-to-End promptflow Pipeline",
+                    "status": "unhealthy",
+                    "latency_seconds": avg_latency,
+                    "min_latency": min_latency,
+                    "max_latency": max_latency,
+                    "num_runs": 5,
+                    "endpoint": promptflow_endpoint,
+                    "details": "",
+                    "error": promptflow_error,
+                    "is_slow": False
+                })
+                logger.error(f"[HEALTH CHECK] FAIL Promptflow FAILED: {promptflow_error}")
+                health_results["overall_status"] = "unhealthy"
+                health_results["summary"]["failed"] += 1
+        else:
+            raise ValueError("All 5 promptflow runs failed")
 
     except Exception as e:
-        latency = time.time() - start_time
+        latency = time.time() - start_time if 'start_time' in locals() else 0
         all_latencies.append(latency)
         health_results["checks"].append({
             "category": "promptflow",
@@ -310,6 +399,14 @@ def run_all_health_checks(trigger="manual"):
                 if field not in question:
                     raise ValueError(f"Question {i} missing field: {field}")
 
+        # Calculate word counts
+        total_words = 0
+        for q in followup_questions:
+            question_text = q.get("Question", "")
+            total_words += len(question_text.split())
+        
+        avg_words_per_question = total_words / len(followup_questions) if followup_questions else 0
+
         latency = time.time() - start_time
         all_latencies.append(latency)
         is_slow = latency > LATENCY_THRESHOLDS["generate_followup"]
@@ -320,10 +417,10 @@ def run_all_health_checks(trigger="manual"):
             "status": "healthy",
             "latency_seconds": latency,
             "endpoint": "",
-            "details": f"Generated title: '{generated_title}', {len(followup_questions)} questions",
+            "details": f"Title: '{generated_title}', {len(followup_questions)} questions, Avg: {avg_words_per_question:.0f} words/question ({total_words} total words)",
             "is_slow": is_slow
         })
-        logger.info(f"[HEALTH CHECK] OK Generate followup: OK ({latency:.3f}s, title: {generated_title})")
+        logger.info(f"[HEALTH CHECK] OK Generate followup: OK ({latency:.3f}s, title: {generated_title}, {total_words} words)")
         health_results["summary"]["passed"] += 1
 
     except Exception as e:

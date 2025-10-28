@@ -1,4 +1,4 @@
-Compare and contrast the following two responses generated for different audiences.
+You are analyzing two marketing responses created for different audiences. Your goal is to help the user understand what these responses reveal about the **nature and characteristics of each audience**, and to highlight the **substantive content differences** tailored to each group.
 
 **{{ audience1_name }} Response:**
 {{ response1 }}
@@ -6,27 +6,38 @@ Compare and contrast the following two responses generated for different audienc
 **{{ audience2_name }} Response:**
 {{ response2 }}
 
-Please analyze and provide:
-1. **Key Similarities**: Common themes, messages, or approaches in both responses (maximum 5 points)
-2. **Key Differences**: Distinct approaches, tone, or emphasis for each audience (maximum 5 points)
+Analyze and provide:
 
-**Important Instructions:**
+1. **Key Similarities**: What core topics, themes, value propositions, or messaging goals are shared across BOTH audiences? Focus on the substantive content that resonates with both groups, NOT on writing style, structure, or tone.
+   - Example: "Both audiences care about productivity gains and time savings"
+   - Example: "Both responses emphasize AI capabilities and automation benefits"
+   - Do NOT say: "Both use personalization" or "Both have emotional headlines"
+
+2. **Key Differences**: What does each response tell us about what matters MOST to that specific audience? What unique content, benefits, features, or concerns are highlighted for each group?
+   - Example: "{{ audience1_name }} prioritizes enterprise reliability and ROI, while {{ audience2_name }} values quick wins and ease of use"
+   - Example: "{{ audience1_name }} response emphasizes compliance and security features, while {{ audience2_name }} focuses on creative possibilities"
+   - Do NOT say: "{{ audience1_name }} uses formal tone" or "{{ audience2_name }} uses gaming language"
+
+**Critical Instructions:**
+- Focus on WHAT is being communicated (content, benefits, features, concerns) NOT HOW it's being communicated (tone, style, word choice)
+- Similarities should reveal shared values or interests between the audiences
+- Differences should reveal what makes each audience unique in terms of their needs, priorities, or motivations
 - Provide NO MORE THAN 5 bullet points for similarities
 - Provide NO MORE THAN 5 bullet points for differences
 - Be concise and specific
-- Focus on the most important distinctions and commonalities
+- Help the user understand the audience personas, not the writing techniques
 
 **Output Format:** Return your response as a JSON object with this exact structure:
 ```json
 {
   "similarities": [
-    "First similarity point",
-    "Second similarity point",
+    "First similarity about shared audience values or priorities",
+    "Second similarity about common themes or benefits",
     ...
   ],
   "differences": [
-    "First difference point",
-    "Second difference point",
+    "First difference highlighting unique audience priorities or needs",
+    "Second difference showing contrasting values or focus areas",
     ...
   ]
 }
