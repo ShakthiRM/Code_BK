@@ -24,7 +24,7 @@ def get_sql_connection():
         # Try both token scopes (Fabric-specific first, then standard Azure SQL)
         token_scopes = [
             "https://database.windows.net/.default",  # Standard Azure SQL scope
-            "https://api.fabric.microsoft.com/.default",  # Fabric-specific scope
+            # "https://api.fabric.microsoft.com/.default",  # Fabric-specific scope
         ]
 
         last_error = None
