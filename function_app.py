@@ -15,6 +15,8 @@ import asyncio
 import threading
 import base64
 
+import concurrent.futures
+
 from azure.storage.blob import (    
     generate_blob_sas,
     BlobSasPermissions
@@ -34,6 +36,8 @@ from utils.utils_chat import (
         is_multi_audience_request, run_multi_audience_queries,
         format_multi_audience_responses, generate_similarities_differences
     )
+
+from utils.utils_testing import *
 
 logger = logging.getLogger(__name__)
 
@@ -2287,3 +2291,82 @@ def health_check_timer(health_timer: func.TimerRequest) -> None:
 
     # Log full results as JSON for Application Insights
     logging.info(f'Health check JSON results: {json.dumps(health_results, indent=2)}')
+
+
+#----------- Stress Testing ------------------------------------
+
+
+@app.function_name(name="RunParallelTests")
+@app.route(route="run_parallel_tests", methods=["POST"])
+def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    POST Body Example:
+    {
+        "environment": "staging",     # or "prod"
+        "total_tests": 5,
+        "num_workers": 3,
+        "base_payload": { ... }      
+    }
+    """
+    try:
+        body = req.get_json()
+    except Exception:
+        return func.HttpResponse("Invalid JSON body.", status_code=400)
+
+    environment = body.get("environment", "prod").lower()
+    total_tests = int(body.get("total_tests"))
+    num_workers = int(body.get("num_workers"))
+    custom_payload = body.get("base_payload")
+       
+
+    # Choose payload
+    base_payload = custom_payload or DEFAULT_PAYLOADS[environment]
+    if environment =='staging':
+        function_url = os.getenv("FUNCTION_URLS_STAGING")
+    elif environment=='prod':
+        function_url= os.getenv("FUNCTION_URLS_PROD")
+    else:
+        return func.HttpResponse(
+            f"Invalid environment '{environment}'. Must be 'staging' or 'prod'.",
+            status_code=400
+        )
+
+
+
+    logging.info(
+        f"Starting {total_tests} parallel tests on '{environment.upper()}' with {num_workers} workers..."
+    )
+
+    results = []
+    success_count = 0
+    failure_count = 0
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
+        futures = [
+            executor.submit(run_test, i + 1, function_url, base_payload)
+            for i in range(total_tests)
+        ]
+        for future in concurrent.futures.as_completed(futures):
+            res = future.result()
+            results.append(res)
+            if res["status"] == "SUCCESS":
+                success_count += 1
+            else:
+                failure_count += 1
+
+    summary = {
+        "environment": environment,
+        "total_tests": total_tests,
+        "successes": success_count,
+        "failures": failure_count,
+        "success_rate": round((success_count / total_tests) * 100, 1) if total_tests else 0,
+        "average_latency": round(sum(r["latency"] for r in results if r["latency"]) / success_count, 2)
+        if success_count else None,
+        "results": results
+    }
+
+    return func.HttpResponse(
+        body=json.dumps(summary, indent=2),
+        mimetype="application/json",
+        status_code=200
+    )
