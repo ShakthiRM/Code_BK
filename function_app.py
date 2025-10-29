@@ -69,6 +69,7 @@ PromptHistoryTitle=os.getenv("PromptHistoryTitle", "PromptHistoryTitle")
 PromptTable=os.getenv("PromptTable","PromptTable")
 ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
 UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
+allowed_subaudiences = os.getenv("allowed_subaudiences","allowed_subaudiences")
 
 
 #######
@@ -226,19 +227,20 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
 
         df = df.dropna(subset=["AudienceType", "CustomerType"])
 
-        allowed_combinations = {
-            "AI Sentiment": ["AI Optimist", "AI Neutral", "AI Pessimist"],
-            "BDM": ["BDM"],
-            "Developers": ["Developers Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV Developer"],
-            "Gaming": ["General Gamers", "Xbox Gamers"],
-            "ITDM": ["ITDM"],
-            "iWorker":["iWorker"],
-            "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
-            "Policy Insiders": ["EU Total", "US Democrat", "US Republican", "US Total"],
-            "Security Decision Maker": ["Security Decision Maker", "CISO", "C - 1", "Other C-Suite", "Risk and Privacy DM"],
-            "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
-            "Windows Replacers": ["Windows Replacers Overall", "Prosumers", "Gamers", "Creators"]
-        }
+        # allowed_combinations = {
+        #     "AI Sentiment": ["AI Optimist", "AI Neutral", "AI Pessimist"],
+        #     "BDM": ["BDM"],
+        #     "Developers": ["Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV/SDC Developer"],
+        #     "Gaming": ["General Gamers", "Xbox Gamers"],
+        #     "ITDM": ["ITDM"],
+        #     "iWorker":["iWorker"],
+        #     "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
+        #     "Policy Insiders": ["EU Total", "US Democrat", "US Republican", "US Total"],
+        #     "Security Decision Maker": ["Security Decision Maker", "CISO", "C - 1", "Other C-Suite", "Risk and Privacy DM"],
+        #     "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
+        #     "Windows Replacers": ["Windows Replacers Overall", "Prosumers", "Gamers", "Creators"]
+        # }
+        allowed_combinations = json.loads(allowed_subaudiences)
 
         filter_mask = df.apply(
             lambda row: (

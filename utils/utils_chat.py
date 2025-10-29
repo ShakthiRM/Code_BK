@@ -149,6 +149,8 @@ def generate_prompt_title_llm(query: str, response_text: str, model_selected: st
         )
 
         generated_title = response.choices[0].message.content.strip()
+        logging.info(f"Prompt History Title is : {generated_title}")
+        print("prompt hsitory title is",generated_title)
         return generated_title
 
     except Exception as e:
@@ -977,6 +979,7 @@ def generate_followup_questions(query, response, audience, task_type, conversati
         task_type=task_type,
         trimmed_conversation=conversation
     )
+    
 
     res_followup = run_marketingMessagesRAGSimple(
         audience_row_key=audience_key,
@@ -999,30 +1002,47 @@ def parse_followup_response(response_text, task_type, audience):
     generated_title = ""
     followup_questions = []
 
+    logging.info("[parse_followup_response] Raw GPT follow-up response:\n" + response_text)
+
     try:
-        title_match = re.search(r"(?:Prompt Title:)?\s*(.*?)\n+1\.\s*Title:", response_text, re.DOTALL)
+        # ✅ Extract main prompt title (case-insensitive, accepts small variations)
+        title_match = re.search(r"(?i)prompt\s*title[:\-]?\s*(.+)", response_text)
         if title_match:
             generated_title = title_match.group(1).strip()
+            logging.info(f"[parse_followup_response] ✅ Extracted Prompt Title: '{generated_title}'")
         else:
-            logging.warning("Prompt title not found in the response.")
+            logging.warning("[parse_followup_response] ⚠️ Prompt title not found in GPT response.")
+            generated_title = f"{task_type} - {audience}"
     except Exception as e:
-        logging.error(f"Error extracting prompt title: {e}")
-        generated_title = ""
+        logging.error(f"[parse_followup_response] Error extracting prompt title: {e}")
+        generated_title = f"{task_type} - {audience}"
 
     try:
-        pattern = r"\d+\.\s*Title:\s*(.*?)\s*Question:\s*(.*?)(?=\n\d+\.|$)"
-        matches = re.findall(pattern, response_text, re.DOTALL)
+        # ✅ Handle both new structured (numbered) and fallback non-numbered formats
+        patterns = [
+            # For numbered format (recommended by new Jinja)
+            r"\d+\.\s*Title[:\-]?\s*(.*?)\s*Question[:\-]?\s*(.*?)(?=\n\d+\.|$)",
+            # For old format (non-numbered multiple prompt titles)
+            r"(?i)prompt\s*title[:\-]?\s*(.*?)\s*question[:\-]?\s*(.*?)(?=(?:\n\s*prompt\s*title[:\-]?|$))"
+        ]
 
-        for title, question in matches:
-            followup_questions.append({
-                "title": title.strip(),
-                "Question": question.strip()
-            })
+        for pattern in patterns:
+            matches = re.findall(pattern, response_text, re.DOTALL)
+            if matches:
+                logging.info(f"[parse_followup_response] ✅ Found {len(matches)} follow-up question(s) using pattern: {pattern[:30]}...")
+                for title, question in matches:
+                    followup_questions.append({
+                        "title": title.strip(),
+                        "Question": question.strip()
+                    })
+                break  # stop after first matching pattern
+
     except Exception as e:
-        logging.error(f"Error extracting follow-up questions: {e}")
-        followup_questions = []
+        logging.error(f"[parse_followup_response] Error extracting follow-up questions: {e}")
 
+    # Fallback defaults
     if not followup_questions:
+        logging.warning("[parse_followup_response] ⚠️ No valid follow-ups extracted. Using fallback defaults.")
         followup_questions = [
             {
                 "title": "Refine for Audience",
@@ -1041,8 +1061,10 @@ def parse_followup_response(response_text, task_type, audience):
     while len(followup_questions) < 3:
         followup_questions.append({"title": "", "Question": ""})
 
-    return generated_title, followup_questions[:3]
+    logging.info(f"[parse_followup_response] Final Prompt Title: '{generated_title}'")
+    logging.info(f"[parse_followup_response] Final Follow-up Questions: {followup_questions}")
 
+    return generated_title, followup_questions[:3]
 
 # ============================================================================
 # MULTI-AUDIENCE SUPPORT FUNCTIONS
