@@ -934,10 +934,10 @@ def extract_and_validate_parameters(req):
         'prompt_version': int(activity.get("prompt_version", 1)),
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
-        'model_selected': activity.get("model_selected", "gpt-4o"),
-        'rag_index': activity.get("rag_index"),
-        'question_type': activity.get("question_type"),
-        'questionType_reason': activity.get("questionType_reason")
+        'model_selected': activity.get("model_selected", "gpt-4.1"),
+        'rag_index': activity.get("rag_index", "97"),
+        'question_type': activity.get("question_type", "Non-Iterative"),
+        'questionType_reason': activity.get("questionType_reason", "Default Routing")
     }
 
     return params

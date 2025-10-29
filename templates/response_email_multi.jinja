@@ -5,9 +5,9 @@
 
 <h2 style="color:#1e8449;">Multi-Audience Responses:</h2>
 
-{% for audience_id, response_html in multi_audience_responses.items() %}
+{% for audience_name, audience_id, response_html in multi_audience_responses %}
 <div style="margin-bottom: 30px; padding: 15px; border-left: 4px solid #1e8449; background-color: #f9f9f9;">
-    <h3 style="color:#1e8449; margin-top: 0;">Audience: {{ audience_id|upper }}</h3>
+    <h3 style="color:#1e8449; margin-top: 0;">Audience: {{ audience_name|upper }}</h3>
     <div>{{ response_html }}</div>
 </div>
 {% endfor %}

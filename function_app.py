@@ -229,7 +229,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         allowed_combinations = {
             "AI Sentiment": ["AI Optimist", "AI Neutral", "AI Pessimist"],
             "BDM": ["BDM"],
-            "Developers": ["Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV Developer"],
+            "Developers": ["Developers Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV Developer"],
             "Gaming": ["General Gamers", "Xbox Gamers"],
             "ITDM": ["ITDM"],
             "iWorker":["iWorker"],
@@ -237,7 +237,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "Policy Insiders": ["EU Total", "US Democrat", "US Republican", "US Total"],
             "Security Decision Maker": ["Security Decision Maker", "CISO", "C - 1", "Other C-Suite", "Risk and Privacy DM"],
             "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
-            "Windows Replacers": ["Overall", "Prosumers", "Gamers", "Creators"]
+            "Windows Replacers": ["Windows Replacers Overall", "Prosumers", "Gamers", "Creators"]
         }
 
         filter_mask = df.apply(

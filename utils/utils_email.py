@@ -138,7 +138,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 'user_name': user_name,
                 'query': query,
                 'audience_selected': audience_selected,
-                'multi_audience_responses': multi_audience_responses,
+                'multi_audience_responses': [(audience_formatted_name, id_responsehtml[0], id_responsehtml[1]) for audience_formatted_name, id_responsehtml in zip(audience_selected.split(";"), multi_audience_responses.items())],
                 'similarities_differences': similarities_differences,
                 'timestamp': now_pacific_str
             }
