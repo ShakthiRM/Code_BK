@@ -818,16 +818,12 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         # Generate follow-up questions using first audience's data
         logging.info("Generating follow-up questions")
         
-        first_audience = audiences_list[0]
-        first_response = formatted_responses[0]
-        
         generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
             query=query,
-            response=first_response['reply_unformatted'],
-            audience=first_audience['audience_selected'],
+            audiences_list=audiences_list, 
+            formatted_responses=formatted_responses,
             task_type=params['task_type'],
             conversation=trimmed_conversation,
-            audience_key=first_audience['audience_row_key'],
             prompt_version=params['prompt_version']
         )
 
@@ -835,9 +831,6 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             default_static_prompt= {'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}
             static_prompt = os.getenv("FOLLOWUP_STATIC_PROMPT_MULTI_AUDIENCE",default_static_prompt)
             followup_questions.append(static_prompt)
-
-            ### Overwriting generated title for multi audience. TODO : Change once multi audience logic is fixed
-            generated_title = params['task_type'] + " - " + " and ".join([audience['audience_selected'] for audience in audiences_list])
 
         # Generate similarities/differences for multi-audience
         similarities_differences = ""
@@ -1073,11 +1066,10 @@ def generate_followup_endpoint(req: func.HttpRequest) -> func.HttpResponse:
         # Generate follow-up questions using existing function
         generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
             query=query,
-            response=response_unformatted,
-            audience=audience_selected,
+            audiences_list=[{"audience_selected": audience_selected, "audience_row_key": audience_row_key}], 
+            formatted_responses=[{"reply_unformatted": response_unformatted}],
             task_type=task_type,
-            conversation=conversation,           
-            audience_key=audience_row_key,
+            conversation=conversation,
             prompt_version=prompt_version
         )
 

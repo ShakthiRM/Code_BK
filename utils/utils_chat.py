@@ -969,7 +969,15 @@ def prepare_query(query, task_type, params):
 
 
 
-def generate_followup_questions(query, response, audience, task_type, conversation, audience_key, prompt_version):
+def generate_followup_questions(query, audiences_list, formatted_responses, task_type, conversation, prompt_version):
+
+    ## Parsing first audience and response for followup
+    first_audience = audiences_list[0]
+    first_response = formatted_responses[0]
+    response=first_response['reply_unformatted']
+    audience=first_audience['audience_selected']
+    audience_key=first_audience['audience_row_key']
+
     template = jinja_env.get_template('followup_prompt.jinja')
 
     followup_prompt = template.render(
@@ -993,14 +1001,15 @@ def generate_followup_questions(query, response, audience, task_type, conversati
     logging.info(f"GPT followup response:\n{res_followup}")
 
     followup_response_str = res_followup.get("reply", "")
-    generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audience)
+    generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audiences_list)
 
     return generated_title, followup_questions, res_followup["llm_logs"]
 
 
-def parse_followup_response(response_text, task_type, audience):
+def parse_followup_response(response_text, task_type, audiences_list):
     generated_title = ""
     followup_questions = []
+    audience_names_formatted = " and ".join([audience['audience_selected'] for audience in audiences_list])
 
     logging.info("[parse_followup_response] Raw GPT follow-up response:\n" + response_text)
 
@@ -1012,10 +1021,10 @@ def parse_followup_response(response_text, task_type, audience):
             logging.info(f"[parse_followup_response] ✅ Extracted Prompt Title: '{generated_title}'")
         else:
             logging.warning("[parse_followup_response] ⚠️ Prompt title not found in GPT response.")
-            generated_title = f"{task_type} - {audience}"
+            generated_title = f"{task_type} - {audience_names_formatted}"
     except Exception as e:
         logging.error(f"[parse_followup_response] Error extracting prompt title: {e}")
-        generated_title = f"{task_type} - {audience}"
+        generated_title = f"{task_type} - {audience_names_formatted}"
 
     try:
         # ✅ Handle both new structured (numbered) and fallback non-numbered formats
@@ -1050,7 +1059,7 @@ def parse_followup_response(response_text, task_type, audience):
             },
             {
                 "title": "Expand Content Ideas",
-                "Question": f"Suggest additional angles, examples, or details that could strengthen this {task_type} for {audience}?"
+                "Question": f"Suggest additional angles, examples, or details that could strengthen this {task_type}."
             },
             {
                 "title": "Next Step Guidance",

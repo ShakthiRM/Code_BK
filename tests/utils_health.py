@@ -378,11 +378,10 @@ def run_all_health_checks(trigger="manual"):
     try:
         generated_title, followup_questions, _ = generate_followup_questions(
             query=TEST_FOLLOWUP_PARAMS['query'],
-            response=TEST_FOLLOWUP_PARAMS['response_unformatted'],
-            audience=TEST_FOLLOWUP_PARAMS['audience_selected'],
+            audiences_list=[{"audience_selected": TEST_FOLLOWUP_PARAMS['audience_selected'], "audience_row_key": TEST_FOLLOWUP_PARAMS["audience_row_key"]}], 
+            formatted_responses=[{"reply_unformatted": TEST_FOLLOWUP_PARAMS['response_unformatted']}],
             task_type=TEST_FOLLOWUP_PARAMS['task_type'],
             conversation=TEST_FOLLOWUP_PARAMS['conversation'],
-            audience_key=TEST_FOLLOWUP_PARAMS['audience_row_key'],
             prompt_version=TEST_FOLLOWUP_PARAMS['prompt_version']
         )
 
