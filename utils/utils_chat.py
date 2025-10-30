@@ -310,7 +310,7 @@ def clean_markdown(input: str) -> str:
 
 def format_reply(reply: str) -> str:
     reply = clean_markdown(reply)
-    reply = reply.strip('assistant:').strip()
+    reply = reply.replace("|\n\n|", "|\n|").strip('assistant:').strip()
     return reply
 
 
@@ -936,7 +936,7 @@ def extract_and_validate_parameters(req):
         'prompt_version': int(activity.get("prompt_version", 1)),
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
-        'model_selected': activity.get("model_selected", "gpt-4.1"),
+        'model_selected': activity.get("model_selected", model_selected),
         'rag_index': activity.get("rag_index", "97"),
         'question_type': activity.get("question_type", "Non-Iterative"),
         'questionType_reason': activity.get("questionType_reason", "Default Routing")
@@ -1205,6 +1205,7 @@ async def run_multi_audience_queries(
 
 
 async def generate_similarities_differences(
+    query:str,
     responses_list: List[dict],
     audiences_list: List[dict]
 ) -> Tuple[str, Dict[str, Any]]:
@@ -1249,6 +1250,7 @@ async def generate_similarities_differences(
         # Load comparison prompt template
         prompt_template = jinja_env.get_template('similarities_differences_prompt.jinja')
         comparison_prompt = prompt_template.render(
+            query=query,
             response1=response1,
             response2=response2,
             audience1_name=audience1_name,

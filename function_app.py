@@ -836,6 +836,8 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             static_prompt = os.getenv("FOLLOWUP_STATIC_PROMPT_MULTI_AUDIENCE",default_static_prompt)
             followup_questions.append(static_prompt)
 
+            ### Overwriting generated title for multi audience. TODO : Change once multi audience logic is fixed
+            generated_title = params['task_type'] + " - " + " and ".join([audience['audience_selected'] for audience in audiences_list])
 
         # Generate similarities/differences for multi-audience
         similarities_differences = ""
@@ -843,6 +845,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         if is_multi_audience:
             similarities_differences, similarities_differences_metrics = loop.run_until_complete(
                 generate_similarities_differences(
+                    query=query,
                     responses_list=formatted_responses,
                     audiences_list=audiences_list
                 )

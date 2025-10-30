@@ -9,6 +9,7 @@ The data is designed to be lightweight and fast to execute.
 """
 
 import os
+from utils.utils_openai import model_selected
 
 # Load the test query from file
 def load_test_query():
@@ -44,7 +45,7 @@ TEST_PROMPTFLOW_PARAMS = {
         "task_type": "Blank Workbook",
         "no_of_iterations": "1",
         "prompt_version": 1,
-        "model_selected": "gpt-4o",
+        "model_selected": model_selected,
         "feedback": "",
         "need_followup": False  # Skip followup in promptflow test for speed
     }
