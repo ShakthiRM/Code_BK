@@ -125,24 +125,6 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
                     # if isinstance(metadata, str):
                     #     metadata = json.loads(metadata)
                     metadata = {}
-                    for curr_metadata in list(self._field_mapping["metadata_citations"].values()):
-                        if result[curr_metadata] is None:
-                            pass
-                        else:
-                            try:
-                                metadata[curr_metadata] = result[curr_metadata]
-                            except Exception as e:
-                                print(e)
-                                pass
-                    for curr_metadata in ['opentextquestion', 'opentextanswer', 'source']:
-                        if result[curr_metadata] is None:
-                            pass
-                        else:
-                            try:
-                                metadata[curr_metadata] = result[curr_metadata]
-                            except Exception as e:
-                                print(e)
-                                pass
                     score = result["@search.score"]
                     chunk = result[self._field_mapping["chunk"]]
 

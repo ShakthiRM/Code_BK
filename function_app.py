@@ -4,40 +4,28 @@
 import azure.functions as func
 import logging
 import pyodbc
-
 import pandas as pd
 import json
 import os
-
 from datetime import datetime, timedelta, timezone
 import asyncio
-
-import threading
 import base64
-
 import concurrent.futures
 
 from azure.storage.blob import (    
     generate_blob_sas,
     BlobSasPermissions
 )
+
 from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import _build_response_output, _build_new_response_output, get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_response_failed,update_final_response, update_response_error, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
-from utils.utils_email import send_email, process_impact_tracker_emails
-
+from utils.utils_db import get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
+from utils.utils_email import process_impact_tracker_emails
 from utils.utils_blob import blob_service_client, DefaultAzureCredential, BlobServiceClient
-from utils.utils_chat import (
-        extract_and_validate_parameters, prepare_query, build_chat_history,
-        format_conversation,  
-        generate_followup_questions, generate_followup_questions_unified,
-        is_multi_audience_request, run_multi_audience_queries,
-        format_multi_audience_responses, generate_similarities_differences,update_followups,unified_message_prompt,
-        generate_unified_message, get_persona_details, format_reply, replace_format_reply
-    )
-
+from utils.utils_chat import generate_followup_questions
+from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import *
 
 logger = logging.getLogger(__name__)
@@ -751,406 +739,18 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
-    combined_llm_logs={}
-    retriever_type = "MarketingMessageSimplify"
     logging.info('Python HTTP trigger function processed a request.')
 
-    try:
-        params = extract_and_validate_parameters(req)
+    output, status_code = promptflow_local(test_num=None, req=req)
+    
+    keys_to_remove = ["test_num","status","status_percentage","latency"]
+    filtered_output = dict(filter(lambda item: item[0] not in keys_to_remove, output.items()))
 
-        query = prepare_query(params['query'], params['task_type'], params)
-        logging.info(f"user email:{params['user_email']}")
-
-        # Check if this is a multi-audience request
-        audiences_list = params['audiences_list']
-        is_multi_audience = is_multi_audience_request(params)
-        is_unified_message = params.get('is_unified_message', 0)  # Default 0 (not unified)
-        logging.info(f"Multi-audience request: {is_multi_audience}, audiences count: {len(audiences_list)}")
-        logging.info(f"Unified message mode: {is_unified_message}")
-
-        chat_history = build_chat_history(
-            params['chat_session_id'],
-            params['user_email'],
-            params['task_type'],
-            blog_id=params.get('blog_id'),
-            image_id=params.get('image_id')
-        )
-
-        logging.info(f"Chat history: {chat_history}")
-        res_format_conversation,trimmed_conversation = format_conversation(history=chat_history)
-     
-        starttime = datetime.now(timezone.utc)
-
-        insert_initial_response(params['task_type'], params, trimmed_conversation)
-
-        # Create new event loop for this thread if needed
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_closed():
-                raise RuntimeError("Event loop is closed")
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-
-        # ============================================================================
-        # UNIFIED MESSAGE GENERATION (NEW FUNCTIONALITY)
-        # ============================================================================
-        if (is_unified_message == 1 or params['query']==unified_message_prompt[0]['Question']) and is_multi_audience:
-            # User requested unified message generation (is_unified_message=1 from frontend)
-            logging.info("=" * 80)
-            logging.info("UNIFIED MESSAGE GENERATION WORKFLOW")
-            logging.info("=" * 80)
-            
-            try:
-                # Extract previous response from chat history
-                # Search from the end to find the most recent response with 'outputs'
-                previous_response = None
-                for item in reversed(chat_history):
-                    if 'outputs' in item:
-                        previous_response = item['outputs']
-                        break
-                
-                if not previous_response:
-                    raise ValueError("No previous response found in chat history")
-                
-                # Get audience details
-                audience_1_key = params['audiences_list'][0]['audience_row_key']
-                audience_2_key = params['audiences_list'][1]['audience_row_key']
-                audience_1_name = params['audiences_list'][0]['audience_selected']
-                audience_2_name = params['audiences_list'][1]['audience_selected']
-                
-                # Parse multi-audience response
-                try:
-                    response_json = json.loads(previous_response['reply'])
-                    audience_1_response = response_json[audience_1_key]
-                    audience_2_response = response_json[audience_2_key]
-                except Exception as e:
-                    logging.warning("Error parsing previous response for unified message")
-                    audience_1_response = previous_response['reply']
-                    audience_2_response = previous_response['reply']
-                
-                logging.info(f"Creating unified message for: {audience_1_name} and {audience_2_name}")
-                
-                # Get audience descriptions
-                _, _, _, _, _, audience_1_description_frontend, _ = get_persona_details(audience_1_key)
-                _, _, _, _, _, audience_2_description_frontend, _ = get_persona_details(audience_2_key)
-                
-                # Generate unified message using async function
-                loop = asyncio.get_event_loop()
-                unified_response, unified_metrics = loop.run_until_complete(
-                    generate_unified_message(
-                        query=query,
-                        audience_1_key=audience_1_key,
-                        audience_2_key=audience_2_key,
-                        audience_1_name=audience_1_name,
-                        audience_2_name=audience_2_name,
-                        audience_1_response=audience_1_response,
-                        audience_2_response=audience_2_response,
-                        audience_1_description_frontend=audience_1_description_frontend,
-                        audience_2_description_frontend=audience_2_description_frontend,
-                        prompt_version=params['prompt_version']
-                    )
-                )
-                
-                # Format the unified response
-                formatted_unified = replace_format_reply(format_reply(unified_response))
-                
-                # Create response in single-audience format (since we're returning one unified response)
-                # Use semicolon separator for audience_row_key and audience_selected
-                unified_audience_row_key = f"{audience_1_key};{audience_2_key}"
-                unified_audience_selected = f"{audience_1_name};{audience_2_name}"
-                
-                formatted_responses = [{
-                    "audience_row_key": unified_audience_row_key,
-                    "audience_id": "unified",
-                    "audience_selected": unified_audience_selected,
-                    "reply": formatted_unified,
-                    "reply_unformatted": unified_response,
-                    "llm_url": unified_metrics.get("unified_message_llm_used", ""),
-                    "llm_error_message": unified_metrics.get("unified_message_error", "")
-                }]
-                
-                logging.info(f"Unified response created successfully")
-                logging.info(f"Unified audience_row_key: {unified_audience_row_key}")
-                logging.info(f"Unified audience_selected: {unified_audience_selected}")
-                
-                # Generate follow-ups for the unified response using simplified LLM call
-                generated_title, followup_questions, followup_llm_logs = generate_followup_questions_unified(
-                    query=params['query'],
-                    unified_response=unified_response,
-                    task_type=params['task_type'],
-                    unified_audience_names=unified_audience_selected
-                )
-                
-                
-                # Build output (no similarities/differences for unified message)
-                output = _build_new_response_output(
-                    responses=formatted_responses,
-                    followup_questions=followup_questions,
-                    row_key=params['row_key'],
-                    chat_session_id=params['chat_session_id'],
-                    similarities_differences=""
-                )
-                
-                # Prepare DB update
-                results = {
-                    'reply_unformatted': unified_response,
-                    'reply_formatted': formatted_unified,
-                    'retriever_type': 'UnifiedMessage',
-                    'mt_filename': '',
-                    'no_of_iterations': 1,
-                    'aoai_endpoint': unified_metrics.get("unified_message_llm_used", ""),
-                    'llm_logs': json.dumps(unified_metrics),
-                    'followup_questions': followup_questions,
-                    'generated_title': generated_title,
-                    'response_comparison': ""
-                }
-                
-                update_final_response(params['row_key'], params['chat_session_id'],
-                                    params['user_email'], results)
-                
-                endtime = datetime.now(timezone.utc)
-                
-                # Send email
-                email_thread = threading.Thread(
-                    target=send_email,
-                    args=(params['user_email'], params['user_name'], params['query'], 
-                          unified_audience_selected,
-                          starttime, endtime, formatted_unified, 1, "")
-                )
-                email_thread.start()
-                
-                logging.info("=" * 80)
-                logging.info("UNIFIED MESSAGE GENERATION COMPLETED SUCCESSFULLY")
-                logging.info("=" * 80)
-                
-                return func.HttpResponse(
-                    body=json.dumps(output),
-                    status_code=200,
-                    mimetype="application/json"
-                )
-                
-            except Exception as unified_error:
-                logging.exception(f"Error in unified message generation: {unified_error}")
-                # Fall through to normal processing if unified message fails
-                logging.warning("Falling back to normal multi-audience processing")
-        
-     
-        # Run queries for all audiences (single or multi)
-        logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
-
-        
-
-        # Run queries in parallel (works for both single and multi-audience)
-        processed_results, error_message = loop.run_until_complete(
-            run_multi_audience_queries(
-                audiences_list=audiences_list,
-                query=query,
-                conversation=trimmed_conversation,
-                no_of_iterations=int(params['no_of_iterations']),
-                prompt_version=params['prompt_version']
-            )
-        )
-
-        # Format responses for new structure
-        formatted_responses = format_multi_audience_responses(
-            processed_results=processed_results,
-            is_multi_audience=is_multi_audience
-        )
-
-        # Check for errors
-        if error_message:
-            logging.warning(f"Query execution had errors: {error_message}")
-
-        endtime = datetime.now(timezone.utc)
-
-        # Generate follow-up questions using first audience's data
-        logging.info("Generating follow-up questions")
-        
-        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query,
-            audiences_list=audiences_list, 
-            formatted_responses=formatted_responses,
-            task_type=params['task_type'],
-            conversation=trimmed_conversation,
-            prompt_version=params['prompt_version']
-        )
-
-        followup_questions = update_followups(followup_questions, is_multi_audience )
-
-
-
-        # Generate similarities/differences for multi-audience
-        similarities_differences = ""
-        similarities_differences_metrics = {}
-        if is_multi_audience:
-            similarities_differences, similarities_differences_metrics = loop.run_until_complete(
-                generate_similarities_differences(
-                    query=query,
-                    responses_list=formatted_responses,
-                    audiences_list=audiences_list
-                )
-            )
-            logging.info(f"Similarities/differences generation completed: {similarities_differences_metrics.get('comparison_success', False)}")
-
-        # Build new response output
-        output = _build_new_response_output(
-            responses=formatted_responses,
-            followup_questions=followup_questions,
-            row_key=params['row_key'],
-            chat_session_id=params['chat_session_id'],
-            similarities_differences=similarities_differences
-        )
-
-        # Prepare data for database update (using first audience for backward compatibility)
-        # For multi-audience, we store responses as JSON in the existing columns
-        db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_row_key']: r['reply'] for r in formatted_responses
-        })
-        db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
-        })
-        
-        # Combine LLM URLs and logs
-        all_llm_urls = [r['llm_url'] for r in formatted_responses if r['llm_url']]
-        combined_llm_url = ", ".join(set(all_llm_urls))
-        
-        # Build comprehensive LLM logs with detailed metrics for each audience
-        comprehensive_llm_logs = {
-            "type": "multi_audience" if is_multi_audience else "single_audience",
-            "audiences": {},
-            "followup_generation": json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs,
-            "similarities_differences": similarities_differences_metrics
-        }
-        
-        # Extract detailed metrics from each audience's response
-        for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
-            aud_id = audience['audience_id']
-            result = response_data.get("result", {})
-            
-            logging.info(f"Processing logs for audience {aud_id}")
-            logging.info(f"Response data keys: {list(response_data.keys())}")
-            logging.info(f"Result keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
-            
-            # Parse the detailed llm_logs from the individual audience response
-            llm_logs_str = result.get("llm_logs", "{}")
-            logging.info(f"LLM logs type for {aud_id}: {type(llm_logs_str)}")
-            if isinstance(llm_logs_str, str):
-                logging.info(f"LLM logs preview for {aud_id}: {llm_logs_str[:500]}...")
-            
-            try:
-                detailed_logs = json.loads(llm_logs_str) if isinstance(llm_logs_str, str) else llm_logs_str
-            except Exception as parse_error:
-                logging.error(f"Failed to parse detailed logs for {aud_id}: {parse_error}")
-                detailed_logs = {"error": f"Failed to parse detailed logs: {str(parse_error)}"}
-            
-            # Extract key metrics from detailed logs for easier access
-            main_response_metrics = detailed_logs.get("individual_metrics", [])
-            brand_guidelines_metrics = detailed_logs.get("brand_guidelines_metrics", {})
-            
-            logging.info(f"Brand guidelines metrics for {aud_id}: {brand_guidelines_metrics}")
-            logging.info(f"Individual metrics count for {aud_id}: {len(main_response_metrics)}")
-            
-            comprehensive_llm_logs["audiences"][aud_id] = {
-                "llm_url": result.get("aoai_endpoint", ""),
-                "error_message": response_data.get("error", ""),
-                "success": response_data.get("success", True),
-                "response_latency_seconds": detailed_logs.get("overall_latency_seconds", 0),
-                "llm_endpoints_used": detailed_logs.get("llm_endpoints_used", []),
-                "embed_endpoints_used": detailed_logs.get("embed_endpoints_used", []),
-                "iterations": detailed_logs.get("iterations", 1),
-                "iterations_completed": detailed_logs.get("iterations_completed", 1),
-                "total_retries": detailed_logs.get("total_retries", 0),
-                "status": detailed_logs.get("status", "unknown"),
-                "individual_metrics": main_response_metrics,  # Detailed per-iteration metrics
-                "brand_guidelines_metrics": brand_guidelines_metrics,  # Brand guidelines application metrics
-                "timestamp": detailed_logs.get("timestamp", ""),
-                "raw_logs_preview": str(detailed_logs)[:200] + "..." if detailed_logs else "No logs"
-            }
-
-        results = {
-            'reply_unformatted': db_reply_unformatted,
-            'reply_formatted': db_reply_formatted,
-            'retriever_type': retriever_type,
-            'mt_filename': '',  # Not used in new structure
-            'no_of_iterations': params['no_of_iterations'],
-            'aoai_endpoint': combined_llm_url,
-            'llm_logs': json.dumps(comprehensive_llm_logs),
-            'followup_questions': followup_questions,
-            'generated_title': generated_title,
-            'response_comparison': similarities_differences
-        }
-
-        update_final_response(params['row_key'], params['chat_session_id'],
-                            params['user_email'], results)
-
-        # Get audience names for email
-        audience_names = ";".join([aud['audience_selected'] for aud in audiences_list])
-        
-        email_thread = threading.Thread(
-            target=send_email,
-            args=(params['user_email'], params['user_name'], query, audience_names,
-                  starttime, endtime, db_reply_formatted, params['no_of_iterations'], 
-                  similarities_differences)
-        )
-        email_thread.start()
-
-        return func.HttpResponse(
-            body=json.dumps(output),
-            status_code=200,
-            mimetype="application/json"
-        )
-
-
-    except Exception as e:
-        logging.exception("Error in promptflow")
-
-        # Build error response in new format
-        error_responses = []
-        if 'audiences_list' in locals() and params.get('audiences_list'):
-            for audience in params['audiences_list']:
-                error_responses.append({
-                    "audience_row_key": audience.get('audience_row_key', ''),
-                    "audience_id": audience.get('audience_id', ''),
-                    "audience_selected": audience.get('audience_selected', ''),
-                    "reply": "<p class='bot-response-paragraph'>Please try again!</p>",
-                    "reply_unformatted": "Please try again!",
-                    "llm_url": "",
-                    "llm_error_message": str(e)
-                })
-        else:
-            # Fallback if params not available
-            error_responses.append({
-                "audience_row_key": "",
-                "audience_id": "",
-                "audience_selected": "",
-                "reply": "<p class='bot-response-paragraph'>Please try again!</p>",
-                "reply_unformatted": "Please try again!",
-                "llm_url": "",
-                "llm_error_message": str(e)
-            })
-
-        error_output = _build_new_response_output(
-            responses=error_responses,
-            followup_questions=[{"title": "", "Question": ""}] * 3,
-            row_key=params.get('row_key', '') if 'params' in locals() else '',
-            chat_session_id=params.get('chat_session_id', '') if 'params' in locals() else '',
-            similarities_differences=""
-        )
-
-        if 'params' in locals() and params.get('row_key'):
-            update_response_error(
-                "", 
-                json.dumps({"error": str(e)}), 
-                str(e), 
-                params['row_key']
-            )
-
-        return func.HttpResponse(
-            body=json.dumps(error_output),
-            status_code=500,
-            mimetype="application/json"
-        )
+    return func.HttpResponse(
+        body=json.dumps(filtered_output),
+        status_code=status_code,
+        mimetype="application/json"
+    )
 
 @app.function_name(name="generate_followup")
 @app.route(route="generate_followup", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
@@ -2462,21 +2062,9 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     total_tests = int(body.get("total_tests"))
     num_workers = int(body.get("num_workers"))
     custom_payload = body.get("base_payload")
-       
 
     # Choose payload
     base_payload = custom_payload or DEFAULT_PAYLOADS[environment]
-    if environment =='staging':
-        function_url = os.getenv("FUNCTION_URLS_STAGING")
-    elif environment=='prod':
-        function_url= os.getenv("FUNCTION_URLS_PROD")
-    else:
-        return func.HttpResponse(
-            f"Invalid environment '{environment}'. Must be 'staging' or 'prod'.",
-            status_code=400
-        )
-
-
 
     logging.info(
         f"Starting {total_tests} parallel tests on '{environment.upper()}' with {num_workers} workers..."
@@ -2488,25 +2076,33 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
         futures = [
-            executor.submit(run_test, i + 1, function_url, base_payload)
+            executor.submit(promptflow_local, i + 1, base_payload)
             for i in range(total_tests)
         ]
         for future in concurrent.futures.as_completed(futures):
-            res = future.result()
-            results.append(res)
-            if res["status"] == "SUCCESS":
-                success_count += 1
-            else:
-                failure_count += 1
+            res, _ = future.result()
+            keys_to_keep = ["test_num", "status","status_percentage","latency"]
+            filtered_res = dict(filter(lambda item: item[0] in keys_to_keep, res.items()))
+            results.append(filtered_res)
+            success_count += res["status_percentage"]
+            logging.info(f"Execution Status: {len(results)}/{total_tests} - ({round((len(results)/total_tests)*100,2)}%) completed; TestID: {res['test_num']}; Status : {res['status']}; Percentage : {res['status_percentage']}; Latency: {res['latency']}")
 
+    success_results = list(filter(lambda r : r["latency"] and all(i == 'success' for i in r['status']), results))
+    failure_results = list(filter(lambda r : r["latency"] and all(i == 'failure' for i in r['status']), results))
+    failure_exception_results = list(filter(lambda r : r["latency"] and all(i == 'Exception - failure' for i in r['status']), results))
+    partial_results = list(filter(lambda r : r["latency"] and (r["status_percentage"] > 0 and r["status_percentage"] < 1), results))
+    
+    failure_count = total_tests - success_count
     summary = {
         "environment": environment,
         "total_tests": total_tests,
         "successes": success_count,
         "failures": failure_count,
         "success_rate": round((success_count / total_tests) * 100, 1) if total_tests else 0,
-        "average_latency": round(sum(r["latency"] for r in results if r["latency"]) / success_count, 2)
-        if success_count else None,
+        "average_latency_for_success": round(sum(r["latency"] for r in success_results)/len(success_results), 2) if success_results else None,
+        "average_latency_for_partial": round(sum(r["latency"] for r in partial_results)/len(partial_results), 2) if partial_results else None,
+        "average_latency_for_failure": round(sum(r["latency"] for r in failure_results)/len(failure_results), 2) if failure_results else None,
+        "average_latency_for_failure_exceptions": round(sum(r["latency"] for r in failure_exception_results)/len(failure_exception_results), 2) if failure_exception_results else None,
         "results": results
     }
 

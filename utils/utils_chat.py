@@ -404,7 +404,7 @@ def get_persona_details(persona_row_key):
         metadata_string_column = getIfExists(curr_persona_entity, 'metadata_string', 'demographics')
         persona_odata_filter = getIfExists(curr_persona_entity, 'odata', None)
         audience_name = getIfExists(curr_persona_entity, 'audience_name_formatted', None)
-        audience_description_frontend = getIfExists(curr_persona_entity, 'Summary', "Not available")
+        audience_description_frontend = getIfExists(curr_persona_entity, 'Audience_Description', "Not available")
         audience_description_backend = get_backend_summary(curr_persona_entity=curr_persona_entity)
         
 
@@ -896,6 +896,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     total_output_tokens = sum(m.get('response_output_tokens', 0) for m in all_metrics)
     total_retries = sum(m.get('retry_count', 0) for m in all_metrics)
     all_successful = all(m.get('success', False) for m in all_metrics) if all_metrics else False
+    success_rate = round(sum([i['success'] for i in all_metrics])/len(all_metrics),2) if all_metrics else 0
 
     # Extract LLM endpoints used
     llm_endpoints_used = list(set(m.get('response_llm_used', 'unknown') for m in all_metrics))
@@ -903,7 +904,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     # Build comprehensive llm_error log (includes both success and failure info)
     llm_logs = {
-        "status": "success" if all_successful and not error_message else "partial_failure" if all_metrics else "failure",
+        "status": "success" if all_successful and not error_message else "failure" if success_rate == 0 else "partial_failure",
         "error_message": error_message,
         "overall_latency_seconds": overall_latency_seconds,
         "iterations": no_of_iterations,
@@ -939,7 +940,11 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
 
 def extract_and_validate_parameters(req):
-    activity = req.get_json().get("parameters", {})
+    try:
+        activity_req = req.get_json()
+        activity = activity_req.get("parameters", {})
+    except:
+        activity = req.get("parameters", {})
 
     required_fields = [
         "row_key", "query", "audiences_list",
@@ -1301,9 +1306,12 @@ async def run_multi_audience_queries(
             if isinstance(result, dict) and 'llm_logs' in result:
                 logs_preview = result['llm_logs'][:300] if isinstance(result['llm_logs'], str) else str(result['llm_logs'])[:300]
                 logging.info(f"LLM logs preview for {audience_selected}: {logs_preview}...")
-            
+                status = safe_parse_llm_logs(result['llm_logs'])['status']
+            else:
+                status = "failure"
+
             return {
-                "success": True,
+                "success": status,
                 "result": result,  # This should contain all the detailed metrics from run_marketingMessagesRAGSimple
                 "audience_row_key": audience_row_key,
                 "audience_id": audience_id,
@@ -1312,7 +1320,7 @@ async def run_multi_audience_queries(
         except Exception as e:
             logging.error(f"Error querying audience {audience.get('audience_selected')}: {e}")
             return {
-                "success": False,
+                "success": "failure",
                 "error": str(e),
                 "audience_row_key": audience.get('audience_row_key', ''),
                 "audience_id": audience.get('audience_id', ''),
@@ -1343,7 +1351,7 @@ async def run_multi_audience_queries(
             logging.error(error_msg)
             error_message += f"{error_msg}. "
             processed_results.append({
-                "success": False,
+                "success": "failure",
                 "error": str(result),
                 "audience_row_key": audiences_list[i].get('audience_row_key', ''),
                 "audience_id": audiences_list[i].get('audience_id', ''),
@@ -1359,8 +1367,10 @@ async def run_multi_audience_queries(
             })
         else:
             processed_results.append(result)
-            if not result.get("success"):
+            if result.get("success") == "failure":
                 error_message += f"Audience {i+1} query had errors. "
+            elif result.get("success") == "partial_failure":
+                error_message += f"Audience {i+1} query had partial errors. "
 
     logging.info(f"Multi-audience queries completed. Errors: {error_message or 'None'}")
     return processed_results, error_message
@@ -1595,10 +1605,12 @@ def format_multi_audience_responses(
             logging.warning(f"LLM logs parsing failed for audience {result_data.get('audience_selected', 'unknown')}: {llm_logs.get('error')}")
             if "raw_preview" in llm_logs:
                 logging.debug(f"Raw logs preview: {llm_logs['raw_preview']}")
+
+        status = result_data.get("success", "failure")
         
         # Extract error message if any
         llm_error_message = ""
-        if not result_data.get("success", True):
+        if status != "success":
             llm_error_message = result_data.get("error", "Unknown error")
         elif llm_logs.get("status") == "failure":
             llm_error_message = llm_logs.get("error_message", "LLM generation failed")
@@ -1613,7 +1625,8 @@ def format_multi_audience_responses(
             "reply": formatted,
             "reply_unformatted": unformatted,
             "llm_url": result.get("aoai_endpoint", ""),
-            "llm_error_message": llm_error_message
+            "llm_error_message": llm_error_message,
+            "status": status
         })
     
 
