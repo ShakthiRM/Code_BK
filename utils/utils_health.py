@@ -127,8 +127,13 @@ def run_all_health_checks(trigger="manual"):
                 maxTokens=100
             )
 
-            # Test LLM with simple completion
-            _ = llm.complete("Say 'OK' if you can read this.")
+            # Read test prompt from file
+            test_prompt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tests", "test_prompt.txt")
+            with open(test_prompt_path, 'r') as f:
+                test_prompt = f.read().strip()
+            
+            # Test LLM with prompt from test_prompt.txt
+            _ = llm.complete(test_prompt)
 
             latency = time.time() - start_time
             all_latencies.append(latency)
@@ -179,7 +184,7 @@ def run_all_health_checks(trigger="manual"):
             )
 
             # Test embedding
-            _ = embed_model.get_text_embedding("Health check test")
+            _ = embed_model.get_text_embedding(test_prompt)
 
             latency = time.time() - start_time
             all_latencies.append(latency)
@@ -265,6 +270,14 @@ def run_all_health_checks(trigger="manual"):
                 char_count = len(response_text)
                 endpoint = res_llm_response.get("aoai_endpoint", "")
                 
+                # Parse llm_logs to extract detailed latency breakdown
+                llm_logs_raw = res_llm_response.get("llm_logs", "{}")
+                llm_logs = {}
+                try:
+                    llm_logs = json.loads(llm_logs_raw) if isinstance(llm_logs_raw, str) else llm_logs_raw
+                except json.JSONDecodeError:
+                    logger.warning(f"[HEALTH CHECK] Run {run_idx + 1}: Could not parse llm_logs")
+                
                 logger.info(f"[HEALTH CHECK] Run {run_idx + 1}: {run_latency:.3f}s, {word_count} words, {char_count} chars")
                 
                 return {
@@ -273,6 +286,7 @@ def run_all_health_checks(trigger="manual"):
                     "word_count": word_count,
                     "char_count": char_count,
                     "endpoint": endpoint,
+                    "llm_logs": llm_logs,
                     "error": None
                 }
                 
@@ -285,10 +299,12 @@ def run_all_health_checks(trigger="manual"):
                     "word_count": 0,
                     "char_count": 0,
                     "endpoint": "",
+                    "llm_logs": {},
                     "error": str(run_error)
                 }
 
         # Run 5 promptflow tests in parallel using ThreadPoolExecutor
+        promptflow_all_llm_logs = []
         with ThreadPoolExecutor(max_workers=5) as executor:
             futures = {executor.submit(run_single_promptflow, i): i for i in range(5)}
             
@@ -301,6 +317,8 @@ def run_all_health_checks(trigger="manual"):
                     promptflow_char_counts.append(result["char_count"])
                     if result["endpoint"]:
                         promptflow_endpoint = result["endpoint"]
+                    if result.get("llm_logs"):
+                        promptflow_all_llm_logs.append(result["llm_logs"])
                 else:
                     if promptflow_error is None:  # Store first error
                         promptflow_error = result["error"]
@@ -318,6 +336,39 @@ def run_all_health_checks(trigger="manual"):
             avg_word_count = sum(promptflow_word_counts) / len(promptflow_word_counts) if promptflow_word_counts else 0
             avg_char_count = sum(promptflow_char_counts) / len(promptflow_char_counts) if promptflow_char_counts else 0
 
+            # Extract and aggregate latency breakdown from llm_logs
+            latency_breakdown = {}
+            if promptflow_all_llm_logs:
+                # Collect individual metrics and brand guidelines metrics
+                individual_metrics_list = []
+                brand_guidelines_list = []
+                
+                for log in promptflow_all_llm_logs:
+                    if log.get("individual_metrics"):
+                        individual_metrics_list.extend(log["individual_metrics"])
+                    if log.get("brand_guidelines_metrics"):
+                        brand_guidelines_list.append(log["brand_guidelines_metrics"])
+                
+                # Calculate average response generation latency
+                if individual_metrics_list:
+                    response_latencies = [m.get("response_latency_seconds", 0) for m in individual_metrics_list if m.get("success")]
+                    if response_latencies:
+                        latency_breakdown["response_generation_avg"] = round(sum(response_latencies) / len(response_latencies), 3)
+                
+                # Calculate average brand guidelines latency
+                if brand_guidelines_list:
+                    bg_latencies = [bg.get("brand_guidelines_latency_seconds", 0) for bg in brand_guidelines_list if bg.get("brand_guidelines_success")]
+                    if bg_latencies:
+                        latency_breakdown["brand_guidelines_avg"] = round(sum(bg_latencies) / len(bg_latencies), 3)
+
+            # Build detailed description with latency breakdown
+            details_parts = [f"Avg: {avg_word_count:.0f} words ({avg_char_count:.0f} chars)"]
+            details_parts.append(f"Min: {min_latency:.3f}s, Max: {max_latency:.3f}s, Avg: {avg_latency:.3f}s")
+            
+            if latency_breakdown:
+                breakdown_str = ", ".join([f"{k.replace('_', ' ').title()}: {v}s" for k, v in latency_breakdown.items()])
+                details_parts.append(f"Breakdown: {breakdown_str}")
+
             if promptflow_status == "healthy":
                 health_results["checks"].append({
                     "category": "promptflow",
@@ -328,12 +379,19 @@ def run_all_health_checks(trigger="manual"):
                     "max_latency": max_latency,
                     "num_runs": 5,
                     "endpoint": promptflow_endpoint,
-                    "details": f"Avg: {avg_word_count:.0f} words ({avg_char_count:.0f} chars), Min: {min_latency:.3f}s, Max: {max_latency:.3f}s, Avg: {avg_latency:.3f}s",
-                    "is_slow": is_slow
+                    "details": " | ".join(details_parts),
+                    "is_slow": is_slow,
+                    "latency_breakdown": latency_breakdown
                 })
                 logger.info(f"[HEALTH CHECK] OK Promptflow: OK (Avg: {avg_latency:.3f}s, Min: {min_latency:.3f}s, Max: {max_latency:.3f}s)")
                 health_results["summary"]["passed"] += 1
             else:
+                # For unhealthy status, show breakdown in error details
+                error_details = promptflow_error
+                if latency_breakdown:
+                    breakdown_str = ", ".join([f"{k.replace('_', ' ').title()}: {v}s" for k, v in latency_breakdown.items()])
+                    error_details = f"{promptflow_error} | Latency Breakdown: {breakdown_str}"
+                
                 health_results["checks"].append({
                     "category": "promptflow",
                     "instance": "End-to-End promptflow Pipeline",
@@ -344,8 +402,9 @@ def run_all_health_checks(trigger="manual"):
                     "num_runs": 5,
                     "endpoint": promptflow_endpoint,
                     "details": "",
-                    "error": promptflow_error,
-                    "is_slow": False
+                    "error": error_details,
+                    "is_slow": False,
+                    "latency_breakdown": latency_breakdown
                 })
                 logger.error(f"[HEALTH CHECK] FAIL Promptflow FAILED: {promptflow_error}")
                 health_results["overall_status"] = "unhealthy"
@@ -444,6 +503,11 @@ def run_all_health_checks(trigger="manual"):
     # Calculate average latency
     if all_latencies:
         health_results["summary"]["avg_latency"] = sum(all_latencies) / len(all_latencies)
+
+    # Check if any check is slow (but still healthy)
+    has_slow_checks = any(check.get("is_slow", False) for check in health_results["checks"])
+    if health_results["overall_status"] == "healthy" and has_slow_checks:
+        health_results["overall_status"] = "slow"
 
     # Send email report
     if HEALTH_CHECK_EMAIL_RECIPIENTS:

@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from jinja2 import Environment, FileSystemLoader
 from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
-from utils.utils_db import get_impact_tracker_tasks
+from utils.utils_db import get_impact_tracker_tasks, db_schema
 
 # Get Azure credential identifier from environment
 AZURE_CREDENTIAL_IDENTIFIER = int(os.getenv("azure_credential_identifier", 1))
@@ -301,10 +301,21 @@ def send_health_check_email(recipients, health_results):
         now_pst = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
         timestamp_short_pst = now_pst.strftime("%Y-%m-%d %H:%M PST")
         
-        # Add status icon
-        status_icon = "✅" if health_results.get("overall_status") == "healthy" else "❌"
+        # Add status icon based on overall status
+        overall_status = health_results.get("overall_status")
+        if overall_status == "healthy":
+            status_icon = "✅"
+        elif overall_status == "slow":
+            status_icon = "⚠️"
+        else:
+            status_icon = "❌"
 
-        subject = f"{status_icon} [Health Check] Critical Functions - {status_text} - {timestamp_short_pst}"
+        # Add db_schema to subject if it exists and is not empty
+        schema_prefix = ""
+        if db_schema and db_schema.strip():
+            schema_prefix = f"[{db_schema}] "
+
+        subject = f"{status_icon} {schema_prefix}[Health Check] Critical Functions - {status_text} - {timestamp_short_pst}"
 
         # Prepare recipients list
         recipient_list = [{"address": email} for email in recipients]

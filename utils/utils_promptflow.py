@@ -284,10 +284,10 @@ def promptflow_local(test_num:int, req):
         # Prepare data for database update (using first audience for backward compatibility)
         # For multi-audience, we store responses as JSON in the existing columns
         db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_row_key']: r['reply'] for r in formatted_responses
+            r['audience_selected']: r['reply'] for r in formatted_responses
         })
         db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
+            r['audience_selected']: r['reply_unformatted'] for r in formatted_responses
         })
         
         # Combine LLM URLs and logs
@@ -304,33 +304,34 @@ def promptflow_local(test_num:int, req):
         
         # Extract detailed metrics from each audience's response
         for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
-            aud_id = audience['audience_id']
+            #aud_id = audience['audience_id']
+            aud_name = audience['audience_selected']
             result = response_data.get("result", {})
             
-            logging.info(f"Processing logs for audience {aud_id}")
+            logging.info(f"Processing logs for audience {aud_name}")
             logging.info(f"Response data keys: {list(response_data.keys())}")
             logging.info(f"Result keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
             
             # Parse the detailed llm_logs from the individual audience response
             llm_logs_str = result.get("llm_logs", "{}")
-            logging.info(f"LLM logs type for {aud_id}: {type(llm_logs_str)}")
+            logging.info(f"LLM logs type for {aud_name}: {type(llm_logs_str)}")
             if isinstance(llm_logs_str, str):
-                logging.info(f"LLM logs preview for {aud_id}: {llm_logs_str[:500]}...")
+                logging.info(f"LLM logs preview for {aud_name}: {llm_logs_str[:500]}...")
             
             try:
                 detailed_logs = json.loads(llm_logs_str) if isinstance(llm_logs_str, str) else llm_logs_str
             except Exception as parse_error:
-                logging.error(f"Failed to parse detailed logs for {aud_id}: {parse_error}")
+                logging.error(f"Failed to parse detailed logs for {aud_name}: {parse_error}")
                 detailed_logs = {"error": f"Failed to parse detailed logs: {str(parse_error)}"}
             
             # Extract key metrics from detailed logs for easier access
             main_response_metrics = detailed_logs.get("individual_metrics", [])
             brand_guidelines_metrics = detailed_logs.get("brand_guidelines_metrics", {})
             
-            logging.info(f"Brand guidelines metrics for {aud_id}: {brand_guidelines_metrics}")
-            logging.info(f"Individual metrics count for {aud_id}: {len(main_response_metrics)}")
+            logging.info(f"Brand guidelines metrics for {aud_name}: {brand_guidelines_metrics}")
+            logging.info(f"Individual metrics count for {aud_name}: {len(main_response_metrics)}")
             
-            comprehensive_llm_logs["audiences"][aud_id] = {
+            comprehensive_llm_logs["audiences"][aud_name] = {
                 "llm_url": result.get("aoai_endpoint", ""),
                 "error_message": response_data.get("error", ""),
                 "success": response_data.get("success", True),

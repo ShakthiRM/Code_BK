@@ -34,7 +34,7 @@ AzOAImodels_maxTokens = {
 
 
 model_selected = os.getenv("gpt_model", "gpt-4.1")
-topK=os.getenv("topK", 5)
+topK= int(os.getenv("topK", 5))
 
 def get_llm_instance(selected_instance=0, maxTokens=None, timeout=360):
 

@@ -90,10 +90,10 @@ EXPECTED_FOLLOWUP_CRITERIA = {
 # Health check email configuration
 HEALTH_CHECK_EMAIL_RECIPIENTS = [
     "v-senallappa@microsoft.com",  
-    # "v-sabirami@microsoft.com",
-    # "v-kmosha@microsoft.com",
-    # "v-jshubham@microsoft.com",
-    # "v-sanjuyadav@microsoft.com"
+    "v-sabirami@microsoft.com",
+    "v-kmosha@microsoft.com",
+    "v-jshubham@microsoft.com",
+    "v-sanjuyadav@microsoft.com"
 ]
 
 # Performance thresholds (in seconds)
