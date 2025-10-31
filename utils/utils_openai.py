@@ -9,6 +9,8 @@ import os
 # Initialize Azure OpenAI Service client with Entra ID authentication
 from llama_index.llms.azure_openai import AzureOpenAI
 from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding
+from openai import AzureOpenAI as NativeAzureOpenAI
+from pydantic import BaseModel
 
 max_history_length = 5000
 
@@ -75,5 +77,91 @@ def get_llm_instance(selected_instance=0, maxTokens=None, timeout=360):
     )
 
     return llm, embed_model, aoai_endpoint, aoai_embed_endpoint
+
+
+def get_structured_llm_client(selected_instance=0):
+    
+    if selected_instance == 0:
+        curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0]
+    else:
+        curr_AzOAI_details = AzOAImodels[model_selected][selected_instance]
+    
+    curr_AzOAI_model = curr_AzOAI_details['conn']
+    aoai_endpoint = curr_AzOAI_model["api_base"]
+    aoai_api_version = curr_AzOAI_model["api_version"]
+    deployment_name = curr_AzOAI_details['deployment']
+    
+    # Create native Azure OpenAI client with managed identity
+    client = NativeAzureOpenAI(
+        azure_endpoint=aoai_endpoint,
+        api_version=aoai_api_version,
+        azure_ad_token_provider=token_provider
+    )
+    
+    return client, deployment_name, aoai_endpoint
+
+
+def call_structured_llm(
+    prompt: str,
+    response_model: BaseModel,
+    system_message: str = "You are a helpful AI assistant.",
+    temperature: float = 0.1,
+    max_tokens: int = 4000,
+    selected_instance: int = 0
+):
+    
+    import logging
+    
+    try:
+        client, deployment_name, endpoint = get_structured_llm_client(selected_instance)
+        
+        logging.info(f"Calling structured LLM at {endpoint} with deployment {deployment_name}")
+        
+        completion = client.beta.chat.completions.parse(
+            model=deployment_name,
+            messages=[
+                {"role": "system", "content": system_message},
+                {"role": "user", "content": prompt}
+            ],
+            response_format=response_model,
+            temperature=temperature,
+            #max_tokens=max_tokens
+        )
+        
+        parsed_response = completion.choices[0].message.parsed
+        
+        usage_stats = {
+            "endpoint": endpoint,
+            "deployment": deployment_name,
+            "prompt_tokens": completion.usage.prompt_tokens if completion.usage else 0,
+            "completion_tokens": completion.usage.completion_tokens if completion.usage else 0,
+            "total_tokens": completion.usage.total_tokens if completion.usage else 0,
+            "success": True,
+            "error": None
+        }
+        
+        logging.info(f"Structured LLM call successful. Tokens used: {usage_stats['total_tokens']}")
+        
+        return parsed_response, usage_stats
+        
+    except Exception as e:
+        error_msg = f"Structured LLM call failed: {str(e)}"
+        logging.error(error_msg)
+        logging.exception(e)
+        
+        # Return error stats with None response
+        error_stats = {
+            "endpoint": endpoint if 'endpoint' in locals() else "unknown",
+            "deployment": deployment_name if 'deployment_name' in locals() else "unknown",
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "success": False,
+            "error": str(e)
+        }
+        
+        # Re-raise the exception so caller can handle it
+        raise Exception(f"Structured LLM API call failed: {str(e)}") from e
+
 
 

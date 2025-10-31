@@ -31,10 +31,11 @@ from utils.utils_email import send_email, process_impact_tracker_emails
 from utils.utils_blob import blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
-        format_conversation,  run_marketingMessagesRAGSimple,
-        format_reply, replace_format_reply, generate_followup_questions,
+        format_conversation,  
+        generate_followup_questions, generate_followup_questions_unified,
         is_multi_audience_request, run_multi_audience_queries,
-        format_multi_audience_responses, generate_similarities_differences
+        format_multi_audience_responses, generate_similarities_differences,update_followups,unified_message_prompt,
+        generate_unified_message, get_persona_details, format_reply, replace_format_reply
     )
 
 from utils.utils_testing import *
@@ -763,7 +764,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         # Check if this is a multi-audience request
         audiences_list = params['audiences_list']
         is_multi_audience = is_multi_audience_request(params)
+        is_unified_message = params.get('is_unified_message', 0)  # Default 0 (not unified)
         logging.info(f"Multi-audience request: {is_multi_audience}, audiences count: {len(audiences_list)}")
+        logging.info(f"Unified message mode: {is_unified_message}")
 
         chat_history = build_chat_history(
             params['chat_session_id'],
@@ -775,13 +778,10 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
         logging.info(f"Chat history: {chat_history}")
         res_format_conversation,trimmed_conversation = format_conversation(history=chat_history)
-
+     
         starttime = datetime.now(timezone.utc)
 
         insert_initial_response(params['task_type'], params, trimmed_conversation)
-
-        # Run queries for all audiences (single or multi)
-        logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
 
         # Create new event loop for this thread if needed
         try:
@@ -791,6 +791,155 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
         except RuntimeError:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
+
+        # ============================================================================
+        # UNIFIED MESSAGE GENERATION (NEW FUNCTIONALITY)
+        # ============================================================================
+        if (is_unified_message == 1 or params['query']==unified_message_prompt[0]['Question']) and is_multi_audience:
+            # User requested unified message generation (is_unified_message=1 from frontend)
+            logging.info("=" * 80)
+            logging.info("UNIFIED MESSAGE GENERATION WORKFLOW")
+            logging.info("=" * 80)
+            
+            try:
+                # Extract previous response from chat history
+                # Search from the end to find the most recent response with 'outputs'
+                previous_response = None
+                for item in reversed(chat_history):
+                    if 'outputs' in item:
+                        previous_response = item['outputs']
+                        break
+                
+                if not previous_response:
+                    raise ValueError("No previous response found in chat history")
+                
+                # Get audience details
+                audience_1_key = params['audiences_list'][0]['audience_row_key']
+                audience_2_key = params['audiences_list'][1]['audience_row_key']
+                audience_1_name = params['audiences_list'][0]['audience_selected']
+                audience_2_name = params['audiences_list'][1]['audience_selected']
+                
+                # Parse multi-audience response
+                try:
+                    response_json = json.loads(previous_response['reply'])
+                    audience_1_response = response_json[audience_1_key]
+                    audience_2_response = response_json[audience_2_key]
+                except Exception as e:
+                    logging.warning("Error parsing previous response for unified message")
+                    audience_1_response = previous_response['reply']
+                    audience_2_response = previous_response['reply']
+                
+                logging.info(f"Creating unified message for: {audience_1_name} and {audience_2_name}")
+                
+                # Get audience descriptions
+                _, _, _, _, _, audience_1_description_frontend, _ = get_persona_details(audience_1_key)
+                _, _, _, _, _, audience_2_description_frontend, _ = get_persona_details(audience_2_key)
+                
+                # Generate unified message using async function
+                loop = asyncio.get_event_loop()
+                unified_response, unified_metrics = loop.run_until_complete(
+                    generate_unified_message(
+                        query=query,
+                        audience_1_key=audience_1_key,
+                        audience_2_key=audience_2_key,
+                        audience_1_name=audience_1_name,
+                        audience_2_name=audience_2_name,
+                        audience_1_response=audience_1_response,
+                        audience_2_response=audience_2_response,
+                        audience_1_description_frontend=audience_1_description_frontend,
+                        audience_2_description_frontend=audience_2_description_frontend,
+                        prompt_version=params['prompt_version']
+                    )
+                )
+                
+                # Format the unified response
+                formatted_unified = replace_format_reply(format_reply(unified_response))
+                
+                # Create response in single-audience format (since we're returning one unified response)
+                # Use semicolon separator for audience_row_key and audience_selected
+                unified_audience_row_key = f"{audience_1_key};{audience_2_key}"
+                unified_audience_selected = f"{audience_1_name};{audience_2_name}"
+                
+                formatted_responses = [{
+                    "audience_row_key": unified_audience_row_key,
+                    "audience_id": "unified",
+                    "audience_selected": unified_audience_selected,
+                    "reply": formatted_unified,
+                    "reply_unformatted": unified_response,
+                    "llm_url": unified_metrics.get("unified_message_llm_used", ""),
+                    "llm_error_message": unified_metrics.get("unified_message_error", "")
+                }]
+                
+                logging.info(f"Unified response created successfully")
+                logging.info(f"Unified audience_row_key: {unified_audience_row_key}")
+                logging.info(f"Unified audience_selected: {unified_audience_selected}")
+                
+                # Generate follow-ups for the unified response using simplified LLM call
+                generated_title, followup_questions, followup_llm_logs = generate_followup_questions_unified(
+                    query=params['query'],
+                    unified_response=unified_response,
+                    task_type=params['task_type'],
+                    unified_audience_names=unified_audience_selected
+                )
+                
+                
+                # Build output (no similarities/differences for unified message)
+                output = _build_new_response_output(
+                    responses=formatted_responses,
+                    followup_questions=followup_questions,
+                    row_key=params['row_key'],
+                    chat_session_id=params['chat_session_id'],
+                    similarities_differences=""
+                )
+                
+                # Prepare DB update
+                results = {
+                    'reply_unformatted': unified_response,
+                    'reply_formatted': formatted_unified,
+                    'retriever_type': 'UnifiedMessage',
+                    'mt_filename': '',
+                    'no_of_iterations': 1,
+                    'aoai_endpoint': unified_metrics.get("unified_message_llm_used", ""),
+                    'llm_logs': json.dumps(unified_metrics),
+                    'followup_questions': followup_questions,
+                    'generated_title': generated_title,
+                    'response_comparison': ""
+                }
+                
+                update_final_response(params['row_key'], params['chat_session_id'],
+                                    params['user_email'], results)
+                
+                endtime = datetime.now(timezone.utc)
+                
+                # Send email
+                email_thread = threading.Thread(
+                    target=send_email,
+                    args=(params['user_email'], params['user_name'], params['query'], 
+                          unified_audience_selected,
+                          starttime, endtime, formatted_unified, 1, "")
+                )
+                email_thread.start()
+                
+                logging.info("=" * 80)
+                logging.info("UNIFIED MESSAGE GENERATION COMPLETED SUCCESSFULLY")
+                logging.info("=" * 80)
+                
+                return func.HttpResponse(
+                    body=json.dumps(output),
+                    status_code=200,
+                    mimetype="application/json"
+                )
+                
+            except Exception as unified_error:
+                logging.exception(f"Error in unified message generation: {unified_error}")
+                # Fall through to normal processing if unified message fails
+                logging.warning("Falling back to normal multi-audience processing")
+        
+     
+        # Run queries for all audiences (single or multi)
+        logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
+
+        
 
         # Run queries in parallel (works for both single and multi-audience)
         processed_results, error_message = loop.run_until_complete(
@@ -827,10 +976,9 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
             prompt_version=params['prompt_version']
         )
 
-        if is_multi_audience:
-            default_static_prompt= {'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}
-            static_prompt = os.getenv("FOLLOWUP_STATIC_PROMPT_MULTI_AUDIENCE",default_static_prompt)
-            followup_questions.append(static_prompt)
+        followup_questions = update_followups(followup_questions, is_multi_audience )
+
+
 
         # Generate similarities/differences for multi-audience
         similarities_differences = ""

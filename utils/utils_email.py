@@ -143,7 +143,9 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 'timestamp': now_pacific_str
             }
 
-            subject = f"AI Messaging Assistant - Multi-Audience Response - {now_pacific_str}"
+            # Format audience names for subject line
+            audience_list = ", ".join(audience_selected.split(";"))
+            subject = f"AI Messaging Assistant - {audience_list} - {now_pacific_str}"
         else:
             # Use single-audience email template
             template = jinja_env.get_template('response_email.jinja')

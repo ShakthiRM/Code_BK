@@ -33,20 +33,37 @@ Analyze and provide:
 - Be concise and specific
 - Help the user understand the audience personas, not the writing techniques
 
-**Output Format:** Return your response as a JSON object with this exact structure:
-```json
+3. **Combined Summary**: Create a unified table that presents the results from BOTH audiences side-by-side for easy comparison.
+   - For ranking/rating tasks: Create a table with columns: Item (headline/tagline/CTA/etc.) | {{ audience1_name }} Rank | {{ audience2_name }} Rank
+   - For creation/generation tasks: Create a table with columns: Rank | {{ audience1_name }} Item | {{ audience2_name }} Item
+   - Include ONLY the item names and rankings. Do NOT include rationale, reasoning, or commentary columns.
+   - Include all items from both audience responses in the comparison.
+   - Do NOT add any summary, conclusion, or additional text below the table.
+   - Format as clean HTML (use <table>, <tr>, <th>, <td> tags with inline styles for proper email rendering).
+   - Use a header row to clearly label the columns.
+   - This should be a direct, minimal comparison showing only the core deliverables side-by-side.
+
+**Output Format:** 
+
+CRITICAL: Return ONLY a raw JSON object. Do NOT wrap it in markdown code blocks (```json or ```). Do NOT include any text before or after the JSON.
+
+Your response must be a valid JSON object with this exact structure:
 {
   "similarities": [
     "First similarity about shared audience values or priorities",
-    "Second similarity about common themes or benefits",
-    ...
+    "Second similarity about common themes or benefits"
   ],
   "differences": [
     "First difference highlighting unique audience priorities or needs",
-    "Second difference showing contrasting values or focus areas",
-    ...
-  ]
+    "Second difference showing contrasting values or focus areas"
+  ],
+  "combined_summary": "<div>HTML formatted table comparing top 5 results for both audiences side-by-side</div>"
 }
-```
 
-Return ONLY the JSON object, no additional text or markdown formatting.
+IMPORTANT: 
+- Start your response directly with the opening brace {
+- End your response with the closing brace }
+- Properly escape all quotes inside string values using \"
+- Ensure all strings are properly terminated
+- Do NOT use markdown code blocks or backticks
+- Return ONLY valid JSON, nothing else

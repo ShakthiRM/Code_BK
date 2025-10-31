@@ -7,8 +7,9 @@ import time
 import asyncio
 import nest_asyncio
 from datetime import datetime
-from typing import Dict, Any, List, Tuple
+from typing import Dict, Any, List, Tuple, Optional
 
+from pydantic import BaseModel, Field
 from jinja2 import Environment, FileSystemLoader
 import tiktoken
 import markdown
@@ -23,7 +24,7 @@ from utils.utils_blob import download_blob, blob_service_client
 from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
-from utils.utils_openai import get_llm_instance,AzOAImodels_maxTokens,model_selected,max_history_length
+from utils.utils_openai import get_llm_instance, AzOAImodels_maxTokens, model_selected, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
 credential = DefaultAzureCredential()
@@ -39,6 +40,33 @@ need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 
 
 jinja_env = Environment(loader=FileSystemLoader('templates'))
+default_static_prompt= "{'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}"
+unified_message_prompt=json.loads(os.getenv("FOLLOWUP_STATIC_PROMPT_MULTI_AUDIENCE",default_static_prompt).replace("'",'"')),
+
+def update_followups(followup_questions, is_multi_audience):
+
+    final_follow_ups = followup_questions
+    
+    if is_multi_audience:
+        final_follow_ups = [unified_message_prompt[0]]+ followup_questions
+
+    return final_follow_ups
+
+# Pydantic models for structured output
+class SimilaritiesDifferencesResponse(BaseModel):
+    """Structured response for similarities and differences analysis between two audience responses."""
+    
+    similarities: List[str] = Field(
+        description="List of key similarities between the two audience responses (max 5 items)",
+        max_length=5
+    )
+    differences: List[str] = Field(
+        description="List of key differences between the two audience responses (max 5 items)",
+        max_length=5
+    )
+    combined_summary: str = Field(
+        description="HTML formatted table comparing top 5 results for both audiences side-by-side"
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +162,7 @@ def generate_prompt_title_llm(query: str, response_text: str, model_selected: st
     title_prompt = f"""
     Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic.
 
-    CUser query: "{query}"
+    User query: "{query}"
     Assistant response: "{response_text}"
     
     Only return the title. Do not include quotation marks, prefixes, or formatting.
@@ -258,7 +286,7 @@ def format_conversation(history: list) -> str:
                     "message": history_item["outputs"]["reply"]
                 })
         except Exception as e:
-            logging.error(f"Error parsing history input: {e}")
+            logging.warning(f"unable to parse history input: {e}")
             pass
 
         try:
@@ -267,7 +295,7 @@ def format_conversation(history: list) -> str:
                 "message": history_item["outputs"]["reply"]
             })
         except Exception as e:
-            logging.error(f"Error parsing history output: {e}")
+            logging.warning(f"unable to parse history output: {e}")
             pass
 
     for turn in reversed(conversation_history):
@@ -314,8 +342,12 @@ def format_reply(reply: str) -> str:
     return reply
 
 
-def replace_format_reply(text: str):
-    output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
+    
+    if markdown_formatting: 
+        output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+    else:
+        output = text
 
     output = output.replace('<table>', '<table class="bot-response-table">') \
         .replace('<tr>', '<tr class="bot-response-row">') \
@@ -365,7 +397,30 @@ def get_persona_details(persona_row_key):
     result = get_table_entities(query, [persona_row_key])
 
     if result:
-        return result[0]
+        curr_persona_entity = result[0]   
+    
+        # Extract persona configuration
+        index_name = curr_persona_entity['index']
+        metadata_string_column = getIfExists(curr_persona_entity, 'metadata_string', 'demographics')
+        persona_odata_filter = getIfExists(curr_persona_entity, 'odata', None)
+        audience_name = getIfExists(curr_persona_entity, 'audience_name_formatted', None)
+        audience_description_frontend = getIfExists(curr_persona_entity, 'Summary', "Not available")
+        audience_description_backend = get_backend_summary(curr_persona_entity=curr_persona_entity)
+        
+
+        logging.info("=" * 60)    
+        logging.info("PERSONA CONFIGURATION DETAILS")
+        logging.info("=" * 60)
+        logging.info(f"Persona Name: {audience_name}")
+        logging.info(f"Index Name: {index_name}")
+        logging.info(f"Metadata String Column: {metadata_string_column}")
+        logging.info(f"Frontend Description: {audience_description_frontend[:100]}...")
+        logging.info(f"Backend Description: {audience_description_backend[:100]}...")
+        logging.info(f"OData Filter: {persona_odata_filter}")        
+        logging.info("=" * 60)
+
+
+        return curr_persona_entity,index_name,  metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend
     else:
         raise ValueError(f"Persona with RowKey {persona_row_key} not found.")
 
@@ -431,10 +486,6 @@ def marketingMessageRetriever(vector_store_index_curr, qa_prompt, topK, output_c
 
     return query_engine
 
-
-# ============================================================================
-# REFACTORED HELPER FUNCTIONS FOR LLM QUERY EXECUTION
-# ============================================================================
 
 def _collect_llm_metrics(
     start_time: float,
@@ -717,6 +768,15 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
         return response_text, metrics
 
 
+
+def replace_em_dashes(text, replacement=', '):
+    """Replace em dashes and similar characters with specified replacement"""
+    # # Matches em dash, en dash, and double hyphens with optional surrounding spaces
+    # pattern = r'\s*[—–]\s*|\s*--\s*'
+    # return re.sub(pattern, replacement, text)
+
+    return text.replace("—", replacement)
+
 def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response") -> dict:
 
     from utils.utils_openai import topK
@@ -729,32 +789,16 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     all_metrics = []
     overall_start_time = time.time()
 
+    logging.info(f"Task: {task}")
+    logging.info(f"Vector Store TopK: {topK}")
+
     # Apply nest_asyncio to handle nested event loops (Azure Functions environment)
     nest_asyncio.apply()
 
-    curr_persona_entity = get_persona_details(audience_row_key)
 
-    # Extract persona configuration
-    index_name = curr_persona_entity['index']
-    metadata_string_column = getIfExists(curr_persona_entity, 'metadata_string', 'demographics')
-    persona_odata_filter = getIfExists(curr_persona_entity, 'odata', None)
-    audience_name = getIfExists(curr_persona_entity, 'audience_name_formatted', None)
-    audience_description_frontend = getIfExists(curr_persona_entity, 'Summary', "Not available")
-    audience_description_backend = get_backend_summary(curr_persona_entity=curr_persona_entity)
-    
+    curr_persona_entity,index_name,  metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(audience_row_key)
 
-    logging.info("=" * 60)    
-    logging.info("PERSONA CONFIGURATION DETAILS")
-    logging.info("=" * 60)
-    logging.info(f"Task: {task}")
-    logging.info(f"Persona Name: {audience_name}")
-    logging.info(f"Index Name: {index_name}")
-    logging.info(f"Metadata String Column: {metadata_string_column}")
-    logging.info(f"Frontend Description: {audience_description_frontend[:100]}...")
-    logging.info(f"Backend Description: {audience_description_backend[:100]}...")
-    logging.info(f"OData Filter: {persona_odata_filter}")
-    logging.info(f"Vector Store TopK: {topK}")
-    logging.info("=" * 60)
+
 
     try:
         if task=="follow_up":
@@ -767,9 +811,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
                 audience_description_frontend=audience_description_frontend,
                 audience_description_backend=audience_description_backend,
                 prompt_version=prompt_version
-            )
-
-             
+            )            
 
       
         try:
@@ -836,10 +878,12 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     # Apply brand guidelines to the response (skip for follow-up task)
     brand_guidelines_metrics = {}
-    
-    if need_brand_guidelines==1:
+
+    if need_brand_guidelines==1 and task!="follow_up":
         logging.info("Applying brand guidelines to response...")
         reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
+        reply_with_citations = replace_em_dashes(reply_with_citations)
+
     else:
         logging.info("!!Skipping brand guidelines evaluation!!")
 
@@ -939,7 +983,8 @@ def extract_and_validate_parameters(req):
         'model_selected': activity.get("model_selected", model_selected),
         'rag_index': activity.get("rag_index", "97"),
         'question_type': activity.get("question_type", "Non-Iterative"),
-        'questionType_reason': activity.get("questionType_reason", "Default Routing")
+        'questionType_reason': activity.get("questionType_reason", "Default Routing"),
+        'is_unified_message':activity.get("is_unified_message", 0)
     }
 
     return params
@@ -1004,6 +1049,114 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
     generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audiences_list)
 
     return generated_title, followup_questions, res_followup["llm_logs"]
+
+
+def generate_followup_questions_unified(query, unified_response, task_type, unified_audience_names):
+    """
+    Generate follow-up questions for unified messages using direct LLM call (no RAG).
+    
+    Args:
+        query: Original user question
+        unified_response: The unified message response text (unformatted)
+        task_type: Type of task (e.g., "Blog Review & Refine")
+        unified_audience_names: String with both audience names (e.g., "Developers;BDM")
+    
+    Returns:
+        Tuple of (generated_title, followup_questions, llm_logs)
+    """
+    start_time = time.time()
+    logging.info("Generating follow-up questions for unified message (direct LLM call)")
+    
+    try:
+        # Load unified follow-up template
+        template = jinja_env.get_template('followup_unified_prompt.jinja')
+        
+        followup_prompt = template.render(
+            query=query,
+            response_unformatted=unified_response,
+            task_type=task_type
+        )
+        
+        # Get LLM instance
+        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=2000)
+        
+        # Calculate input tokens
+        input_tokens = num_tokens_from_string(followup_prompt)
+        
+        logging.info(f"Calling LLM for unified follow-up generation (input tokens: {input_tokens})")
+        
+        # Make direct LLM call
+        response = llm.complete(followup_prompt)
+        followup_response_str = str(response.text).strip()
+        
+        # Calculate metrics
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        output_tokens = num_tokens_from_string(followup_response_str)
+        
+        llm_logs = {
+            "status": "success",
+            "unified_followup_generated": True,
+            "unified_followup_latency_seconds": latency,
+            "unified_followup_llm_used": aoai_endpoint,
+            "unified_followup_input_tokens": input_tokens,
+            "unified_followup_output_tokens": output_tokens,
+            "unified_followup_success": True,
+            "unified_followup_error": "",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        logging.info(f"GPT unified follow-up response:\n{followup_response_str}")
+        logging.info(f"Follow-up generation completed in {latency}s")
+        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
+        
+        # Parse the response - use audience names for context
+        audience_list_for_parsing = [{"audience_selected": unified_audience_names}]
+        generated_title, followup_questions = parse_followup_response(
+            followup_response_str, 
+            task_type, 
+            audience_list_for_parsing
+        )
+        
+        return generated_title, followup_questions, json.dumps(llm_logs)
+        
+    except Exception as e:
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        
+        error_msg = f"Unified follow-up generation failed: {str(e)}"
+        logging.error(error_msg)
+        
+        llm_logs = {
+            "status": "failure",
+            "unified_followup_generated": False,
+            "unified_followup_latency_seconds": latency,
+            "unified_followup_llm_used": "error",
+            "unified_followup_input_tokens": 0,
+            "unified_followup_output_tokens": 0,
+            "unified_followup_success": False,
+            "unified_followup_error": error_msg,
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        # Return fallback follow-ups
+        fallback_title = f"{task_type} - Unified Message"
+        fallback_questions = [
+            {
+                "title": "Refine Unified Message",
+                "Question": "How can we improve the unified message to better address both audiences?"
+            },
+            {
+                "title": "Expand Key Points",
+                "Question": "What additional details would strengthen the unified message?"
+            },
+            {
+                "title": "Adjust Tone",
+                "Question": "Should we adjust the tone to better balance technical and business perspectives?"
+            }
+        ]
+        
+        return fallback_title, fallback_questions, json.dumps(llm_logs)
 
 
 def parse_followup_response(response_text, task_type, audiences_list):
@@ -1266,51 +1419,61 @@ async def generate_similarities_differences(
             audience2_name=audience2_name
         )
         
-        # Get LLM instance
-        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=1000, timeout=60)
-        metrics["comparison_llm_used"] = aoai_endpoint
-        
         # Calculate input tokens
         input_tokens = num_tokens_from_string(comparison_prompt)
         metrics["comparison_input_tokens"] = input_tokens
         
-        # Generate comparison
-        response = llm.complete(comparison_prompt)
-        comparison_content = str(response.text).strip()
-        
-        # Calculate output tokens
-        output_tokens = num_tokens_from_string(comparison_content)
-        metrics["comparison_output_tokens"] = output_tokens
-        
-        # Parse JSON response
-        similarities = []
-        differences = []
+        # Call Azure OpenAI with structured output using managed identity
+        logging.info("Calling Azure OpenAI with structured output (Pydantic) via managed identity")
         
         try:
-            # Try to extract JSON from the response
-            # Handle cases where LLM might wrap JSON in markdown code blocks
-            json_str = comparison_content
-            if '```json' in json_str:
-                json_str = json_str.split('```json')[1].split('```')[0].strip()
-            elif '```' in json_str:
-                json_str = json_str.split('```')[1].split('```')[0].strip()
+            parsed_response, usage_stats = call_structured_llm(
+                prompt=comparison_prompt,
+                response_model=SimilaritiesDifferencesResponse,
+                system_message="You are an expert marketing analyst who compares audience responses and extracts key insights.",
+                temperature=0.7,
+                max_tokens=4000,
+                selected_instance=0  # Random selection
+            )
             
-            parsed_data = json.loads(json_str)
-            similarities = parsed_data.get('similarities', [])[:5]  # Limit to 5
-            differences = parsed_data.get('differences', [])[:5]  # Limit to 5
+            # Update metrics with usage stats
+            metrics["comparison_llm_used"] = usage_stats["endpoint"]
+            metrics["comparison_output_tokens"] = usage_stats["completion_tokens"]
+            metrics["llm_logs"] = usage_stats  # Add detailed logs
             
-            metrics["similarities_count"] = len(similarities)
-            metrics["differences_count"] = len(differences)
-            
-            logging.info(f"Parsed {len(similarities)} similarities and {len(differences)} differences")
-            
-        except json.JSONDecodeError as e:
-            logging.error(f"Failed to parse JSON response: {e}")
-            logging.error(f"Response content: {comparison_content[:500]}...")
-            # Fallback to empty lists
-            similarities = []
-            differences = []
-            metrics["comparison_error"] = f"JSON parsing failed: {str(e)}"
+        except Exception as llm_error:
+            # Log the LLM call failure
+            logging.error(f"Structured LLM call failed in similarities/differences generation: {llm_error}")
+            metrics["comparison_error"] = f"LLM API call failed: {str(llm_error)}"
+            metrics["llm_logs"] = {
+                "success": False,
+                "error": str(llm_error),
+                "error_type": type(llm_error).__name__
+            }
+            raise  # Re-raise to be caught by outer exception handler
+        
+        # Extract data from Pydantic model
+        similarities = parsed_response.similarities[:5] if parsed_response.similarities else []
+        differences = parsed_response.differences[:5] if parsed_response.differences else []
+        combined_summary = parsed_response.combined_summary if parsed_response.combined_summary else ""
+        
+        metrics["similarities_count"] = len(similarities)
+        metrics["differences_count"] = len(differences)
+        metrics["has_combined_summary"] = bool(combined_summary)
+        
+        logging.info(f"Parsed {len(similarities)} similarities and {len(differences)} differences using structured output")
+        logging.info(f"Combined summary included: {metrics['has_combined_summary']}")
+        logging.info(f"Token usage - Prompt: {usage_stats['prompt_tokens']}, Completion: {usage_stats['completion_tokens']}")
+        
+        # Only render HTML if we have meaningful content
+        if not similarities and not differences and not combined_summary:
+            logging.warning("No similarities, differences, or combined summary generated - returning empty string")
+            end_time = time.time()
+            metrics["comparison_latency_seconds"] = round(end_time - start_time, 2)
+            metrics["comparison_generated"] = False
+            metrics["comparison_success"] = False
+            metrics["comparison_error"] = "No content generated"
+            return "", metrics
         
         # Load response template and render with parsed data
         response_template = jinja_env.get_template('similarities_differences_response.jinja')
@@ -1318,7 +1481,8 @@ async def generate_similarities_differences(
             audience1_name=audience1_name,
             audience2_name=audience2_name,
             similarities=similarities,
-            differences=differences
+            differences=differences,
+            combined_summary=combined_summary
         )
         
         # Calculate final latency
@@ -1328,7 +1492,8 @@ async def generate_similarities_differences(
         metrics["comparison_success"] = True
         
         logging.info(f"Similarities/differences analysis generated successfully in {metrics['comparison_latency_seconds']}s")
-        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
+       
+        html_output = replace_format_reply(html_output)
         
         return html_output, metrics
         
@@ -1453,5 +1618,117 @@ def format_multi_audience_responses(
     
 
     return formatted_responses
+
+
+async def generate_unified_message(
+    query: str,
+    audience_1_key: str,
+    audience_2_key: str,
+    audience_1_name: str,
+    audience_2_name: str,
+    audience_1_response: str,
+    audience_2_response: str,
+    audience_1_description_frontend: str,
+    audience_2_description_frontend: str,
+    prompt_version: int = 1
+) -> Tuple[str, Dict[str, Any]]:
+    """
+    Generate a unified message that combines insights from both audience responses.
+    
+    Args:
+        query: Original user question
+        audience_1_key: Row key for first audience
+        audience_2_key: Row key for second audience
+        audience_1_name: Name of first audience
+        audience_2_name: Name of second audience
+        audience_1_response: Response for first audience
+        audience_2_response: Response for second audience
+        audience_1_description_frontend: Description of first audience
+        audience_2_description_frontend: Description of second audience
+        prompt_version: Prompt version to use
+    
+    Returns:
+        Tuple of (unified response text, metrics dict)
+    """
+    start_time = time.time()
+    logging.info("Generating unified message for multi-audience request")
+    
+    try:
+        # Load unified message template
+        template = jinja_env.get_template('unified_message_prompt.jinja')
+        
+        # Render the prompt
+        unified_prompt = template.render(
+            query=query,
+            audience_1_name=audience_1_name,
+            audience_2_name=audience_2_name,
+            audience_1_response=audience_1_response,
+            audience_2_response=audience_2_response,
+            audience_1_description_frontend=audience_1_description_frontend,
+            audience_2_description_frontend=audience_2_description_frontend
+        )
+        
+        # Get LLM instance
+        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=16000)
+        
+        # Calculate input tokens
+        input_tokens = num_tokens_from_string(unified_prompt)
+        
+        logging.info(f"Calling LLM for unified message generation (input tokens: {input_tokens})")
+        
+        # Make LLM call
+        response = llm.complete(unified_prompt)
+        unified_text = str(response.text).strip()
+        
+        # Apply brand guidelines if needed
+        if need_brand_guidelines == 1:
+            logging.info("Applying brand guidelines to unified message...")
+            unified_text, brand_guidelines_metrics = apply_brand_guidelines(unified_text)
+            unified_text = replace_em_dashes(unified_text)
+        else:
+            brand_guidelines_metrics = {}
+        
+        # Calculate metrics
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        output_tokens = num_tokens_from_string(unified_text)
+        
+        metrics = {
+            "unified_message_generated": True,
+            "unified_message_latency_seconds": latency,
+            "unified_message_llm_used": aoai_endpoint,
+            "unified_message_input_tokens": input_tokens,
+            "unified_message_output_tokens": output_tokens,
+            "unified_message_success": True,
+            "unified_message_error": "",
+            "brand_guidelines_metrics": brand_guidelines_metrics
+        }
+        
+        logging.info(f"Unified message generated successfully in {latency}s")
+        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
+        
+        return unified_text, metrics
+        
+    except Exception as e:
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        
+        error_msg = f"Unified message generation failed: {str(e)}"
+        logging.error(error_msg)
+        
+        metrics = {
+            "unified_message_generated": False,
+            "unified_message_latency_seconds": latency,
+            "unified_message_llm_used": "error",
+            "unified_message_input_tokens": 0,
+            "unified_message_output_tokens": 0,
+            "unified_message_success": False,
+            "unified_message_error": error_msg,
+            "brand_guidelines_metrics": {}
+        }
+        
+        # Return a fallback message
+        fallback_msg = "Unable to generate unified message. Please try again or select individual audience responses."
+        return fallback_msg, metrics
 
 
