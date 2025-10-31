@@ -28,6 +28,8 @@ from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import *
 
+from tests.test_data import TEST_PROMPTFLOW_PARAMS
+
 logger = logging.getLogger(__name__)
 
 
@@ -2047,7 +2049,6 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     """
     POST Body Example:
     {
-        "environment": "staging",     # or "prod"
         "total_tests": 5,
         "num_workers": 3,
         "base_payload": { ... }      
@@ -2058,16 +2059,15 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     except Exception:
         return func.HttpResponse("Invalid JSON body.", status_code=400)
 
-    environment = body.get("environment", "prod").lower()
     total_tests = int(body.get("total_tests"))
     num_workers = int(body.get("num_workers"))
     custom_payload = body.get("base_payload")
 
     # Choose payload
-    base_payload = custom_payload or DEFAULT_PAYLOADS[environment]
+    base_payload = custom_payload or TEST_PROMPTFLOW_PARAMS
 
     logging.info(
-        f"Starting {total_tests} parallel tests on '{environment.upper()}' with {num_workers} workers..."
+        f"Starting {total_tests} parallel tests with {num_workers} workers..."
     )
 
     results = []
@@ -2094,7 +2094,6 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     
     failure_count = total_tests - success_count
     summary = {
-        "environment": environment,
         "total_tests": total_tests,
         "successes": success_count,
         "failures": failure_count,
