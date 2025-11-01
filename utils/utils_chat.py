@@ -948,7 +948,7 @@ def extract_and_validate_parameters(req):
         activity = req.get("parameters", {})
 
     required_fields = [
-        "row_key", "query", "audiences_list",
+        "row_key", "query", "audiences_list", "chat_session_id",
         "user_email", "user_name", "task_type", "tasks"
     ]
 

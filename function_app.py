@@ -2099,9 +2099,10 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
         "average_latency_for_success": round(sum(r["latency"] for r in success_results)/len(success_results), 2) if success_results else None,
         "average_latency_for_partial": round(sum(r["latency"] for r in partial_results)/len(partial_results), 2) if partial_results else None,
         "average_latency_for_failure": round(sum(r["latency"] for r in failure_results)/len(failure_results), 2) if failure_results else None,
-        "average_latency_for_failure_exceptions": round(sum(r["latency"] for r in failure_exception_results)/len(failure_exception_results), 2) if failure_exception_results else None,
-        "results": results
+        "average_latency_for_failure_exceptions": round(sum(r["latency"] for r in failure_exception_results)/len(failure_exception_results), 2) if failure_exception_results else None
     }
+    logging.info(summary)
+    summary["results"] = results
 
     return func.HttpResponse(
         body=json.dumps(summary, indent=2),

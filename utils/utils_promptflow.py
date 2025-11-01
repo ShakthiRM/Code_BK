@@ -14,12 +14,26 @@ from utils.utils_chat import (
         generate_unified_message, get_persona_details, format_reply, replace_format_reply
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response,update_final_response, update_response_error
+from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
 from utils.utils_email import send_email
 
 def promptflow_local(test_num:int, req):
 
     comprehensive_llm_logs = {}
+    results = {
+        'reply_unformatted': "",
+        'reply_formatted': "",
+        'retriever_type': '',
+        'mt_filename': '',  # Not used in new structure
+        'no_of_iterations': '',
+        'aoai_endpoint': '',
+        'llm_logs': '',
+        'followup_questions': [{"title": "", "Question": ""} for i in range(3)],
+        'generated_title': '',
+        'response_comparison': '',
+        'llm_error_message': ''
+    }
+
     test_flag = test_num is not None
 
     if test_flag:
@@ -48,6 +62,9 @@ def promptflow_local(test_num:int, req):
         comprehensive_llm_logs["type"] = "multi_audience" if is_multi_audience else "single_audience"
         comprehensive_llm_logs["query_type"] = "unified_message" if is_unified_message else "not unified"
         comprehensive_llm_logs["audiences"] = {audience['audience_selected'] : None for audience in audiences_list}
+
+        results['no_of_iterations'] = params['no_of_iterations']
+        results['llm_logs'] = json.dumps(comprehensive_llm_logs)
 
         chat_history = build_chat_history(
             params['chat_session_id'],
@@ -81,6 +98,8 @@ def promptflow_local(test_num:int, req):
             logging.info("=" * 80)
             logging.info("UNIFIED MESSAGE GENERATION WORKFLOW")
             logging.info("=" * 80)
+
+            results['retriever_type'] = "UnifiedMessage"
             
             try:
                 # Extract previous response from chat history
@@ -133,10 +152,15 @@ def promptflow_local(test_num:int, req):
                     )
                 )
                 comprehensive_llm_logs["unified_metrics"] = unified_metrics
-                
+
                 # Format the unified response
                 formatted_unified = replace_format_reply(format_reply(unified_response))
-                
+
+                results['llm_logs'] = json.dumps(comprehensive_llm_logs)
+                results['reply_unformatted'] = unified_response
+                results['aoai_endpoint'] = unified_metrics.get("unified_message_llm_used", "") 
+                results['reply_formatted'] = formatted_unified
+
                 # Create response in single-audience format (since we're returning one unified response)
                 # Use semicolon separator for audience_row_key and audience_selected
                 unified_audience_row_key = f"{audience_1_key};{audience_2_key}"
@@ -167,6 +191,11 @@ def promptflow_local(test_num:int, req):
                 comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
                 comprehensive_llm_logs["similarities_differences"] = None
 
+                results['llm_logs'] = json.dumps(comprehensive_llm_logs)
+                results['followup_questions'] = followup_questions
+                results['generated_title'] = generated_title
+                update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=1)
+
                 # Build output (no similarities/differences for unified message)
                 output = _build_new_response_output(
                     responses=formatted_responses,
@@ -175,23 +204,6 @@ def promptflow_local(test_num:int, req):
                     chat_session_id=params['chat_session_id'],
                     similarities_differences=""
                 )
-                
-                # Prepare DB update
-                results = {
-                    'reply_unformatted': unified_response,
-                    'reply_formatted': formatted_unified,
-                    'retriever_type': 'UnifiedMessage',
-                    'mt_filename': '',
-                    'no_of_iterations': 1,
-                    'aoai_endpoint': unified_metrics.get("unified_message_llm_used", ""),
-                    'llm_logs': json.dumps(unified_metrics),
-                    'followup_questions': followup_questions,
-                    'generated_title': generated_title,
-                    'response_comparison': ""
-                }
-                
-                update_final_response(params['row_key'], params['chat_session_id'],
-                                    params['user_email'], results)
                 
                 endtime = datetime.now(timezone.utc)
 
@@ -226,7 +238,7 @@ def promptflow_local(test_num:int, req):
         # Run queries for all audiences (single or multi)
         logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
 
-        
+        results['retriever_type'] = retriever_type
 
         # Run queries in parallel (works for both single and multi-audience)
         processed_results, error_message = loop.run_until_complete(
@@ -239,69 +251,16 @@ def promptflow_local(test_num:int, req):
             )
         )
 
+        # Check for errors
+        if error_message:
+            logging.warning(f"Query execution had errors: {error_message}")
+
         # Format responses for new structure
         formatted_responses = format_multi_audience_responses(
             processed_results=processed_results,
             is_multi_audience=is_multi_audience
         )
 
-        # Check for errors
-        if error_message:
-            logging.warning(f"Query execution had errors: {error_message}")
-
-        endtime = datetime.now(timezone.utc)
-
-        # Generate follow-up questions using first audience's data
-        logging.info("Generating follow-up questions")
-        
-        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query,
-            audiences_list=audiences_list, 
-            formatted_responses=formatted_responses,
-            task_type=params['task_type'],
-            conversation=trimmed_conversation,
-            prompt_version=params['prompt_version']
-        )
-        comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
-
-        followup_questions = update_followups(followup_questions, is_multi_audience )
-
-        # Generate similarities/differences for multi-audience
-        similarities_differences = ""
-        similarities_differences_metrics = {}
-        if is_multi_audience:
-            similarities_differences, similarities_differences_metrics = loop.run_until_complete(
-                generate_similarities_differences(
-                    query=query,
-                    responses_list=formatted_responses,
-                    audiences_list=audiences_list
-                )
-            )
-            comprehensive_llm_logs["similarities_differences"] = similarities_differences_metrics
-            logging.info(f"Similarities/differences generation completed: {similarities_differences_metrics.get('comparison_success', False)}")
-
-        # Build new response output
-        output = _build_new_response_output(
-            responses=formatted_responses,
-            followup_questions=followup_questions,
-            row_key=params['row_key'],
-            chat_session_id=params['chat_session_id'],
-            similarities_differences=similarities_differences
-        )
-
-        # Prepare data for database update (using first audience for backward compatibility)
-        # For multi-audience, we store responses as JSON in the existing columns
-        db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_row_key']: r['reply'] for r in formatted_responses
-        })
-        db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
-        })
-        
-        # Combine LLM URLs and logs
-        all_llm_urls = [r['llm_url'] for r in formatted_responses if r['llm_url']]
-        combined_llm_url = ", ".join(set(all_llm_urls))
-        
         # Extract detailed metrics from each audience's response
         for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
             #aud_id = audience['audience_id']
@@ -348,22 +307,74 @@ def promptflow_local(test_num:int, req):
                 "raw_logs_preview": str(detailed_logs)[:200] + "..." if detailed_logs else "No logs"
             }
 
-        results = {
-            'reply_unformatted': db_reply_unformatted,
-            'reply_formatted': db_reply_formatted,
-            'retriever_type': retriever_type,
-            'mt_filename': '',  # Not used in new structure
-            'no_of_iterations': params['no_of_iterations'],
-            'aoai_endpoint': combined_llm_url,
-            'llm_logs': json.dumps(comprehensive_llm_logs),
-            'followup_questions': followup_questions,
-            'generated_title': generated_title,
-            'response_comparison': similarities_differences
-        }
+        results['llm_logs'] = json.dumps(comprehensive_llm_logs)
 
-        update_final_response(params['row_key'], params['chat_session_id'],
-                            params['user_email'], results)
+        # Prepare data for database update (using first audience for backward compatibility)
+        # For multi-audience, we store responses as JSON in the existing columns
+        db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
+            r['audience_row_key']: r['reply'] for r in formatted_responses
+        })
+        db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
+            r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
+        })
+        
+        # Combine LLM URLs and logs
+        all_llm_urls = [r['llm_url'] for r in formatted_responses if r['llm_url']]
+        combined_llm_url = ", ".join(set(all_llm_urls))
 
+        results['reply_unformatted'] = db_reply_unformatted
+        results['reply_formatted'] = db_reply_formatted
+        results['aoai_endpoint'] = combined_llm_url
+
+        endtime = datetime.now(timezone.utc)
+
+        # Generate follow-up questions using first audience's data
+        logging.info("Generating follow-up questions")
+        
+        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
+            query=query,
+            audiences_list=audiences_list, 
+            formatted_responses=formatted_responses,
+            task_type=params['task_type'],
+            conversation=trimmed_conversation,
+            prompt_version=params['prompt_version']
+        )
+        comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
+
+        followup_questions = update_followups(followup_questions, is_multi_audience )
+
+        results['llm_logs'] = json.dumps(comprehensive_llm_logs)
+        results['followup_questions'] = followup_questions
+        results['generated_title'] = generated_title
+
+        # Generate similarities/differences for multi-audience
+        similarities_differences = ""
+        similarities_differences_metrics = {}
+        if is_multi_audience:
+            similarities_differences, similarities_differences_metrics = loop.run_until_complete(
+                generate_similarities_differences(
+                    query=query,
+                    responses_list=formatted_responses,
+                    audiences_list=audiences_list
+                )
+            )
+            comprehensive_llm_logs["similarities_differences"] = similarities_differences_metrics
+            logging.info(f"Similarities/differences generation completed: {similarities_differences_metrics.get('comparison_success', False)}")
+
+            results['llm_logs'] = json.dumps(comprehensive_llm_logs)
+            results['response_comparison'] = similarities_differences
+
+        update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=1)
+
+        # Build new response output
+        output = _build_new_response_output(
+            responses=formatted_responses,
+            followup_questions=followup_questions,
+            row_key=params['row_key'],
+            chat_session_id=params['chat_session_id'],
+            similarities_differences=similarities_differences
+        )
+        
         # Get audience names for email
         audience_names = ";".join([aud['audience_selected'] for aud in audiences_list])
         
@@ -403,6 +414,7 @@ def promptflow_local(test_num:int, req):
                     "llm_url": "",
                     "llm_error_message": str(e)
                 })
+            update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=0)
         else:
             # Fallback if params not available
             error_responses.append({
@@ -424,19 +436,15 @@ def promptflow_local(test_num:int, req):
         )
 
         if 'params' in locals() and params.get('row_key'):
-            update_response_error(
-                "", 
-                json.dumps({"error": str(e)}), 
-                str(e), 
-                params['row_key']
-            )
+            results['llm_error_message'] = json.dumps({"error": str(e)})
+            update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=0)
 
         error_output['status'] = ['Exception - failure']
         error_output['status_percentage'] = 0
         elapsed_time = time.time() - start_time
         error_output["latency"] = round(elapsed_time, 2)
-        output['test_num'] = test_num
-        output['llm_logs'] = comprehensive_llm_logs
+        error_output['test_num'] = test_num
+        error_output['llm_logs'] = comprehensive_llm_logs
 
         logging.info(f"Status : {error_output['status']}; Percentage : {error_output['status_percentage']}; Latency: {error_output['latency']}")
 

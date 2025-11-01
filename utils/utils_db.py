@@ -189,10 +189,13 @@ def insert_initial_response(task_type, params, trimmed_conversation):
     cursor.close()
     conn.close()
 
-def update_final_response(row_key, chat_session_id, user_email, results):
+def update_ama_response(row_key, chat_session_id, user_email, results, status_flag=None):
 
     conn = get_sql_connection()
     cursor = conn.cursor()
+
+    status_options = ['FAILED', 'DONE']
+    status = "" if status_flag is None else status_options[status_flag]
 
     update_query = f"""
         UPDATE {GAI_Responses}
@@ -205,7 +208,8 @@ def update_final_response(row_key, chat_session_id, user_email, results):
             llm_url = ?,
             llm_logs = ?,
             end_time = ?,
-            status = 'DONE',
+            status = ?,
+            llm_error_message = ?,
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
@@ -213,64 +217,34 @@ def update_final_response(row_key, chat_session_id, user_email, results):
         WHERE RowKey = ?
     """
 
+    followup_questions = results.get('followup_questions',[ {"title": "", "Question": ""} for i in range(3)])
+
     cursor.execute(update_query, (
-        results['reply_unformatted'],
-        results['reply_formatted'],
-        results['retriever_type'],
-        results['mt_filename'],
-        results['no_of_iterations'],
-        results['aoai_endpoint'],
-        results['llm_logs'],
+        results.get('reply_unformatted',""),
+        results.get('reply_formatted',""),
+        results.get('retriever_type',""),
+        results.get('mt_filename',""),
+        results.get('no_of_iterations',""),
+        results.get('aoai_endpoint',""),
+        results.get('llm_logs',""),
         datetime.now(timezone.utc),
-        results['followup_questions'][0]["title"],
-        results['followup_questions'][0]["Question"],
-        results['followup_questions'][1]["title"],
-        results['followup_questions'][1]["Question"],
-        results['followup_questions'][2]["title"],
-        results['followup_questions'][2]["Question"],
-        results['response_comparison'],
+        status,
+        results.get('llm_error_message',""),
+        followup_questions[0].get("title",""),
+        followup_questions[0].get("Question",""),
+        followup_questions[1].get("title",""),
+        followup_questions[1].get("Question",""),
+        followup_questions[2].get("title",""),
+        followup_questions[2].get("Question",""),
+        results.get('response_comparison',""),
         row_key
     ))
     conn.commit()
 
-    upsert_prompt_title(cursor, conn, chat_session_id, user_email, results['generated_title'])
+    upsert_prompt_title(cursor, conn, chat_session_id, user_email, results.get('generated_title', ""))
 
     cursor.close()
     conn.close()
-
-
-def update_response_error(aoai_endpoint,llm_logs, error_message, row_key):
-
-    conn = get_sql_connection()
-    cursor = conn.cursor()
-
-    update_error_query = f"""
-        UPDATE {GAI_Responses}
-        SET
-            reply_formatted = ?,
-            reply_unformatted = ?,
-            end_time = ?,
-            status = 'FAILED',
-            llm_url = ?,
-            llm_logs = ?,
-            llm_error_message = ?
-        WHERE RowKey = ?
-    """
-
-    cursor.execute(update_error_query, (
-        "Please try again!",
-        "Please try again!",
-        datetime.now(timezone.utc),
-        aoai_endpoint,
-        llm_logs,
-        str(error_message),
-        row_key
-    ))
-    conn.commit()
-
-    cursor.close()
-    conn.close()
-
 
 def update_followup_error(row_key, error_message, followup_llm_logs=None):
     """
