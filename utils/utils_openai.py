@@ -36,17 +36,12 @@ AzOAImodels_maxTokens = {
 model_selected = os.getenv("gpt_model", "gpt-4.1")
 topK= int(os.getenv("topK", 5))
 
-def get_llm_instance(selected_instance=0, maxTokens=None, timeout=360):
+def get_llm_chat_instance(selected_instance=None, maxTokens=None, timeout=360):
 
     if maxTokens is None:
         maxTokens=AzOAImodels_maxTokens[model_selected]
 
-    if selected_instance==0:
-        curr_AzOAI_embed_details = random.choices(AzOAImodels['embedding'])[selected_instance]
-        curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[selected_instance]
-    else:
-        curr_AzOAI_embed_details =AzOAImodels['embedding'][selected_instance]
-        curr_AzOAI_details = AzOAImodels[model_selected][selected_instance]
+    curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0] if selected_instance is None else AzOAImodels[model_selected][selected_instance]
     
     curr_AzOAI_model = curr_AzOAI_details['conn']
     aoai_endpoint = curr_AzOAI_model["api_base"]
@@ -63,6 +58,12 @@ def get_llm_instance(selected_instance=0, maxTokens=None, timeout=360):
         timeout=timeout
     )
 
+    return llm, aoai_endpoint
+
+def get_llm_embed_instance(selected_instance=None):
+
+    curr_AzOAI_embed_details = random.choices(AzOAImodels['embedding'])[0] if selected_instance is None else AzOAImodels['embedding'][selected_instance]
+
     curr_AzOAI_embed_model = curr_AzOAI_embed_details['conn']
     aoai_embed_endpoint = curr_AzOAI_embed_model["api_base"]
     aoai_embed_api_version = curr_AzOAI_embed_model["api_version"]
@@ -76,12 +77,11 @@ def get_llm_instance(selected_instance=0, maxTokens=None, timeout=360):
         api_version=aoai_embed_api_version
     )
 
-    return llm, embed_model, aoai_endpoint, aoai_embed_endpoint
+    return embed_model, aoai_embed_endpoint
 
-
-def get_structured_llm_client(selected_instance=0):
+def get_structured_llm_client(selected_instance=None):
     
-    if selected_instance == 0:
+    if selected_instance is None:
         curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0]
     else:
         curr_AzOAI_details = AzOAImodels[model_selected][selected_instance]
@@ -107,7 +107,7 @@ def call_structured_llm(
     system_message: str = "You are a helpful AI assistant.",
     temperature: float = 0.1,
     max_tokens: int = 4000,
-    selected_instance: int = 0
+    selected_instance: int = None
 ):
     
     import logging

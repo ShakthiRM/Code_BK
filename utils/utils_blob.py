@@ -394,11 +394,9 @@ def append_blog_content_to_query(query, blog_id):
 
     blog_content = download_blob(blob_service_client, container_name,file_name)
     if not blog_content:
-        print(f"Could not download blog content for BlogID {folder_name}")
         logging.warning(f"Could not download blog content for BlogID {folder_name}")
         return query
     
-    print(f"Blog content successfully appended for BlogID {folder_name}")
     logging.info(f"Blog content successfully appended for BlogID {folder_name}")
     return f"{query}\n\n{blog_content}"
 

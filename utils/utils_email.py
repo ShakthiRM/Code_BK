@@ -336,12 +336,12 @@ def send_health_check_email(recipients, health_results):
         poller = client.begin_send(message)
         result = poller.result()
 
-        logging.info(f"Health check email sent successfully. Status: {result.status}")
+        logging.info(f"Health check email sent successfully. Status: {result['status']}")
 
         return {
             "status": "success",
             "message": f"Health check email sent successfully to {len(recipients)} recipient(s).",
-            "email_status": result.status
+            "email_status": result['status']
         }
 
     except Exception as ex:

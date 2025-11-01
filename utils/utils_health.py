@@ -35,7 +35,7 @@ def run_all_health_checks(trigger="manual"):
         HEALTH_CHECK_EMAIL_RECIPIENTS
     )
     from utils.utils_connections import get_sql_connection
-    from utils.utils_openai import AzOAImodels,get_llm_instance,model_selected
+    from utils.utils_openai import AzOAImodels,get_llm_chat_instance,get_llm_embed_instance,model_selected
     from utils.utils_chat import prepare_query, format_conversation, run_marketingMessagesRAGSimple, generate_followup_questions
     from utils.utils_email import send_health_check_email
 
@@ -122,7 +122,7 @@ def run_all_health_checks(trigger="manual"):
         logger.info(f"[HEALTH CHECK] Testing LLM instance {instance_idx}...")
         start_time = time.time()
         try:
-            llm, _, llm_endpoint, _ = get_llm_instance(
+            llm, llm_endpoint = get_llm_chat_instance(
                 selected_instance=instance_idx,
                 maxTokens=100
             )
@@ -178,9 +178,8 @@ def run_all_health_checks(trigger="manual"):
         logger.info(f"[HEALTH CHECK] Testing Embedding instance {instance_idx}...")
         start_time = time.time()
         try:
-            _, embed_model, _, embed_endpoint = get_llm_instance(
-                selected_instance=instance_idx,
-                maxTokens=100
+            embed_model, embed_endpoint = get_llm_embed_instance(
+                selected_instance=instance_idx
             )
 
             # Test embedding

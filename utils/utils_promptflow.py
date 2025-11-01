@@ -19,13 +19,13 @@ from utils.utils_email import send_email
 
 def promptflow_local(test_num:int, req):
 
+    comprehensive_llm_logs = {}
     test_flag = test_num is not None
 
     if test_flag:
         threading.current_thread().name = f"Worker-{test_num}"
     start_time = time.time()
 
-    combined_llm_logs={}
     retriever_type = "MarketingMessageSimplify"
     logging.info('Python HTTP trigger function processed a request.')
 
@@ -44,6 +44,10 @@ def promptflow_local(test_num:int, req):
         is_unified_message = params.get('is_unified_message', 0)  # Default 0 (not unified)
         logging.info(f"Multi-audience request: {is_multi_audience}, audiences count: {len(audiences_list)}")
         logging.info(f"Unified message mode: {is_unified_message}")
+
+        comprehensive_llm_logs["type"] = "multi_audience" if is_multi_audience else "single_audience"
+        comprehensive_llm_logs["query_type"] = "unified_message" if is_unified_message else "not unified"
+        comprehensive_llm_logs["audiences"] = {audience['audience_selected'] : None for audience in audiences_list}
 
         chat_history = build_chat_history(
             params['chat_session_id'],
@@ -128,6 +132,7 @@ def promptflow_local(test_num:int, req):
                         prompt_version=params['prompt_version']
                     )
                 )
+                comprehensive_llm_logs["unified_metrics"] = unified_metrics
                 
                 # Format the unified response
                 formatted_unified = replace_format_reply(format_reply(unified_response))
@@ -159,7 +164,9 @@ def promptflow_local(test_num:int, req):
                     unified_audience_names=unified_audience_selected
                 )
                 
-                
+                comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
+                comprehensive_llm_logs["similarities_differences"] = None
+
                 # Build output (no similarities/differences for unified message)
                 output = _build_new_response_output(
                     responses=formatted_responses,
@@ -192,6 +199,7 @@ def promptflow_local(test_num:int, req):
                 output['status_percentage'] = round(sum([1 if status == "success" else 0 for status in output['status']])/len(output['status']),2) if len(output['status']) > 0 else 0
                 elapsed_time = time.time() - start_time
                 output["latency"] = round(elapsed_time, 2)
+                output['llm_logs'] = comprehensive_llm_logs
                 
                 if not test_flag:
                     # Send email
@@ -254,10 +262,9 @@ def promptflow_local(test_num:int, req):
             conversation=trimmed_conversation,
             prompt_version=params['prompt_version']
         )
+        comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
 
         followup_questions = update_followups(followup_questions, is_multi_audience )
-
-
 
         # Generate similarities/differences for multi-audience
         similarities_differences = ""
@@ -270,6 +277,7 @@ def promptflow_local(test_num:int, req):
                     audiences_list=audiences_list
                 )
             )
+            comprehensive_llm_logs["similarities_differences"] = similarities_differences_metrics
             logging.info(f"Similarities/differences generation completed: {similarities_differences_metrics.get('comparison_success', False)}")
 
         # Build new response output
@@ -284,23 +292,15 @@ def promptflow_local(test_num:int, req):
         # Prepare data for database update (using first audience for backward compatibility)
         # For multi-audience, we store responses as JSON in the existing columns
         db_reply_formatted = formatted_responses[0]['reply'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_selected']: r['reply'] for r in formatted_responses
+            r['audience_row_key']: r['reply'] for r in formatted_responses
         })
         db_reply_unformatted = formatted_responses[0]['reply_unformatted'] if len(formatted_responses) == 1 else json.dumps({
-            r['audience_selected']: r['reply_unformatted'] for r in formatted_responses
+            r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
         })
         
         # Combine LLM URLs and logs
         all_llm_urls = [r['llm_url'] for r in formatted_responses if r['llm_url']]
         combined_llm_url = ", ".join(set(all_llm_urls))
-        
-        # Build comprehensive LLM logs with detailed metrics for each audience
-        comprehensive_llm_logs = {
-            "type": "multi_audience" if is_multi_audience else "single_audience",
-            "audiences": {},
-            "followup_generation": json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs,
-            "similarities_differences": similarities_differences_metrics
-        }
         
         # Extract detailed metrics from each audience's response
         for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
@@ -372,6 +372,7 @@ def promptflow_local(test_num:int, req):
         elapsed_time = time.time() - start_time
         output["latency"] = round(elapsed_time, 2)
         output['test_num'] = test_num
+        output['llm_logs'] = comprehensive_llm_logs
 
         logging.info(f"Status : {output['status']}; Percentage : {output['status_percentage']}; Latency: {output['latency']}")
 
@@ -435,6 +436,7 @@ def promptflow_local(test_num:int, req):
         elapsed_time = time.time() - start_time
         error_output["latency"] = round(elapsed_time, 2)
         output['test_num'] = test_num
+        output['llm_logs'] = comprehensive_llm_logs
 
         logging.info(f"Status : {error_output['status']}; Percentage : {error_output['status_percentage']}; Latency: {error_output['latency']}")
 

@@ -1,10 +1,8 @@
 import logging
-import requests
 import uuid
-import os
-import threading
-import time
 from copy import deepcopy
+
+TESTING_KEYS = ["test_num", "status","status_percentage","latency","llm_logs"]
 
 # ---------- LOGGING ----------
 logging.basicConfig(

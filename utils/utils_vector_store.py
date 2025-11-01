@@ -67,7 +67,7 @@ def getIfExists(doc, fieldName, notExistValue):
         else:
             return value
     except Exception as e:
-        print(e)
+        logging.error(str(e))
         return notExistValue
 
 # Azure AI Search Configuration
@@ -153,7 +153,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
                     score_result.append(score)
 
                 except Exception as e:
-                    print(str(e))
+                    logging.error(str(e))
                     pass
 
             logger.debug(
@@ -180,7 +180,7 @@ class AzureAISearchVectorStoreCustom(AzureAISearchVectorStore):
             try:
                 odata_filter = self._create_odata_filter(query.filters)
             except Exception as e:
-                print(str(e))
+                logging.error(str(e))
                 logger.exception(e)
 
         if pop_filter is None:
@@ -191,7 +191,7 @@ class AzureAISearchVectorStoreCustom(AzureAISearchVectorStore):
             else:
                 odata_filter = f"({pop_filter}) and ({odata_filter})"
 
-        print(f"Final Odata filter : {odata_filter}")
+        logging.info(f"Final Odata filter : {odata_filter}")
 
         azure_query_result_search: AzureQueryResultSearchBaseCustom = (
             AzureQueryResultSearchDefaultCustom(

@@ -24,7 +24,7 @@ from utils.utils_blob import download_blob, blob_service_client
 from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
-from utils.utils_openai import get_llm_instance, AzOAImodels_maxTokens, model_selected, max_history_length, call_structured_llm
+from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, model_selected, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
 credential = DefaultAzureCredential()
@@ -157,7 +157,7 @@ def generate_prompt_title_llm(query: str, response_text: str, model_selected: st
     Generates a short (max 5 words) title for the conversation using your LLM wrapper.
     """
     # Use existing function to get LLM instance
-    llm, _ = get_llm_instance(maxTokens=100)
+    llm, _ = get_llm_chat_instance(maxTokens=100)
 
     title_prompt = f"""
     Based on the following interaction, suggest a concise title (max 5 words) that summarizes the topic.
@@ -178,7 +178,6 @@ def generate_prompt_title_llm(query: str, response_text: str, model_selected: st
 
         generated_title = response.choices[0].message.content.strip()
         logging.info(f"Prompt History Title is : {generated_title}")
-        print("prompt hsitory title is",generated_title)
         return generated_title
 
     except Exception as e:
@@ -556,7 +555,8 @@ async def _execute_query_with_retry(
     error_details = ""
 
     # Get LLM and embed model
-    llm, embed_model, aoai_endpoint, aoai_embed_endpoint = get_llm_instance()
+    llm, aoai_endpoint = get_llm_chat_instance()
+    embed_model, aoai_embed_endpoint = get_llm_embed_instance()
 
     # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
     token_counter = TokenCountingHandler(
@@ -716,7 +716,7 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
         refinement_prompt = template.render(original_response=response_text)
 
         # Get LLM instance for refinement
-        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=16000)
+        llm, aoai_endpoint = get_llm_chat_instance(maxTokens=16000)
 
         logging.info("Applying brand guidelines to response...")
 
@@ -846,7 +846,8 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             else:
                 # Summarize multiple responses
                 logging.info('Multiple iterations - summarizing responses')
-                llm_summarize, embed_model_summarize, aoai_endpoint_summarize = get_llm_instance()
+                llm_summarize, _ = get_llm_chat_instance()
+                embed_model_summarize, _ = get_llm_embed_instance()
                 Settings.llm = llm_summarize
                 Settings.embed_model = embed_model_summarize
 
@@ -1083,7 +1084,7 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
         )
         
         # Get LLM instance
-        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=2000)
+        llm, aoai_endpoint = get_llm_chat_instance(maxTokens=2000)
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(followup_prompt)
@@ -1443,7 +1444,7 @@ async def generate_similarities_differences(
                 system_message="You are an expert marketing analyst who compares audience responses and extracts key insights.",
                 temperature=0.7,
                 max_tokens=4000,
-                selected_instance=0  # Random selection
+                selected_instance=None  # Random selection
             )
             
             # Update metrics with usage stats
@@ -1682,7 +1683,7 @@ async def generate_unified_message(
         )
         
         # Get LLM instance
-        llm, _, aoai_endpoint, _ = get_llm_instance(maxTokens=16000)
+        llm, aoai_endpoint = get_llm_chat_instance(maxTokens=16000)
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(unified_prompt)

@@ -26,7 +26,7 @@ from utils.utils_email import process_impact_tracker_emails
 from utils.utils_blob import blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
-from utils.utils_testing import *
+from utils.utils_testing import TESTING_KEYS
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
@@ -745,8 +745,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 
     output, status_code = promptflow_local(test_num=None, req=req)
     
-    keys_to_remove = ["test_num","status","status_percentage","latency"]
-    filtered_output = dict(filter(lambda item: item[0] not in keys_to_remove, output.items()))
+    filtered_output = dict(filter(lambda item: item[0] not in TESTING_KEYS, output.items()))
 
     return func.HttpResponse(
         body=json.dumps(filtered_output),
@@ -2081,8 +2080,7 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
         ]
         for future in concurrent.futures.as_completed(futures):
             res, _ = future.result()
-            keys_to_keep = ["test_num", "status","status_percentage","latency"]
-            filtered_res = dict(filter(lambda item: item[0] in keys_to_keep, res.items()))
+            filtered_res = dict(filter(lambda item: item[0] in TESTING_KEYS, res.items()))
             results.append(filtered_res)
             success_count += res["status_percentage"]
             logging.info(f"Execution Status: {len(results)}/{total_tests} - ({round((len(results)/total_tests)*100,2)}%) completed; TestID: {res['test_num']}; Status : {res['status']}; Percentage : {res['status_percentage']}; Latency: {res['latency']}")
