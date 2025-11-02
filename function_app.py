@@ -10,7 +10,10 @@ import os
 from datetime import datetime, timedelta, timezone
 import asyncio
 import base64
+import time
 import concurrent.futures
+from pprint import pformat
+# from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
     generate_blob_sas,
@@ -26,7 +29,7 @@ from utils.utils_email import process_impact_tracker_emails
 from utils.utils_blob import blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
-from utils.utils_testing import TESTING_KEYS
+from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
@@ -2053,6 +2056,7 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
         "base_payload": { ... }      
     }
     """
+    start_time = time.time()
     try:
         body = req.get_json()
     except Exception:
@@ -2065,9 +2069,9 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     # Choose payload
     base_payload = custom_payload or TEST_PROMPTFLOW_PARAMS
 
-    logging.info(
-        f"Starting {total_tests} parallel tests with {num_workers} workers..."
-    )
+    workers_info = f"Starting {total_tests} parallel tests with {num_workers} workers..."
+
+    logging.info(workers_info)
 
     results = []
     success_count = 0
@@ -2084,24 +2088,27 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
             results.append(filtered_res)
             success_count += res["status_percentage"]
             logging.info(f"Execution Status: {len(results)}/{total_tests} - ({round((len(results)/total_tests)*100,2)}%) completed; TestID: {res['test_num']}; Status : {res['status']}; Percentage : {res['status_percentage']}; Latency: {res['latency']}")
-
+    
+    failure_count = total_tests - success_count
     success_results = list(filter(lambda r : r["latency"] and all(i == 'success' for i in r['status']), results))
     failure_results = list(filter(lambda r : r["latency"] and all(i == 'failure' for i in r['status']), results))
     failure_exception_results = list(filter(lambda r : r["latency"] and all(i == 'Exception - failure' for i in r['status']), results))
     partial_results = list(filter(lambda r : r["latency"] and (r["status_percentage"] > 0 and r["status_percentage"] < 1), results))
-    
-    failure_count = total_tests - success_count
+    elapsed_time = time.time() - start_time
+
     summary = {
+        "execution_latency" : round(elapsed_time, 2),
+        "workers_info": workers_info,
         "total_tests": total_tests,
         "successes": success_count,
         "failures": failure_count,
         "success_rate": round((success_count / total_tests) * 100, 1) if total_tests else 0,
-        "average_latency_for_success": round(sum(r["latency"] for r in success_results)/len(success_results), 2) if success_results else None,
-        "average_latency_for_partial": round(sum(r["latency"] for r in partial_results)/len(partial_results), 2) if partial_results else None,
-        "average_latency_for_failure": round(sum(r["latency"] for r in failure_results)/len(failure_results), 2) if failure_results else None,
-        "average_latency_for_failure_exceptions": round(sum(r["latency"] for r in failure_exception_results)/len(failure_exception_results), 2) if failure_exception_results else None
+        "average_latency_for_success": calculate_latency_metrics(success_results),
+        "average_latency_for_partial": calculate_latency_metrics(partial_results),
+        "average_latency_for_failure": calculate_latency_metrics(failure_results),
+        "average_latency_for_failure_exceptions": calculate_latency_metrics(failure_exception_results),
     }
-    logging.info(summary)
+    logging.info(pformat(summary, indent=4))
     summary["results"] = results
 
     return func.HttpResponse(
