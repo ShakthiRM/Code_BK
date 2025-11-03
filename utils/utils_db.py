@@ -3,7 +3,7 @@ from utils.utils_connections import get_sql_connection
 import logging
 import os
 from datetime import datetime, timezone
-from utils.utils_openai import model_selected
+from utils.utils_openai import models_gpt
 import json
 
 db_schema = os.getenv("ama_db_schema", "staging")
@@ -162,7 +162,7 @@ def insert_initial_response(task_type, params, trimmed_conversation):
 
     base_values = [
         DEFAULT_PARTITION_KEY, params['row_key'], params['chat_session_id'], params['user_email'],
-        params.get('model_selected', model_selected), audience_row_keys, params['query'], trimmed_conversation,
+        params.get('model_selected', models_gpt['response']), audience_row_keys, params['query'], trimmed_conversation,
         '', '', datetime.now(timezone.utc), 'WIP', params['feedback'], params['task_type'],
         audience_selected_names, params['tasks'], audience_ids
     ]

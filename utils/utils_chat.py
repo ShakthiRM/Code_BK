@@ -24,7 +24,7 @@ from utils.utils_blob import download_blob, blob_service_client
 from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
-from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, model_selected, max_history_length, call_structured_llm
+from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, models_gpt, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
 credential = DefaultAzureCredential()
@@ -300,7 +300,7 @@ def format_conversation(history: list) -> str:
     for turn in reversed(conversation_history):
         turnStr = format_turn(turn["speaker"], turn["message"])
         newResult = turnStr + result
-        if num_tokens_from_string(newResult) > AzOAImodels_maxTokens.get(model_selected, 8500):
+        if num_tokens_from_string(newResult) > AzOAImodels_maxTokens.get(models_gpt['response'], 8500):
             break
         result = newResult
 
@@ -489,7 +489,9 @@ def marketingMessageRetriever(vector_store_index_curr, qa_prompt, topK, output_c
 def _collect_llm_metrics(
     start_time: float,
     llm_endpoint: str,
+    llm_deployment_name: str,
     embed_endpoint: str,
+    embed_deployment_name: str,
     query: str,
     response: str,
     actual_prompt_tokens: int = 0,
@@ -518,8 +520,8 @@ def _collect_llm_metrics(
 
     return {
         "response_latency_seconds": latency_seconds,
-        "response_llm_used": llm_endpoint,
-        "response_embedding_model_used": embed_endpoint,
+        "response_llm_used": f"{llm_deployment_name} - {llm_endpoint}",
+        "response_embedding_model_used": f"{embed_deployment_name} - {embed_endpoint}",
         "response_input_tokens": input_tokens,
         "response_output_tokens": output_tokens,
         "retry_count": retry_count,
@@ -542,7 +544,8 @@ async def _execute_query_with_retry(
     iteration: int,
     qa_prompt,
     persona_odata_filter,
-    topK: int = 3
+    topK: int = 3,
+    task:str = "response"
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Execute a single query with automatic retry using tenacity.
@@ -555,8 +558,8 @@ async def _execute_query_with_retry(
     error_details = ""
 
     # Get LLM and embed model
-    llm, aoai_endpoint = get_llm_chat_instance()
-    embed_model, aoai_embed_endpoint = get_llm_embed_instance()
+    llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=task)
+    embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
 
     # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
     token_counter = TokenCountingHandler(
@@ -603,7 +606,9 @@ async def _execute_query_with_retry(
         metrics = _collect_llm_metrics(
             start_time=start_time,
             llm_endpoint=aoai_endpoint,
+            llm_deployment_name=deployment_name_chat,
             embed_endpoint=aoai_embed_endpoint,
+            embed_deployment_name=deployment_name_embed,
             query=query,
             response=response_text,
             actual_prompt_tokens=actual_prompt_tokens,
@@ -646,7 +651,8 @@ async def _run_parallel_queries(
     curr_persona_entity: dict,
     qa_prompt,
     persona_odata_filter,
-    topK: int = 3
+    topK: int = 3,
+    task: str="response"
 ) -> Tuple[List[str], List[Dict[str, Any]], str]:
     """
     Run multiple query iterations in parallel and collect all metrics.
@@ -667,7 +673,8 @@ async def _run_parallel_queries(
             iteration=i,
             qa_prompt=qa_prompt,
             persona_odata_filter=persona_odata_filter,
-            topK=topK
+            topK=topK,
+            task=task
         )
         for i in range(no_of_iterations)
     ]
@@ -716,7 +723,7 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
         refinement_prompt = template.render(original_response=response_text)
 
         # Get LLM instance for refinement
-        llm, aoai_endpoint = get_llm_chat_instance(maxTokens=16000)
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=16000, task="brand_guidelines")
 
         logging.info("Applying brand guidelines to response...")
 
@@ -734,7 +741,7 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
         metrics = {
             "brand_guidelines_applied": True,
             "brand_guidelines_latency_seconds": latency,
-            "brand_guidelines_llm_used": aoai_endpoint,
+            "brand_guidelines_llm_used": f"{deployment_name} - {aoai_endpoint}",
             "brand_guidelines_input_tokens": input_tokens,
             "brand_guidelines_output_tokens": output_tokens,
             "brand_guidelines_success": True,
@@ -831,7 +838,8 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
                     curr_persona_entity=curr_persona_entity,
                     qa_prompt=qa_prompt,
                     persona_odata_filter=persona_odata_filter,
-                    topK=topK
+                    topK=topK,
+                    task=task
                 )
             )
 
@@ -986,7 +994,7 @@ def extract_and_validate_parameters(req):
         'prompt_version': int(activity.get("prompt_version", 1)),
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
-        'model_selected': activity.get("model_selected", model_selected),
+        'model_selected': activity.get("model_selected", models_gpt['response']),
         'rag_index': activity.get("rag_index", "97"),
         'question_type': activity.get("question_type", "Non-Iterative"),
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),
@@ -1084,7 +1092,7 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
         )
         
         # Get LLM instance
-        llm, aoai_endpoint = get_llm_chat_instance(maxTokens=2000)
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000)
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(followup_prompt)
@@ -1104,7 +1112,7 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
             "status": "success",
             "unified_followup_generated": True,
             "unified_followup_latency_seconds": latency,
-            "unified_followup_llm_used": aoai_endpoint,
+            "unified_followup_llm_used": f"{deployment_name} - {aoai_endpoint}",
             "unified_followup_input_tokens": input_tokens,
             "unified_followup_output_tokens": output_tokens,
             "unified_followup_success": True,
@@ -1444,7 +1452,8 @@ async def generate_similarities_differences(
                 system_message="You are an expert marketing analyst who compares audience responses and extracts key insights.",
                 temperature=0.7,
                 max_tokens=4000,
-                selected_instance=None  # Random selection
+                selected_instance=None,  # Random selection
+                task="similarity_difference"
             )
             
             # Update metrics with usage stats
@@ -1683,7 +1692,7 @@ async def generate_unified_message(
         )
         
         # Get LLM instance
-        llm, aoai_endpoint = get_llm_chat_instance(maxTokens=16000)
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=16000)
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(unified_prompt)
@@ -1710,7 +1719,7 @@ async def generate_unified_message(
         metrics = {
             "unified_message_generated": True,
             "unified_message_latency_seconds": latency,
-            "unified_message_llm_used": aoai_endpoint,
+            "unified_message_llm_used": f"{deployment_name} - {aoai_endpoint}",
             "unified_message_input_tokens": input_tokens,
             "unified_message_output_tokens": output_tokens,
             "unified_message_success": True,

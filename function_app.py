@@ -20,13 +20,12 @@ from azure.storage.blob import (
     BlobSasPermissions
 )
 
-from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data
+from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
 from utils.utils_db import get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
 from utils.utils_email import process_impact_tracker_emails
-from utils.utils_blob import blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
@@ -2057,6 +2056,7 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     }
     """
     start_time = time.time()
+    file_name = datetime.fromtimestamp(start_time).strftime("%Y%m%d%H%M%S")
     try:
         body = req.get_json()
     except Exception:
@@ -2097,6 +2097,7 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     elapsed_time = time.time() - start_time
 
     summary = {
+        "file_name": file_name,
         "execution_latency" : round(elapsed_time, 2),
         "workers_info": workers_info,
         "total_tests": total_tests,
@@ -2110,6 +2111,13 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
     }
     logging.info(pformat(summary, indent=4))
     summary["results"] = results
+
+    upload_blob_data(
+        blob_service_client=blob_service_client, 
+        container_name="ama-parallel-testing", 
+        blob_name=f"{file_name}.json",
+        data = json.dumps(summary, indent=2, ensure_ascii=False).encode("utf-8")
+        )
 
     return func.HttpResponse(
         body=json.dumps(summary, indent=2),

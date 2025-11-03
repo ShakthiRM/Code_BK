@@ -5,7 +5,6 @@ import re
 from io import BytesIO
 from datetime import datetime, timezone
 from azure.storage.blob import BlobServiceClient
-from azure.data.tables import TableClient
 from azure.identity import DefaultAzureCredential
 import pandas as pd
 import numpy as np

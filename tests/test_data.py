@@ -9,7 +9,9 @@ The data is designed to be lightweight and fast to execute.
 """
 
 import os
-from utils.utils_openai import model_selected
+from utils.utils_openai import models_gpt
+
+model_selected = models_gpt['response']
 
 # Load the test query from file
 def load_test_query():

@@ -35,9 +35,11 @@ def run_all_health_checks(trigger="manual"):
         HEALTH_CHECK_EMAIL_RECIPIENTS
     )
     from utils.utils_connections import get_sql_connection
-    from utils.utils_openai import AzOAImodels,get_llm_chat_instance,get_llm_embed_instance,model_selected
+    from utils.utils_openai import AzOAImodels,get_llm_chat_instance,get_llm_embed_instance,models_gpt
     from utils.utils_chat import prepare_query, format_conversation, run_marketingMessagesRAGSimple, generate_followup_questions
     from utils.utils_email import send_health_check_email
+
+    model_selected = models_gpt['response']
 
     health_results = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -122,7 +124,7 @@ def run_all_health_checks(trigger="manual"):
         logger.info(f"[HEALTH CHECK] Testing LLM instance {instance_idx}...")
         start_time = time.time()
         try:
-            llm, llm_endpoint = get_llm_chat_instance(
+            llm, llm_endpoint, deployment_name = get_llm_chat_instance(
                 selected_instance=instance_idx,
                 maxTokens=100
             )
@@ -144,7 +146,7 @@ def run_all_health_checks(trigger="manual"):
 
             health_results["checks"].append({
                 "category": "openai_llm",
-                "instance": f"{model_selected} Instance {instance_idx} ({endpoint_parts})",
+                "instance": f"{deployment_name} Instance {instance_idx} ({endpoint_parts})",
                 "status": "healthy",
                 "latency_seconds": latency,
                 "endpoint": llm_endpoint,
@@ -159,7 +161,7 @@ def run_all_health_checks(trigger="manual"):
             all_latencies.append(latency)
             health_results["checks"].append({
                 "category": "openai_llm",
-                "instance": f"{model_selected} Instance {instance_idx}",
+                "instance": f"{deployment_name} Instance {instance_idx}",
                 "status": "unhealthy",
                 "latency_seconds": latency,
                 "endpoint": "",
@@ -178,7 +180,7 @@ def run_all_health_checks(trigger="manual"):
         logger.info(f"[HEALTH CHECK] Testing Embedding instance {instance_idx}...")
         start_time = time.time()
         try:
-            embed_model, embed_endpoint = get_llm_embed_instance(
+            embed_model, embed_endpoint, deployment_name = get_llm_embed_instance(
                 selected_instance=instance_idx
             )
 
@@ -193,7 +195,7 @@ def run_all_health_checks(trigger="manual"):
 
             health_results["checks"].append({
                 "category": "openai_embedding",
-                "instance": f"Embedding Instance {instance_idx} ({endpoint_parts})",
+                "instance": f"{deployment_name} Embedding Instance {instance_idx} ({endpoint_parts})",
                 "status": "healthy",
                 "latency_seconds": latency,
                 "endpoint": embed_endpoint,
@@ -208,7 +210,7 @@ def run_all_health_checks(trigger="manual"):
             all_latencies.append(latency)
             health_results["checks"].append({
                 "category": "openai_embedding",
-                "instance": f"Embedding Instance {instance_idx}",
+                "instance": f"{deployment_name} Embedding Instance {instance_idx}",
                 "status": "unhealthy",
                 "latency_seconds": latency,
                 "endpoint": "",

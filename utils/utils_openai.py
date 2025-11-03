@@ -14,29 +14,38 @@ from pydantic import BaseModel
 
 max_history_length = 5000
 
-
+## TODO : Add gpt-4o in env
 AzOAImodels = {
+            "gpt-5-nano": json.loads(os.getenv("AzOAI_model_config_gpt_5_nano", "[]").replace("'",'"')),
             "gpt-4.1": json.loads(os.getenv("AzOAI_model_config_gpt_4_1", "[]").replace("'",'"')),
-            "gpt-4o": json.loads(os.getenv("AzOAI_model_config_gpt_4_1", "[]").replace("'",'"')),
+            "gpt-4.1-mini": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_mini", "[]").replace("'",'"')),
+            "gpt-4.1-nano": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_nano", "[]").replace("'",'"')),
+            "gpt-4o": json.loads(os.getenv("AzOAI_model_config_gpt_4o", "[]").replace("'",'"')),
             "embedding": json.loads(os.getenv("embedding_config", "[]").replace("'",'"')),
         }
 
 # Token limits per model
 AzOAImodels_maxTokens = {
+            'gpt-5-nano': 32000,
             'gpt-4.1': 32000,
-            "gpt-4o": 16000,
-            "gpt-4": 2000,
-            "gpt-4o-mini": 6000,
-            "gpt-35-instruct": 2000,
-            "gpt-3.5": 2000,
-            'finetune': 500
+            'gpt-4.1-mini': 32000,
+            "gpt-4.1-nano": 32000,
+            "gpt-4o": 16000
         } 
 
+models_gpt = {
+    "response":os.getenv("gpt_model_response", "gpt-4.1"),
+    "follow_up": os.getenv("gpt_model_followup", "gpt-4.1"),
+    "similarity_difference": os.getenv("gpt_model_similarity_difference", "gpt-4.1"),
+    "structured_llm":os.getenv("gpt_model_structured_llm", "gpt-4.1"),
+    "brand_guidelines":os.getenv("gpt_model_brand_guidelines","gpt-4.1")
+}
 
-model_selected = os.getenv("gpt_model", "gpt-4.1")
 topK= int(os.getenv("topK", 5))
 
-def get_llm_chat_instance(selected_instance=None, maxTokens=None, timeout=360):
+def get_llm_chat_instance(selected_instance=None, maxTokens=None, timeout=360, task="response"):
+
+    model_selected = models_gpt[task]
 
     if maxTokens is None:
         maxTokens=AzOAImodels_maxTokens[model_selected]
@@ -46,10 +55,12 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, timeout=360):
     curr_AzOAI_model = curr_AzOAI_details['conn']
     aoai_endpoint = curr_AzOAI_model["api_base"]
     aoai_api_version = curr_AzOAI_model["api_version"]
+    model_name = curr_AzOAI_details['model']
+    deployment_name = curr_AzOAI_details['deployment']
 
     llm = AzureOpenAI(
-        model=curr_AzOAI_details['model'],
-        deployment_name=curr_AzOAI_details['deployment'],
+        model=model_name,
+        deployment_name=deployment_name,
         use_azure_ad=True,
         azure_endpoint=aoai_endpoint,
         api_version=aoai_api_version,
@@ -58,7 +69,7 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, timeout=360):
         timeout=timeout
     )
 
-    return llm, aoai_endpoint
+    return llm, aoai_endpoint, deployment_name
 
 def get_llm_embed_instance(selected_instance=None):
 
@@ -67,24 +78,26 @@ def get_llm_embed_instance(selected_instance=None):
     curr_AzOAI_embed_model = curr_AzOAI_embed_details['conn']
     aoai_embed_endpoint = curr_AzOAI_embed_model["api_base"]
     aoai_embed_api_version = curr_AzOAI_embed_model["api_version"]
+    model_name = curr_AzOAI_embed_details['model']
+    deployment_name = curr_AzOAI_embed_details['deployment']
 
     embed_model = AzureOpenAIEmbedding(
-        model=curr_AzOAI_embed_details['model'],
-        deployment_name=curr_AzOAI_embed_details['deployment'],
+        model=model_name,
+        deployment_name=deployment_name,
         use_azure_ad=True,
         azure_ad_token_provider=token_provider,
         azure_endpoint=aoai_embed_endpoint,
         api_version=aoai_embed_api_version
     )
 
-    return embed_model, aoai_embed_endpoint
+    return embed_model, aoai_embed_endpoint, deployment_name
 
-def get_structured_llm_client(selected_instance=None):
+def get_structured_llm_client(selected_instance=None, task='structured_llm'):
     
     if selected_instance is None:
-        curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0]
+        curr_AzOAI_details = random.choices(AzOAImodels[models_gpt[task]])[0]
     else:
-        curr_AzOAI_details = AzOAImodels[model_selected][selected_instance]
+        curr_AzOAI_details = AzOAImodels[models_gpt[task]][selected_instance]
     
     curr_AzOAI_model = curr_AzOAI_details['conn']
     aoai_endpoint = curr_AzOAI_model["api_base"]
@@ -107,13 +120,14 @@ def call_structured_llm(
     system_message: str = "You are a helpful AI assistant.",
     temperature: float = 0.1,
     max_tokens: int = 4000,
-    selected_instance: int = None
+    selected_instance: int = None,
+    task: str = "structured_llm"
 ):
     
     import logging
     
     try:
-        client, deployment_name, endpoint = get_structured_llm_client(selected_instance)
+        client, deployment_name, endpoint = get_structured_llm_client(selected_instance, task=task)
         
         logging.info(f"Calling structured LLM at {endpoint} with deployment {deployment_name}")
         
@@ -124,7 +138,7 @@ def call_structured_llm(
                 {"role": "user", "content": prompt}
             ],
             response_format=response_model,
-            temperature=temperature,
+            # temperature=temperature,
             #max_tokens=max_tokens
         )
         
