@@ -165,10 +165,15 @@ def promptflow_local(test_num:int, req):
                 # Use semicolon separator for audience_row_key and audience_selected
                 unified_audience_row_key = f"{audience_1_key};{audience_2_key}"
                 unified_audience_selected = f"{audience_1_name};{audience_2_name}"
+                if "audiences_list" in params and params["audiences_list"]:
+                    audience_ids = ";".join([a.get("audience_id", "") for a in params["audiences_list"] if a.get("audience_id")])
+                else:
+                    audience_ids = "unified"
                 
                 formatted_responses = [{
                     "audience_row_key": unified_audience_row_key,
-                    "audience_id": "unified",
+                    #"audience_id": "unified",
+                    "audience_id": audience_ids,                   
                     "audience_selected": unified_audience_selected,
                     "reply": formatted_unified,
                     "reply_unformatted": unified_response,

@@ -639,10 +639,9 @@ def _build_new_response_output(
 
 
 def get_prompt_history(user_email, chat_session_id):
-    
     conn = get_sql_connection()
     cursor = conn.cursor()
-    
+
     try:
         columns_to_fetch = [
             "RowKey",
@@ -663,14 +662,14 @@ def get_prompt_history(user_email, chat_session_id):
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
-        
+
         logging.info(f"Executing SQL query on {GAI_Responses} for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
         cursor.execute(sql_query, user_email, chat_session_id)
-        
+
         rows = cursor.fetchall()
         if not rows:
             raise ValueError(f"No prompt history found for user_email: {user_email} and chat_session_id: {chat_session_id}")
-        
+
         column_names = [column[0] for column in cursor.description]
         first_row_dict = dict(zip(column_names, rows[0]))
 
@@ -682,19 +681,19 @@ def get_prompt_history(user_email, chat_session_id):
         tasks = first_row_dict["tasks"]
         blog_id = first_row_dict["blog_id"]
         image_id = first_row_dict["image_id"]
-        
+
         # Parse semicolon-separated audience data
         audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
         audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
         audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
-        
+
         if not audience_row_key_list:
             audience_row_key_list = [audience_row_keys or ""]
         if not audience_selected_list:
             audience_selected_list = [audience_selected_names or ""]
         if not audience_id_list:
             audience_id_list = [audience_ids or ""]
-        
+
         # Build audiences list
         audiences = []
         max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
@@ -704,7 +703,7 @@ def get_prompt_history(user_email, chat_session_id):
                 "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
                 "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
             })
-        
+
         # Build chat history
         chat_history = []
         for row in rows:
@@ -713,12 +712,12 @@ def get_prompt_history(user_email, chat_session_id):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
-            
+
             responses = []
             is_multi_audience = False
 
             try:
-                # If formatted reply looks like JSON => multi-audience
+                # CASE 3: Multi-audience JSON formatted reply
                 if reply_formatted and reply_formatted.strip().startswith("{"):
                     reply_dict = json.loads(reply_formatted)
                     reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
@@ -735,15 +734,30 @@ def get_prompt_history(user_email, chat_session_id):
                             "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
                             "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
                         })
+
+                # CASE 1 & 2: Non-JSON replies
                 else:
-                    # Single-audience case
-                    feedback_val = feedback_value if isinstance(feedback_value, str) else ""
-                    responses.append({
-                        "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
-                        "reply": reply_formatted or "",
-                        "reply_unformatted": reply_unformatted or "",
-                        "feedback": feedback_val
-                    })
+                    # Extract semicolon-separated audience_row_keys from this row
+                    aud_keys_raw = row_dict.get("audience_row_key", "")
+                    aud_keys = [k.strip() for k in aud_keys_raw.split(";") if k.strip()]
+
+                    # CASE 1: Multi-audience but single reply → preserve joined string (1234;5678)
+                    if len(aud_keys) > 1:
+                        responses.append({
+                            "audience_row_key": ";".join(aud_keys),
+                            "reply": reply_formatted or "",
+                            "reply_unformatted": reply_unformatted or "",
+                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                        })
+                    # CASE 2: Single audience reply → normal
+                    else:
+                        responses.append({
+                            "audience_row_key": aud_keys[0] if aud_keys else "",
+                            "reply": reply_formatted or "",
+                            "reply_unformatted": reply_unformatted or "",
+                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                        })
+
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
                 logging.warning(f"Failed to parse reply/feedback JSON, using fallback: {e}")
                 feedback_val = feedback_value if isinstance(feedback_value, str) else ""
@@ -753,7 +767,7 @@ def get_prompt_history(user_email, chat_session_id):
                     "reply_unformatted": reply_unformatted or "",
                     "feedback": feedback_val
                 })
-            
+
             chat_history.append({
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
@@ -761,8 +775,8 @@ def get_prompt_history(user_email, chat_session_id):
                 "responses": responses,
                 "similarities_differences": similarities_differences if is_multi_audience and len(audiences) > 1 else None
             })
-        
-        # Final output
+
+        # Final structured output
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
@@ -770,14 +784,14 @@ def get_prompt_history(user_email, chat_session_id):
             "audiences": audiences,
             "chat_history": chat_history
         }
-        
+
         if task_type == "Blog Review & Refine" and blog_id:
             final_output["blog_id"] = blog_id
         elif task_type == "Image" and image_id:
             final_output["image_id"] = image_id.split(",") if isinstance(image_id, str) else image_id
-        
+
         return final_output
-        
+
     finally:
         if cursor:
             cursor.close()
