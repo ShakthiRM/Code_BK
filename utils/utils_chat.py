@@ -18,7 +18,7 @@ from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.response_synthesizers import TreeSummarize, get_response_synthesizer, ResponseMode
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.callbacks import CallbackManager, TokenCountingHandler
-from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log
+from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log, RetryCallState
 
 from utils.utils_blob import download_blob, blob_service_client
 from utils.utils_image import json_to_structured_text
@@ -532,11 +532,64 @@ def _collect_llm_metrics(
         "timestamp": datetime.utcnow().isoformat()
     }
 
+async def _execute_query_with_retry_with_history(
+    index_name: str,
+    metadata_string_column: str,
+    query: str,
+    iteration: int,
+    qa_prompt,
+    persona_odata_filter,
+    topK: int = 5,
+    task:str = "response"
+    ):
+    # 1. Create the empty list to collect history
+    metrics = [] 
+
+    try:
+        # 2. Pass the list object to the decorated function
+        response_text, final_metrics = await _execute_query_with_retry(
+            index_name = index_name,
+            metadata_string_column = metadata_string_column,
+            query=query,
+            iteration=iteration,
+            qa_prompt=qa_prompt,
+            persona_odata_filter=persona_odata_filter,
+            topK=topK,
+            task=task,
+            metrics=metrics
+        )
+        
+        # Success logic: history_list will be empty
+        logging.info(f"Query with history succeeded after {len(final_metrics)} attempts")
+        return response_text, final_metrics
+
+    except Exception as e:
+        # Final failure logic: e will be the last re-raised exception
+        # history_list now contains the metrics from ALL failed attempts
+        logging.warning(f"Query failed after all retries. Error: {e}")
+        logging.warning(f"Total failed attempts recorded: {len(metrics)}")
+        logging.warning("Failure History:", metrics)
+        
+        # You can return the failure history here or handle it as needed
+        return None, metrics
+
+def log_attempt_count(retry_state: RetryCallState):
+    """Logs the final number of attempts when the function succeeds or fails."""
+    # retry_state.attempt_number is 1-indexed (1, 2, 3...)
+    # The number of *retries* is always attempt_number - 1
+    retries = retry_state.attempt_number - 1
+    
+    # You can log it or save it to a variable accessible to the function's scope
+    if retry_state.outcome.failed:
+        logging.warning(f"Function failed after {retries} retries (Attempt {retry_state.attempt_number}).")
+    else:
+        logging.info(f"Function succeeded after {retries} retries (Attempt {retry_state.attempt_number}).")
 
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=10),
     before_sleep=before_sleep_log(logger, logging.WARNING),
+    after=log_attempt_count,
     reraise=True
 )
 async def _execute_query_with_retry(
@@ -546,8 +599,9 @@ async def _execute_query_with_retry(
     iteration: int,
     qa_prompt,
     persona_odata_filter,
-    topK: int = 3,
-    task:str = "response"
+    topK: int = 5,
+    task:str = "response",
+    metrics: list = []
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Execute a single query with automatic retry using tenacity.
@@ -556,7 +610,6 @@ async def _execute_query_with_retry(
         Tuple of (response_text, metrics_dict)
     """
     start_time = time.time()
-    retry_count = 0
     error_details = ""
 
     # Get LLM and embed model
@@ -604,8 +657,7 @@ async def _execute_query_with_retry(
         actual_prompt_tokens = token_counter.prompt_llm_token_count
         actual_completion_tokens = token_counter.completion_llm_token_count
 
-        # Collect metrics for successful query with ACTUAL tokens
-        metrics = _collect_llm_metrics(
+        current_llm_metrics = _collect_llm_metrics(
             start_time=start_time,
             llm_endpoint=aoai_endpoint,
             llm_deployment_name=deployment_name_chat,
@@ -615,22 +667,21 @@ async def _execute_query_with_retry(
             response=response_text,
             actual_prompt_tokens=actual_prompt_tokens,
             actual_completion_tokens=actual_completion_tokens,
-            retry_count=retry_count,
             success=True
         )
 
-        logging.info(f"Iteration {iteration}: Completed successfully in {metrics['response_latency_seconds']}s")
+        # Collect metrics for successful query with ACTUAL tokens
+        metrics.append(current_llm_metrics)
+
+        logging.info(f"Iteration {iteration}: Completed successfully in {current_llm_metrics['response_latency_seconds']}s")
         logging.info(f"Iteration {iteration}: Token usage - Prompt: {actual_prompt_tokens}, Completion: {actual_completion_tokens}, Total: {actual_prompt_tokens + actual_completion_tokens}")
         return response_text, metrics
 
     except Exception as e:
-        retry_count += 1
         error_details = f"Iteration {iteration}: {str(e)}"
         logging.error(f"{error_details}")
 
-        # Tenacity will automatically retry, so we just re-raise
-        # On final failure, collect error metrics
-        metrics = _collect_llm_metrics(
+        metrics.append(_collect_llm_metrics(
             start_time=start_time,
             llm_endpoint=aoai_endpoint,
             llm_deployment_name=deployment_name_chat,
@@ -638,14 +689,11 @@ async def _execute_query_with_retry(
             embed_deployment_name=deployment_name_embed,
             query=query,
             response="",
-            retry_count=retry_count,
             success=False,
             error_details=error_details
-        )
+        ))
 
-        # Re-raise to trigger tenacity retry or final failure
         raise
-
 
 async def _run_parallel_queries(
     index_name: str,
@@ -654,7 +702,7 @@ async def _run_parallel_queries(
     no_of_iterations: int,
     qa_prompt,
     persona_odata_filter,
-    topK: int = 3,
+    topK: int = 5,
     task: str="response"
 ) -> Tuple[List[str], List[Dict[str, Any]], str]:
     """
@@ -669,7 +717,7 @@ async def _run_parallel_queries(
 
     # Create tasks for parallel execution
     tasks = [
-        _execute_query_with_retry(
+        _execute_query_with_retry_with_history(
             index_name = index_name,
             metadata_string_column = metadata_string_column,
             query=query,
@@ -903,15 +951,15 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     overall_latency_seconds = round(overall_end_time - overall_start_time, 2)
 
     # Aggregate metrics
-    total_input_tokens = sum(m.get('response_input_tokens', 0) for m in all_metrics)
-    total_output_tokens = sum(m.get('response_output_tokens', 0) for m in all_metrics)
-    total_retries = sum(m.get('retry_count', 0) for m in all_metrics)
-    all_successful = all(m.get('success', False) for m in all_metrics) if all_metrics else False
-    success_rate = round(sum([i['success'] for i in all_metrics])/len(all_metrics),2) if all_metrics else 0
+    total_input_tokens = sum(curr_itr_success.get('response_input_tokens', 0) for itr in all_metrics for curr_itr_success in filter(lambda x: x.get('success'),itr))
+    total_output_tokens = sum(curr_itr_success.get('response_output_tokens', 0) for itr in all_metrics for curr_itr_success in filter(lambda x: x.get('success'),itr))
+    total_retries = sum(len(itr) for itr in all_metrics) - len(all_metrics) if all_metrics else 0
+    all_successful = all(curr_itr.get('success') for itr in all_metrics for curr_itr in itr)
+    success_rate = round(sum(curr_itr.get('success') for itr in all_metrics for curr_itr in itr)/len(all_metrics),2) if all_metrics else 0
 
     # Extract LLM endpoints used
-    llm_endpoints_used = list(set(m.get('response_llm_used', 'unknown') for m in all_metrics))
-    embed_endpoints_used = list(set(m.get('response_embedding_model_used', 'unknown') for m in all_metrics))
+    llm_endpoints_used = list(curr_itr.get('response_llm_used', 'unknown') for itr in all_metrics for curr_itr in itr)
+    embed_endpoints_used = list(curr_itr.get('response_embedding_model_used', 'unknown') for itr in all_metrics for curr_itr in itr)
 
     # Build comprehensive llm_error log (includes both success and failure info)
     llm_logs = {

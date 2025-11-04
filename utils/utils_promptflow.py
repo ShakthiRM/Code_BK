@@ -38,7 +38,7 @@ def promptflow_local(test_num:int, req):
 
     if test_flag:
         threading.current_thread().name = f"Worker-{test_num}"
-    start_time = time.time()
+    start_time_promptflow = time.time()
 
     retriever_type = "MarketingMessageSimplify"
     logging.info('Python HTTP trigger function processed a request.')
@@ -214,8 +214,8 @@ def promptflow_local(test_num:int, req):
 
                 output['status'] = [i.get('status') for i in formatted_responses]
                 output['status_percentage'] = round(sum([1 if status == "success" else 0 for status in output['status']])/len(output['status']),2) if len(output['status']) > 0 else 0
-                elapsed_time = time.time() - start_time
-                output["latency"] = round(elapsed_time, 2)
+                elapsed_time_promptflow = time.time() - start_time_promptflow
+                output["latency"] = round(elapsed_time_promptflow, 2)
                 output['llm_logs'] = comprehensive_llm_logs
                 
                 if not test_flag:
@@ -385,8 +385,8 @@ def promptflow_local(test_num:int, req):
         
         output['status'] = [i.get('status') for i in formatted_responses]
         output['status_percentage'] = round(sum([1 if status == "success" else 0 for status in output['status']])/len(output['status']),2) if len(output['status']) > 0 else 0
-        elapsed_time = time.time() - start_time
-        output["latency"] = round(elapsed_time, 2)
+        elapsed_time_promptflow = time.time() - start_time_promptflow
+        output["latency"] = round(elapsed_time_promptflow, 2)
         output['test_num'] = test_num
         output['llm_logs'] = comprehensive_llm_logs
 
@@ -446,8 +446,8 @@ def promptflow_local(test_num:int, req):
 
         error_output['status'] = ['Exception - failure']
         error_output['status_percentage'] = 0
-        elapsed_time = time.time() - start_time
-        error_output["latency"] = round(elapsed_time, 2)
+        elapsed_time_promptflow = time.time() - start_time_promptflow
+        error_output["latency"] = round(elapsed_time_promptflow, 2)
         error_output['test_num'] = test_num
         error_output['llm_logs'] = comprehensive_llm_logs
 
