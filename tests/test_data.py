@@ -102,8 +102,8 @@ HEALTH_CHECK_EMAIL_RECIPIENTS = [
 # Operations exceeding these thresholds will be flagged as "slow"
 LATENCY_THRESHOLDS = {
     "database": 3.0,        # Database queries should complete within 1 second
-    "openai_embedding": 10,  # Embedding API calls should complete within 3 seconds
-    "openai_llm": 10,       # LLM API calls should complete within 3 seconds
+    "openai_embedding": 5,  # Embedding API calls should complete within 3 seconds
+    "openai_llm": 5,       # LLM API calls should complete within 3 seconds
     "promptflow": 40,      # Full promptflow pipeline should complete within 10 seconds
     "generate_followup": 25  # Follow-up generation should complete within 5 seconds
 }

@@ -289,7 +289,8 @@ def send_health_check_email(recipients, health_results):
             }),
             'checks': health_results.get("checks", []),
             'failed_checks': failed_checks,
-            'next_check_time': next_check_str
+            'next_check_time': next_check_str,
+            'usage_statistics': health_results.get("usage_statistics", None)
         }
 
         html_content = template.render(template_context)

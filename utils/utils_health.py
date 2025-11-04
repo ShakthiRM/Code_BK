@@ -15,6 +15,80 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 logger = logging.getLogger(__name__)
 
 
+def calculate_usage_stats(usage_data):
+    """
+    Calculate usage statistics from AMA usage data.
+    
+    Args:
+        usage_data: List of dictionaries containing usage data with columns:
+                   user_email, pst_time, audience_selected, latency, 
+                   output_status, status, latency_seconds, llm_url, llm_logs
+    
+    Returns:
+        dict: Statistics including total requests, average latency, 
+              and counts for various status fields
+    """
+    if not usage_data:
+        return {
+            "total_requests": 0,
+            "avg_latency": 0.0,
+            "latency_ok": 0,
+            "latency_not_ok": 0,
+            "output_status_ok": 0,
+            "output_status_failed": 0,
+            "status_done": 0,
+            "status_other": 0
+        }
+    
+    total_requests = len(usage_data)
+    latency_sum = 0.0
+    latency_ok_count = 0
+    latency_not_ok_count = 0
+    output_ok_count = 0
+    output_failed_count = 0
+    status_done_count = 0
+    status_other_count = 0
+    
+    for row in usage_data:
+        # Latency statistics
+        latency_seconds = row.get('latency_seconds', 0)
+        if latency_seconds:
+            latency_sum += latency_seconds
+        
+        latency_status = row.get('latency', '')
+        if latency_status == 'OK':
+            latency_ok_count += 1
+        else:
+            latency_not_ok_count += 1
+        
+        # Output status statistics
+        output_status = row.get('output_status', '')
+        if output_status == 'OK':
+            output_ok_count += 1
+        else:
+            output_failed_count += 1
+        
+        # Status statistics
+        status = row.get('status', '')
+        if status == 'DONE':
+            status_done_count += 1
+        else:
+            status_other_count += 1
+    
+    avg_latency = latency_sum / total_requests if total_requests > 0 else 0.0
+    
+    return {
+        "total_requests": total_requests,
+        "avg_latency": round(avg_latency, 3),
+        "latency_ok": latency_ok_count,
+        "latency_not_ok": latency_not_ok_count,
+        "output_status_ok": output_ok_count,
+        "output_status_failed": output_failed_count,
+        "status_done": status_done_count,
+        "status_other": status_other_count
+    }
+
+
 def run_all_health_checks(trigger="manual"):
     """
     Run all health checks with multi-instance testing and latency tracking.
@@ -509,6 +583,50 @@ def run_all_health_checks(trigger="manual"):
     has_slow_checks = any(check.get("is_slow", False) for check in health_results["checks"])
     if health_results["overall_status"] == "healthy" and has_slow_checks:
         health_results["overall_status"] = "slow"
+
+    # Test 5: AMA Usage Statistics
+    logger.info("[HEALTH CHECK] Fetching AMA usage statistics...")
+    try:
+        from utils.utils_db import get_ama_usage
+        
+        usage_data = get_ama_usage()
+        
+        # Separate single vs multi-audience requests
+        single_audience_data = []
+        multi_audience_data = []
+        
+        for row in usage_data:
+            audience_selected = row.get('audience_selected', '')
+            # Check if multi-audience (contains semicolon)
+            if ';' in audience_selected:
+                multi_audience_data.append(row)
+            else:
+                single_audience_data.append(row)
+        
+        # Calculate statistics for single-audience requests
+        single_stats = calculate_usage_stats(single_audience_data)
+        
+        # Calculate statistics for multi-audience requests
+        multi_stats = calculate_usage_stats(multi_audience_data)
+        
+        # Add to health results
+        health_results["usage_statistics"] = {
+            "single_audience": single_stats,
+            "multi_audience": multi_stats,
+            "total_requests": len(usage_data)
+        }
+        
+        logger.info(f"[HEALTH CHECK] AMA Usage Stats: Single={single_stats['total_requests']}, Multi={multi_stats['total_requests']}")
+        
+    except Exception as e:
+        logger.error(f"[HEALTH CHECK] Failed to fetch AMA usage statistics: {e}")
+        # Don't fail the entire health check, just log the error
+        health_results["usage_statistics"] = {
+            "error": str(e),
+            "single_audience": {},
+            "multi_audience": {},
+            "total_requests": 0
+        }
 
     # Send email report
     if HEALTH_CHECK_EMAIL_RECIPIENTS:

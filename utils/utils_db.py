@@ -52,6 +52,46 @@ def get_impact_tracker_tasks(user_email):
     return data
 
 
+def get_ama_usage():
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    
+    sql_query = f"EXEC {db_schema}.GetAMAUsageSummary"
+
+    logging.info(f"Executing {sql_query}")
+    
+    try:
+        cursor.execute(sql_query)
+        
+        rows = cursor.fetchall()
+        column_names = [column[0] for column in cursor.description]
+        
+        # Convert rows to dictionaries, handling datetime objects
+        data = []
+        for row in rows:
+            row_dict = {}
+            for col_name, value in zip(column_names, row):
+                # Convert datetime objects to strings to avoid ODBC type issues
+                if hasattr(value, 'isoformat'):  # datetime object
+                    row_dict[col_name] = value.isoformat()
+                else:
+                    row_dict[col_name] = value
+            data.append(row_dict)
+        
+        return data
+        
+    except Exception as e:
+        logging.error(f"Error executing {sql_query}: {e}")
+        raise e
+    
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
 def get_impact_leadership():
     
     conn = get_sql_connection()

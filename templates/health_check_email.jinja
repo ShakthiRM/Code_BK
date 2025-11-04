@@ -112,6 +112,93 @@
 </head>
 <body>
     <h3 style="color: #495057;">Performance Report ({{ timestamp_pst }})</h3>
+    
+    <!-- AMA Usage Statistics Section -->
+    {% if usage_statistics and not usage_statistics.get('error') %}
+    <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
+        <h4 style="margin-top: 0; color: #495057;">AMA Usage Statistics</h4>
+        
+        <div style="display: flex; gap: 15px;">
+            <!-- Single Audience Statistics -->
+            <div style="flex: 1; background: white; padding: 12px; border-radius: 4px; border: 1px solid #dee2e6;">
+                <h5 style="margin: 0 0 10px 0; color: #495057; text-align: center;">Single Audience</h5>
+                <p style="margin: 5px 0; font-size: 9pt; text-align: center;">
+                    <strong>Total:</strong> {{ usage_statistics.single_audience.total_requests }} | 
+                    <strong>Avg Latency:</strong> {{ "%.3f"|format(usage_statistics.single_audience.avg_latency) }}s
+                </p>
+                <table style="width: 100%; font-size: 9pt; border-collapse: collapse; margin-top: 10px;">
+                    <thead>
+                        <tr>
+                            <th style="background: #e9ecef; padding: 6px; text-align: left; border: 1px solid #dee2e6;">Metric</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">OK</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">Not OK</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Latency</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.latency_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.latency_not_ok }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Output Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.output_status_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.output_status_failed }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.status_done }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.status_other }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- Multi-Audience Statistics -->
+            <div style="flex: 1; background: white; padding: 12px; border-radius: 4px; border: 1px solid #dee2e6;">
+                <h5 style="margin: 0 0 10px 0; color: #495057; text-align: center;">Multi-Audience</h5>
+                <p style="margin: 5px 0; font-size: 9pt; text-align: center;">
+                    <strong>Total:</strong> {{ usage_statistics.multi_audience.total_requests }} | 
+                    <strong>Avg Latency:</strong> {{ "%.3f"|format(usage_statistics.multi_audience.avg_latency) }}s
+                </p>
+                <table style="width: 100%; font-size: 9pt; border-collapse: collapse; margin-top: 10px;">
+                    <thead>
+                        <tr>
+                            <th style="background: #e9ecef; padding: 6px; text-align: left; border: 1px solid #dee2e6;">Metric</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">OK</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">Not OK</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Latency</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.latency_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.latency_not_ok }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Output Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.output_status_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.output_status_failed }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.status_done }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.status_other }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% elif usage_statistics and usage_statistics.get('error') %}
+    <div style="background: #fff3cd; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #ffc107;">
+        <h4 style="margin-top: 0; color: #856404;">⚠️ AMA Usage Statistics - Error</h4>
+        <p style="margin: 0; font-size: 9pt; color: #856404;">
+            Failed to retrieve usage statistics: {{ usage_statistics.error }}
+        </p>
+    </div>
+    {% endif %}
+    
     <table>
         <thead>
             <tr>
@@ -160,10 +247,10 @@
                         • Max latency: &lt; 3s
                     {% elif check.category == 'openai_llm' %}
                         • Chat completion received<br>
-                        • Max latency: &lt; 10s
+                        • Max latency: &lt; 5s
                     {% elif check.category == 'openai_embedding' %}
                         • Embedding generated<br>
-                        • Max latency: &lt; 10s
+                        • Max latency: &lt; 5s
                     {% elif check.category == 'promptflow' %}
                         • Response ≥ 50 chars<br>
                         • No errors in execution<br>

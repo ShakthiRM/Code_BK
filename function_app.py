@@ -573,14 +573,16 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
         cursor = conn.cursor()
 
         columns_to_fetch = [
-            "ChatSessionID",
-            "Title",
-            "TimeDate"
+            "p.ChatSessionID",
+            "p.Title",
+            "p.TimeDate",
+            "g.audience_selected"
         ]
         columns_str = ", ".join(columns_to_fetch)
         query = f"""
             SELECT {columns_str}
-            FROM {PromptHistoryTitle}
+            FROM {PromptHistoryTitle} p
+            INNER JOIN {GAI_Responses} g on p.ChatSessionID=g.ChatSessionID
             WHERE UserEmail = ?
             ORDER BY TimeDate DESC
         """ 
@@ -591,7 +593,7 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
         result = [
             {
                 "chat_session_id": row[0],
-                "title": row[1],
+                "title": f"{row[1]} - {row[3]}",
                 "time_date": row[2]
             }
             for row in rows
