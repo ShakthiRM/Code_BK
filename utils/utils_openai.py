@@ -30,22 +30,26 @@ AzOAImodels_maxTokens = {
             'gpt-4.1': 32000,
             'gpt-4.1-mini': 32000,
             "gpt-4.1-nano": 32000,
-            "gpt-4o": 16000
+            "gpt-4o": 16000,
         } 
 
-models_gpt = {
-    "response":os.getenv("gpt_model_response", "gpt-4.1"),
-    "follow_up": os.getenv("gpt_model_followup", "gpt-4.1"),
-    "similarity_difference": os.getenv("gpt_model_similarity_difference", "gpt-4.1"),
-    "structured_llm":os.getenv("gpt_model_structured_llm", "gpt-4.1"),
-    "brand_guidelines":os.getenv("gpt_model_brand_guidelines","gpt-4.1")
+tasks_config = {
+    "response": {"model_name": os.getenv("gpt_model_response", "gpt-4.1"), "timeout": 360},
+    "follow_up": {"model_name": os.getenv("gpt_model_followup", "gpt-4.1"), "timeout": 45},
+    "similarity_difference": {"model_name": os.getenv("gpt_model_similarity_difference", "gpt-4.1"), "timeout": 45},
+    "structured_llm": {"model_name": os.getenv("gpt_model_structured_llm", "gpt-4.1"), "timeout": 45},
+    "brand_guidelines": {"model_name": os.getenv("gpt_model_brand_guidelines","gpt-4.1"), "timeout": 45},
 }
 
 topK= int(os.getenv("topK", 5))
 
-def get_llm_chat_instance(selected_instance=None, maxTokens=None, timeout=360, task="response"):
+def get_task_config(task: str = 'response'):
+    task_config = tasks_config[task]
+    return task_config['model_name'], task_config['timeout']
 
-    model_selected = models_gpt[task]
+def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response"):
+
+    model_selected, timeout = get_task_config(task=task)
 
     if maxTokens is None:
         maxTokens=AzOAImodels_maxTokens[model_selected]
@@ -93,11 +97,13 @@ def get_llm_embed_instance(selected_instance=None):
     return embed_model, aoai_embed_endpoint, deployment_name
 
 def get_structured_llm_client(selected_instance=None, task='structured_llm'):
+
+    model_selected, timeout = get_task_config(task=task)
     
     if selected_instance is None:
-        curr_AzOAI_details = random.choices(AzOAImodels[models_gpt[task]])[0]
+        curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0]
     else:
-        curr_AzOAI_details = AzOAImodels[models_gpt[task]][selected_instance]
+        curr_AzOAI_details = AzOAImodels[model_selected][selected_instance]
     
     curr_AzOAI_model = curr_AzOAI_details['conn']
     aoai_endpoint = curr_AzOAI_model["api_base"]
@@ -108,7 +114,8 @@ def get_structured_llm_client(selected_instance=None, task='structured_llm'):
     client = NativeAzureOpenAI(
         azure_endpoint=aoai_endpoint,
         api_version=aoai_api_version,
-        azure_ad_token_provider=token_provider
+        azure_ad_token_provider=token_provider,
+        timeout=timeout,
     )
     
     return client, deployment_name, aoai_endpoint

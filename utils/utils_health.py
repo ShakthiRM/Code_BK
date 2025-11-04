@@ -109,11 +109,11 @@ def run_all_health_checks(trigger="manual"):
         HEALTH_CHECK_EMAIL_RECIPIENTS
     )
     from utils.utils_connections import get_sql_connection
-    from utils.utils_openai import AzOAImodels,get_llm_chat_instance,get_llm_embed_instance,models_gpt
+    from utils.utils_openai import AzOAImodels,get_llm_chat_instance,get_llm_embed_instance,get_task_config
     from utils.utils_chat import prepare_query, format_conversation, run_marketingMessagesRAGSimple, generate_followup_questions
     from utils.utils_email import send_health_check_email
 
-    model_selected = models_gpt['response']
+    model_selected, _ = get_task_config(task='response')
 
     health_results = {
         "timestamp": datetime.now(timezone.utc).isoformat(),

@@ -24,7 +24,7 @@ from utils.utils_blob import download_blob, blob_service_client
 from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
-from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, models_gpt, max_history_length, call_structured_llm
+from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
 credential = DefaultAzureCredential()
@@ -297,10 +297,12 @@ def format_conversation(history: list) -> str:
             logging.warning(f"unable to parse history output: {e}")
             pass
 
+    model_selected, _ = get_task_config(task='response')
+
     for turn in reversed(conversation_history):
         turnStr = format_turn(turn["speaker"], turn["message"])
         newResult = turnStr + result
-        if num_tokens_from_string(newResult) > AzOAImodels_maxTokens.get(models_gpt['response'], 8500):
+        if num_tokens_from_string(newResult) > AzOAImodels_maxTokens.get(model_selected, 8500):
             break
         result = newResult
 
@@ -532,7 +534,7 @@ def _collect_llm_metrics(
 
 
 @retry(
-    stop=stop_after_attempt(1),
+    stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=10),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True
@@ -631,7 +633,9 @@ async def _execute_query_with_retry(
         metrics = _collect_llm_metrics(
             start_time=start_time,
             llm_endpoint=aoai_endpoint,
+            llm_deployment_name=deployment_name_chat,
             embed_endpoint=aoai_embed_endpoint,
+            embed_deployment_name=deployment_name_embed,
             query=query,
             response="",
             retry_count=retry_count,
@@ -648,7 +652,6 @@ async def _run_parallel_queries(
     metadata_string_column: str,
     query: str,
     no_of_iterations: int,
-    curr_persona_entity: dict,
     qa_prompt,
     persona_odata_filter,
     topK: int = 3,
@@ -803,7 +806,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     nest_asyncio.apply()
 
 
-    curr_persona_entity,index_name,  metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(audience_row_key)
+    _,index_name,  metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(audience_row_key)
 
 
 
@@ -835,7 +838,6 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
                     metadata_string_column = metadata_string_column,
                     query=query,
                     no_of_iterations=no_of_iterations,
-                    curr_persona_entity=curr_persona_entity,
                     qa_prompt=qa_prompt,
                     persona_odata_filter=persona_odata_filter,
                     topK=topK,
@@ -980,6 +982,8 @@ def extract_and_validate_parameters(req):
         if missing_audience_fields:
             raise ValueError(f"Audience at index {idx} is missing required field(s): {', '.join(missing_audience_fields)}")
 
+    model_selected, _ = get_task_config(task='response')
+
     params = {
         'row_key': activity["row_key"],
         'query': activity["query"],
@@ -994,7 +998,7 @@ def extract_and_validate_parameters(req):
         'prompt_version': int(activity.get("prompt_version", 1)),
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
-        'model_selected': activity.get("model_selected", models_gpt['response']),
+        'model_selected': activity.get("model_selected", model_selected),
         'rag_index': activity.get("rag_index", "97"),
         'question_type': activity.get("question_type", "Non-Iterative"),
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),

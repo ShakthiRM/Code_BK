@@ -75,7 +75,7 @@ def promptflow_local(test_num:int, req):
         )
 
         logging.info(f"Chat history: {chat_history}")
-        res_format_conversation,trimmed_conversation = format_conversation(history=chat_history)
+        _,trimmed_conversation = format_conversation(history=chat_history)
      
         starttime = datetime.now(timezone.utc)
 

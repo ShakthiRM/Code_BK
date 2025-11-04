@@ -9,9 +9,9 @@ The data is designed to be lightweight and fast to execute.
 """
 
 import os
-from utils.utils_openai import models_gpt
+from utils.utils_openai import get_task_config
 
-model_selected = models_gpt['response']
+model_selected, _ = get_task_config(task='response')
 
 # Load the test query from file
 def load_test_query():
@@ -95,7 +95,8 @@ HEALTH_CHECK_EMAIL_RECIPIENTS = [
     "v-sabirami@microsoft.com",
     "v-kmosha@microsoft.com",
     "v-jshubham@microsoft.com",
-    "v-sanjuyadav@microsoft.com"
+    "v-sanjuyadav@microsoft.com",
+    "v-cmooventh@microsoft.com",
 ]
 
 # Performance thresholds (in seconds)
