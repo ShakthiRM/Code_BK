@@ -223,7 +223,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         allowed_combinations = {
             "AI Sentiment": ["AI Optimist", "AI Neutral", "AI Pessimist"],
             "BDM": ["BDM"],
-            "Developers": ["Developers Overall", "AI Developer", "Decision Maker", "Enterprise Developer", "ISV/SDC Developer"],
+            "Developers": ["Developers Overall", "AI Developer", "Developer Decision Maker", "Enterprise Developer", "ISV/SDC Developer"],
             "Gaming": ["General Gamers", "Xbox Gamers"],
             "ITDM": ["ITDM"],
             "iWorker":["iWorker"],
@@ -647,89 +647,66 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="share_session_id_mapping")
 @app.route(route="share_session_id_mapping", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
 def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
+
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
 
-        # Parse JSON input
         req_json = req.get_json()
-        parameters = req_json.get("parameters", {})
+        parameters = req_json["parameters"]
+        
+        user_email = parameters['user_email']
+        share_session_id = parameters['share_session_id']
+        chat_session_id = parameters['chat_session_id']
+        row_key = parameters['row_key']
+        audience_row_key = parameters.get('audience_row_key')
 
-        user_email = parameters.get("user_email")
-        share_session_id = parameters.get("share_session_id")
-        chat_session_id = parameters.get("chat_session_id")
-        row_key = parameters.get("row_key")
-        audience_row_key = parameters.get("audience_row_key", "").strip()
-
-        # ---- Validation ----
-        if not all([user_email, share_session_id, chat_session_id, row_key]):
-            return func.HttpResponse(
-                json.dumps({"error": "Missing required parameters: user_email, share_session_id, chat_session_id, or row_key."}),
-                mimetype="application/json",
-                status_code=400
-            )
-
-        # ---- Check if mapping already exists ----
-        check_query = f"""
-            SELECT COUNT(*) 
-            FROM {ShareChatSessionMapping}
-            WHERE ChatSessionID = ? AND RowKey = ? AND user_email = ? AND ShareSessionID = ?
-        """
-        cursor.execute(check_query, (chat_session_id, row_key, user_email, share_session_id))
-        existing_count = cursor.fetchone()[0]
-
-        if existing_count > 0:
-            return func.HttpResponse(
-                json.dumps({
-                    "status": "exists",
-                    "message": f"Mapping already exists for ChatSessionID {chat_session_id}, RowKey {row_key}, and ShareSessionID {share_session_id}."
-                }),
-                mimetype="application/json",
-                status_code=200
-            )
-
-        # ---- Insert only the single matching record ----
         insert_query = f"""
-            INSERT INTO {ShareChatSessionMapping} (
-                ChatSessionID, RowKey, ShareSessionID, user_email, audience_row_key
-            )
-            SELECT 
-                ChatSessionID, RowKey, ?, user_email, ?
-            FROM {GAI_Responses}
-            WHERE ChatSessionID = ? 
-              AND user_email = ?
-              AND RowKey = ?
-        """
+            WITH NumberedResults AS (  
+                SELECT   
+                    ChatSessionID,   
+                    RowKey,   
+                    ? as ShareSessionID,
+                    user_email,  
+                    ? as audience_row_key,
+                    ROW_NUMBER() OVER (ORDER BY start_time ASC) as RowNum  
+                FROM {GAI_Responses}
+                WHERE ChatSessionID = ? 
+                AND user_email = ?
+            )  
 
+            INSERT INTO {ShareChatSessionMapping} (
+            ChatSessionID, RowKey, ShareSessionID, user_email,audience_row_key
+            )
+            SELECT ChatSessionID, RowKey, ShareSessionID, user_email, audience_row_key
+            FROM NumberedResults  
+            WHERE RowNum <= (SELECT RowNum FROM NumberedResults WHERE RowKey = ?)  
+            """
         cursor.execute(insert_query, (
-            share_session_id,
-            audience_row_key,     # e.g., "A001;A002" stays as one value
-            chat_session_id,
-            user_email,
-            row_key
+            share_session_id, audience_row_key,chat_session_id, user_email, row_key
         ))
         conn.commit()
 
         return func.HttpResponse(
-            json.dumps({
-                "status": "success",
-                "message": f"Share session ID {share_session_id} mapped successfully for ChatSessionID {chat_session_id}.",
-                "inserted_row_key": row_key,
-                "audience_row_key": audience_row_key
-            }),
+            json.dumps({"status": "success", "message": f"Share session ID {share_session_id} mapped to chat session ID {chat_session_id} for user {user_email}."}),
             mimetype="application/json",
             status_code=200
         )
 
-    # ---- Error Handling ----
     except json.JSONDecodeError as e:
-        logging.error(f"Invalid JSON input: {e}")
+        logging.error(f"Invalid JSON in request body: {str(e)}")
         return func.HttpResponse(
-            json.dumps({"error": "Invalid JSON in request body."}),
+            json.dumps({"error": "Invalid JSON format in request body."}),
             mimetype="application/json",
             status_code=400
         )
-
+    except KeyError as e:
+        logging.error(f"Missing parameter in request: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": f"Missing required parameter in request: {str(e)}"}),
+            mimetype="application/json",
+            status_code=400
+        )
     except pyodbc.Error as db_err:
         logging.exception(f"Database error occurred: {db_err}")
         return func.HttpResponse(
@@ -737,22 +714,20 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=500
         )
-
     except Exception as e:
-        logging.exception(f"Unexpected error in share_session_id_mapping: {e}")
+        logging.exception("An unexpected error occurred in main function.")
         return func.HttpResponse(
-            json.dumps({"error": "Unexpected error.", "details": str(e)}),
+            json.dumps({"error": "Something went wrong.", "details": str(e)}),
             mimetype="application/json",
             status_code=500
         )
-
     finally:
-        # ---- Always clean up connections ----
         if cursor:
             cursor.close()
         if conn:
             conn.close()
-        logging.info("SQL connection closed for share_session_id_mapping")
+        logging.info("SQL connection and cursor closed for share_session_id_mapping function.")
+
 
 @app.function_name(name="share_session_history")
 @app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)

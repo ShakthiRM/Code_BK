@@ -849,13 +849,14 @@ def get_share_session_history(share_session_id, audience_row_key):
 
     try:
         columns_to_fetch = [
-            "RowKey", "start_time", "audience_selected", "query",
+            "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
             "response_comparison", "Feedback"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
+        # ✅ Fetch all records linked to this share_session_id (like old code)
         sql_query = f"""
             SELECT {columns_str}
             FROM {GAI_Responses}
@@ -866,40 +867,51 @@ def get_share_session_history(share_session_id, audience_row_key):
             )
             ORDER BY start_time ASC
         """
-
         cursor.execute(sql_query, (share_session_id,))
         rows = cursor.fetchall()
+
         if not rows:
             raise ValueError(f"No share session history found for share_session_id: {share_session_id}")
 
         column_names = [col[0] for col in cursor.description]
-        first_row_dict = dict(zip(column_names, rows[0]))
 
-        # Extract metadata
-        task_type = first_row_dict["task_type"]
-        audience_selected_names = first_row_dict["audience_selected"]
-        audience_ids = first_row_dict["audience_id"]
-        audience_row_keys = first_row_dict["audience_row_key"]
-        tasks = first_row_dict["tasks"]
-        blog_id = first_row_dict["blog_id"]
-        image_id = first_row_dict["image_id"]
+        # ✅ Collect all distinct task-level metadata across all rows
+        task_type = None
+        tasks = None
+        blog_id = None
+        image_id = None
+        all_audiences = {}
 
-        # Build audience lists
-        audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
-        audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
-        audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
+        # --- Aggregate all audiences from all rows ---
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            task_type = task_type or row_dict.get("task_type")
+            tasks = tasks or row_dict.get("tasks")
+            blog_id = blog_id or row_dict.get("blog_id")
+            image_id = image_id or row_dict.get("image_id")
 
-        # Map audiences
-        audiences = []
-        max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
-        for idx in range(max_len):
-            audiences.append({
-                "audience_row_key": audience_row_key_list[idx] if idx < len(audience_row_key_list) else "",
-                "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
-                "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
-            })
+            audience_row_keys = row_dict.get("audience_row_key", "")
+            audience_selected_names = row_dict.get("audience_selected", "")
+            audience_ids = row_dict.get("audience_id", "")
 
-        # Build chat history
+            audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
+            audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
+            audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
+
+            max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
+            for idx in range(max_len):
+                ark = audience_row_key_list[idx] if idx < len(audience_row_key_list) else ""
+                if ark and ark not in all_audiences:
+                    all_audiences[ark] = {
+                        "audience_row_key": ark,
+                        "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
+                        "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
+                    }
+
+        # ✅ Convert audience dict → list
+        audiences = list(all_audiences.values())
+
+        # ✅ Build full chat history for all rows
         chat_history = []
         for row in rows:
             row_dict = dict(zip(column_names, row))
@@ -919,7 +931,6 @@ def get_share_session_history(share_session_id, audience_row_key):
                     feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
                     is_multi_audience = True
 
-                    # Create one response per audience
                     for audience in audiences:
                         aud_row_key = audience["audience_row_key"]
                         responses.append({
@@ -931,11 +942,9 @@ def get_share_session_history(share_session_id, audience_row_key):
 
                 # CASE 1 & 2: Non-JSON replies
                 else:
-                    # Extract semicolon-separated audience_row_keys from this row
                     aud_keys_raw = row_dict.get("audience_row_key", "")
                     aud_keys = [k.strip() for k in aud_keys_raw.split(";") if k.strip()]
 
-                    # CASE 1: Multi-audience but single reply
                     if len(aud_keys) > 1:
                         responses.append({
                             "audience_row_key": ";".join(aud_keys),
@@ -943,7 +952,6 @@ def get_share_session_history(share_session_id, audience_row_key):
                             "reply_unformatted": reply_unformatted or "",
                             "feedback": feedback_value if isinstance(feedback_value, str) else ""
                         })
-                    # CASE 2: Single audience reply
                     else:
                         responses.append({
                             "audience_row_key": aud_keys[0] if aud_keys else "",
@@ -953,7 +961,7 @@ def get_share_session_history(share_session_id, audience_row_key):
                         })
 
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
-                logging.warning(f"Failed to parse reply/feedback JSON, using fallback: {e}")
+                logging.warning(f"Failed to parse reply/feedback JSON, fallback used: {e}")
                 feedback_val = feedback_value if isinstance(feedback_value, str) else ""
                 responses.append({
                     "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
@@ -964,12 +972,14 @@ def get_share_session_history(share_session_id, audience_row_key):
 
             chat_history.append({
                 "row_key": row_dict["RowKey"],
+                "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": responses,
                 "similarities_differences": similarities_differences if is_multi_audience and len(audiences) > 1 else None
             })
 
+        # ✅ Final structured output
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
@@ -977,7 +987,6 @@ def get_share_session_history(share_session_id, audience_row_key):
             "chat_history": chat_history
         }
 
-        # Add optional fields
         if task_type == "Blog Review & Refine" and blog_id:
             final_output["blog_id"] = blog_id
         elif task_type == "Image" and image_id:
@@ -990,7 +999,9 @@ def get_share_session_history(share_session_id, audience_row_key):
             cursor.close()
         if conn:
             conn.close()
-        logging.info("SQL connection and cursor closed for get_share_session_history function.")
+        logging.info("SQL connection and cursor closed for get_share_session_history.")
+
+
 
 def get_task_critical_instructions(task_type):
     logging.info(f"Fetching task_critical_instructions for task_type: {task_type}")
