@@ -368,6 +368,84 @@ def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     return output
 
 
+def apply_comparison_table_classes(html: str) -> str:
+    """
+    Apply CSS classes to table elements within comparison HTML.
+    Removes all inline styles and existing classes from LLM-generated tables.
+    
+    Args:
+        html: HTML string containing comparison content
+        
+    Returns:
+        HTML string with clean comparison CSS classes applied
+    """
+    if not html or not isinstance(html, str):
+        return html
+    
+    try:
+        # Replace <table> tags (excluding self-closing)
+        html = re.sub(
+            r'<table(?:\s+[^/>]*?)?>',
+            lambda m: _inject_class(m.group(0), 'comparison-table'),
+            html,
+            flags=re.IGNORECASE
+        )
+        
+        # Replace <tr> tags (excluding self-closing)
+        html = re.sub(
+            r'<tr(?:\s+[^/>]*?)?>',
+            lambda m: _inject_class(m.group(0), 'comparison-table-row'),
+            html,
+            flags=re.IGNORECASE
+        )
+        
+        # Replace <th> tags (excluding self-closing)
+        html = re.sub(
+            r'<th(?:\s+[^/>]*?)?>',
+            lambda m: _inject_class(m.group(0), 'comparison-table-header'),
+            html,
+            flags=re.IGNORECASE
+        )
+        
+        # Replace <td> tags (excluding self-closing)
+        html = re.sub(
+            r'<td(?:\s+[^/>]*?)?>',
+            lambda m: _inject_class(m.group(0), 'comparison-table-cell'),
+            html,
+            flags=re.IGNORECASE
+        )
+        
+        return html
+    except Exception as e:
+        logging.error(f"Error applying comparison table classes: {e}")
+        return html
+
+
+def _inject_class(tag: str, class_name: str) -> str:
+    """Inject clean CSS class and remove all inline styles and existing classes from tag."""
+    if not tag or not isinstance(tag, str):
+        return tag
+    
+    try:
+        # Remove inline styles and existing classes
+        tag = re.sub(r'\s+style=["\'][^"\']*["\']', '', tag, flags=re.IGNORECASE)
+        tag = re.sub(r'\s+class=["\'][^"\']*["\']', '', tag, flags=re.IGNORECASE)
+        
+        # Handle both regular tags (<tag>) and self-closing tags (<tag />)
+        match = re.match(r'(<\w+)((?:\s+[^/>]*)?)(\s*/?>)', tag, re.IGNORECASE | re.DOTALL)
+        if match:
+            tag_opening = match.group(1)      # e.g., '<table'
+            rest_attributes = match.group(2)  # e.g., ' id="test"' or ''
+            closing = match.group(3)          # e.g., '>' or ' />'
+            
+            # Inject class after tag name
+            tag = f'{tag_opening} class="{class_name}"{rest_attributes}{closing}'
+        
+        return tag
+    except Exception as e:
+        logging.error(f"Error injecting class into tag '{tag[:50]}...': {e}")
+        return tag
+
 
 def get_table_entities(query, params=None):
     connection = get_sql_connection()
@@ -1565,7 +1643,11 @@ async def generate_similarities_differences(
         
         logging.info(f"Similarities/differences analysis generated successfully in {metrics['comparison_latency_seconds']}s")
        
-        html_output = replace_format_reply(html_output)
+        # Apply table classes to combined_summary tables
+        html_output = apply_comparison_table_classes(html_output)
+        
+        # Wrap in bot-response-content container
+        html_output = f'<div class="bot-response-content">{html_output}</div>'
         
         return html_output, metrics
         
