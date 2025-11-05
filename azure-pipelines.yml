@@ -20,8 +20,6 @@ variables:
     value: 'gai-audience-assistant-azfunc'
   - name: imageTag
     value: 'staging-v1.0.3-ci-cd'
-  - name: imageTagFromGitCommit
-    value: 'git-$(Build.SourceVersion)'
   - name: Codeql.Cadence
     value: 0
   
@@ -146,8 +144,6 @@ extends:
               outputs:
                 - output: containerImage
                   image: $(acrLoginServer)/$(imageName):$(imageTag)
-                - output: containerImage
-                  image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)
             steps:
               - checkout: self
                 clean: true
