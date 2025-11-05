@@ -426,7 +426,7 @@ def run_all_health_checks(trigger="manual"):
                 
                 # Calculate average response generation latency
                 if individual_metrics_list:
-                    response_latencies = [m.get("response_latency_seconds", 0) for m in individual_metrics_list if m.get("success")]
+                    response_latencies = [m[0].get("response_latency_seconds", 0) for m in individual_metrics_list if m[0].get("success")]
                     if response_latencies:
                         latency_breakdown["response_generation_avg"] = round(sum(response_latencies) / len(response_latencies), 3)
                 

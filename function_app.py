@@ -33,7 +33,7 @@ from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
 logger = logging.getLogger(__name__)
-
+logging.getLogger().setLevel(logging.ERROR)
 
 # Custom exception for LLM generation errors
 class LLMGenerationError(Exception):
@@ -611,7 +611,7 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
         ]
         columns_str = ", ".join(columns_to_fetch)
         query = f"""
-            SELECT {columns_str}
+            SELECT DISTINCT {columns_str}
             FROM {PromptHistoryTitle} p
             INNER JOIN {GAI_Responses} g on p.ChatSessionID=g.ChatSessionID
             WHERE UserEmail = ?

@@ -1465,7 +1465,7 @@ async def run_multi_audience_queries(
                 "audience_id": audience.get('audience_id', ''),
                 "audience_selected": audience.get('audience_selected', ''),
                 "result": {
-                    "reply": f"Error generating response for this audience: {str(e)}",
+                    "reply": f"Error generating response for this audience",
                     "source_nodes": json.dumps({"retrieved_memory": []}),
                     "no_of_iterations": no_of_iterations,
                     "MTFileName": "",

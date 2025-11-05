@@ -104,9 +104,27 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
     def _create_query_vector(self) -> Optional[List[Any]]:
         return None
 
+    def _limit_search_terms(self,full_text_query):
+        terms = full_text_query.split()
+        num_terms = len(terms)
+        num_search_fields = len(self._select_fields)
+        total_clauses = num_terms * num_search_fields
+
+        print(f"Estimated total clauses: {total_clauses}")
+
+        MAX_CLAUSES = 3000
+        if total_clauses > MAX_CLAUSES:
+            allowed_terms = MAX_CLAUSES #num_search_fields
+            full_text_query = ' '.join(terms[:allowed_terms])
+        
+        return full_text_query
+
     def _create_query_result(
             self, search_query: str, vectors: Optional[List[Any]]
         ) -> VectorStoreQueryResult:
+            
+            search_query = self._limit_search_terms(search_query)
+
             results = self._search_client.search(
                 search_text=search_query,
                 vector_queries=vectors,

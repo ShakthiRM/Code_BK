@@ -1,0 +1,194 @@
+Context:
+We have 88 use case descriptions for Copilot features in Microsoft Word for consumers. Our goal is to prioritize which features and use cases Microsoft should message to drive interest and usage.
+
+Task:
+Rank or group these use cases based on their potential to drive consumer engagement and adoption.
+
+Key Criteria for Prioritization:
+
+Drive subscription intent
+have high relevance
+are most appealing
+Has brand fit with Microsoft 365
+Output Format:
+
+Provide a ranked list or tiered grouping (e.g., High, Medium, Low priority)
+For each top-tier use case, include a brief rationale explaining why it meets the criteria
+Suggest any gaps or opportunities you notice in the current list
+88 Use Case Descriptions:
+
+1. Homeschool Worksheets -You're a parent who needs help creating homeschool visual worksheets for your child. Copilot in Word helps by generating customized visual worksheets tailored to your lesson plans.
+
+2. Bible Study Guide - You lead a bible study group at your church and need to prepare a study guide. Copilot in Word creates a structured study guide based on your questions and desired scripture topics.
+
+3. Community Petition Letter - You want a tree removed in your neighborhood and need to write a formal letter to the city to request its removal. Copilot in Word drafts a professional, persuasive letter to the city on your behalf, incorporating the necessary details and correct tone.
+
+4. Job Application Cover Letter - You're applying for a new job and need a tailored cover letter. You use Copilot in Word to quickly create a professional cover letter that highlights your relevant skills and aligns with the job description.
+
+5. Cover Letter Legitimacy Check - You have a draft cover letter for a job application and want to ensure it will pass AI scrutiny or detection. Copilot in Word reviews your cover letter against the job description and refines it to sound authentic and appropriate, helping it pass AI inspection filters.
+
+6. Online Marketplace Listing - You're a new online seller who needs to create eBay listings for products you're not very familiar with. Copilot in Word helps by generating informative and appealing product listings, including descriptions and key details to attract buyers.
+
+7. Parent-Child Agreement ("Child Contract") - You're a parent looking to create a clear parent-child agreement with your child (for example, "you must clean your room before playing video games"). Copilot in Word assists by drafting a friendly "child contract" that outlines the rules and consequences in simple language.
+
+8. Resume Editing - You're updating your resume and want help creating a personalized resume formatted to your preferences. Copilot in Word reviews your previous documents and content to personalize the resume and helps by editing and polishing your resume to your preferences.
+
+9. Grant Proposal Letter - You work for a non-profit and need to write a compelling grant proposal letter to secure funding. Copilot in Word generates a well-structured draft of the grant letter, ensuring you cover your organization's mission, needs, and the impact of the grant funding.
+
+10. Recipe Compilation - You're an aspiring cook who wants to write a new recipe with proper ingredients and steps. Copilot in Word assists by laying out the recipe format, listing ingredients with measurements, and writing step-by-step cooking instructions.
+
+11. Detailed Travel Itinerary -You are planning a trip and need help creating and verifying correct hours and contact information in your itinerary. Copilot in Word creates an itinerary, recommends activities based on open hours and includes contact information.
+
+12. External Research Assistant - You're a student or researcher working on a project and you need help gathering information and insights from external sources. Copilot in Word acts as a thinking partner by pulling in relevant research points and helping you outline your findings in the document.
+
+13. Proofreader & Suggestion Guru - You're writing an essay and want a second pair of eyes to check your work. Copilot in Word serves as your proofreader by reviewing the text for errors and offering and applying suggestions in your essay to improve clarity and grammar.
+
+14. Paragraph Polisher - You have a specific paragraph in your document that doesn't sound quite right and needs reworking. Copilot in Word helps as a thinking partner by rephrasing and editing that paragraph to better convey your ideas.
+
+15. Document Conversation Buddy - You're drafting a complex document and wish you could discuss its content and flow with someone. Copilot in Word lets you have a dialogue within the document — you ask questions or bounce ideas, and it responds with clarifications or suggestions to improve the document.
+
+16. Social Media enthusiast post ideation - You want to write a social post for Facebook and X but are stuck on what the post says. Copilot in Word acts as a creative partner by suggesting content ideas and even drafting sample social media post copy that aligns with your intent.
+
+17. Voicemail Script Prep - You need to leave an important voicemail (for instance, a business inquiry or an apology to a friend) and you're not sure how to phrase it. Copilot in Word helps by creating a brief script for the voicemail message, ensuring you convey your point clearly and politely.
+
+18. Creative Writing Support - You're writing a short story and have hit writer's block on what to write next. Copilot in Word becomes your creative collaborator, suggesting plot developments or character dialogue to inspire you and keep the story moving.
+
+19. Idea Restructuring - You've drafted a document that feels disorganized and hard to follow. Copilot in Word works as a thinking partner by helping you restructure your ideas, rearranging and adjusting content so that the final piece has a logical flow and hierarchy.
+
+20. Paragraph Polisher -You're working on a document and find that one paragraph is unclear or awkwardly worded. Copilot in Word acts as your writing partner by rephrasing and refining that specific paragraph to better convey your ideas.
+
+21. Online Reviews Compiler -You've purchased and used several products and want to write reviews for each one. Copilot in Word helps you collate your opinions and experiences, then drafts well-structured reviews for each product, saving you time while maintaining your personal voice.
+
+22. Lesson Plan Creator - You're a teacher planning a lesson and need to develop a structured lesson plan quickly. Copilot in Word teams up with you to create a lesson plan, laying out objectives, activities, and materials needed for the class.
+
+23. Personal Communication Drafter - You want to write a heartfelt email or text to a family member or friend but are struggling with the right words. Copilot in Word acts as your co-writer by drafting a sincere message based on the sentiment you want to convey, which you can then tweak to your voice.
+
+24. Thought Organizer - You're at the beginning of a project with a lot of ideas jumbled in your mind and need to organize them. Copilot in Word helps by serving as a brainstorming partner, taking your scattered thoughts and organizing them into an ordered list or outline to kickstart your project.
+
+25. Auto-Formatting Assistant - You're writing a report and need it properly formatted (headings, bullets, spacing) but don’t want to do it manually. Copilot in Word steps in as an assistant to apply consistent formatting and styles throughout your document automatically.
+
+26. Fact-Checking Sidekick - You've included many factual claims in your document and want to ensure all information is accurate. Copilot in Word helps by fact-checking your content against reliable sources, highlighting any statements that might need correction or citation.
+
+27. Professional Style Refiner - You're finalizing a business proposal and want to make sure the writing is concise and sounds professional. Copilot in Word reviews the document for wordiness and tone, suggesting edits to tighten the language and maintain a formal, professional style.
+
+28. Compliance Checker - You're drafting a document that needs to adhere to specific guidelines or legal requirements (e.g., an official policy document). Copilot in Word acts as a compliance checker, scanning the text to ensure all required elements are present and flagging any content that might violate the guidelines.
+
+29. Recipe Merger & Shopping List Creator - You have several recipes and you want to combine them into a single meal plan with one consolidated shopping list. Copilot in Word assists by merging the recipes into one document and generating an aggregated list of ingredients so you can easily see everything you need to buy.
+
+30. Concept Explainer - You're reading a technical document or a dense article and you’re having trouble understanding a particular concept. Copilot in Word helps by rephrasing or explaining that concept in simpler terms right within your document, so you can grasp it more easily.
+
+31. Language Translator - You need to provide a version of your document in another language (for example, translating an English report into Spanish). Copilot in Word acts as a translation assistant, converting your content into the target language while preserving the correct context and tone.
+
+32. Personalized Suggestions - You're working on personal documents and wish Word would suggest useful Copilot features relevant to you. Copilot in Word provides proactive, context-aware tips and prompts tailored to you and your writing tasks, helping you discover helpful features as you work.
+
+33. Goal-Oriented Setup - Before starting a complex document, you want to clarify your goals so Copilot understands what you need. Copilot in Word becomes your guide by asking you few questions regarding your document’s purpose and key points, then uses that information to tailor its suggestions and assistance.
+
+34. Context from Your Files - You have many related documents stored in OneDrive and want Copilot to leverage that content for more informed help. Copilot in Word (with your permission) scans your relevant OneDrive documents to gain context and then provides highly relevant suggestions, all while allowing you to control what it accesses.
+
+35. Copilot Appearance Control - Sometimes Copilot’s window pops up when you don’t need it, so you want control over when and where it appears. Word gives you settings to manage Copilot’s presence, letting you decide how, where, and when Copilot shows up during your writing process (e.g. it only appears when you want help).
+
+36. Interactive Search Pane - While writing, you often use Word’s search pane and wish it could do more than just show results. Copilot in Word makes the search pane interactive with your document — for example, after you search, it can insert information directly into your draft or answer follow-up questions about the results — creating a smoother research and writing workflow.
+
+37. Personal Assistant -Working a full-time job, plus freelance projects on the side isn’t always easy. With Copilot in Word you’re able to focus on adding value while Copilot takes care of the time consuming rest.
+
+38. Streamlining & Scaling -Save hours by streamlining and scaling your existing side hustles with Copilot from content outlines and SEO tweaks, to planners and notion templates.
+
+39. Recipe Ideation -You need help coming up with your next recipe. Copilot can help cook up some fresh recipe ideas from scratch or based on anything you have in the kitchen that needs using up.
+
+40. Content Multiplying -You created some content, but need help adding some variety and breadth. Copilot can help generate multiple variations based on your creation, so you can transform your content across various media spaces all while maintaining your voice and core messaging.
+
+41. Writing Realistic Stories -You’re looking for some help filling in any story gaps for your latest story. Copilot can help to fill in any of the knowledge gaps or plot holes to ensure your story is the best it can be.
+
+42. Idea Bouncing -You’re struggling with something sensitive like a difficult conversation. Copilot is the perfect, non-judgmental sounding bound to bounce ideas off and hear your out to make sure your ready for the real conversation.
+
+43. Outside the Box Writing -You’re looking to write a new story that pushes the limits on creativity. Copilot can help take your stories to new places and even hit any exact word limits needed.
+
+44. Baby Name Generator -You need some help deciding on a baby name and are also looking for some new ones. Copilot can help you thinking through some of the names you are deciding between and even come up with some new ones to consider.
+
+45. Course Outlines -You’re creating a course and need help gathering your ideas into a single outline. Copilot can help you quickly piece together what you need for the perfect course outline based on your needs and objectives.
+
+46. Lecture Outlines -You need help turning your lecture notes into an outline and study guide. Copilot can transform your lengthy lecture notes into a concise outline and even create a study guide to review and test your knowledge on.
+
+47. Lore Keeping -You’re looking for a way to organize all your collected character backstories. Copilot can help your organize all your characters’ backstories into and help adjust any inconsistencies and issues along the way.
+
+48. Collective Co-Authoring -You’ve finished creating a story, but are wondering if there’s any room for up-leveling? Copilot can read through your creation and offer up some outside the box alternatives and additions that you may not have thought of.
+
+49. Major Purchase Assistance -You’re looking to make a major purchase, for example a new car. You can upload multiple documents to Word and ask Copilot to evaluate the pros/cons.
+
+50. Understand Complex Agreement -After moving into a new apartment, you have a lease agreement to review; you input it into Word and ask Copilot to summarize. You ask Copilot questions to help you better understand the technical language.
+
+51. Landlord Question Generator -Moving into a new apartment, you run your lease through Word, asking Copilot to create a list of questions you should ask the landlord. You then use Copilot to craft an email to them, editing and adjusting the tone to suit your style.
+
+52. Insurance Negotiator -Your insurance is up for renewal and you use Copilot in Word to coach you on how to negotiate a better deal - bringing quotes together, building the arguments for a better price and writing you a script to use with the insurance agent.
+
+53. Meal Planner -You ask Copilot in Word to create a 30-day meal plan that takes into account all of your dietary restrictions and needs.
+
+54. Seasonal and dietary meal planner -You ask Copilot in Word to update your 30-day meal plan based on seasonality, things you’re tired of eating, and the time constraints you have for cooking the meals.
+
+55. Dietary meal planner -Your family doesn’t want to follow your diet but you don’t want to cook multiple different meals! You ask Copilot in Word to help adapt your meal plans so it fits everyone’s needs.
+
+56. Fantasy Football league creator -You want to set up a Fantasy Football league and ask Copilot in Word to choose your platform (ESPN, NFL.com etc.), define your league’s rules and draft an invite to your friends to come and join.
+
+57. Get to Know a City -You’ve just been offered a job in a city you don't know. You want to find out more before making a decision, so you ask Copilot in Word to create a list of all the things you need to know about the area
+
+58. Race Preparation -You’ve never run a race before. You ask Copilot in Word to create a list of what you need – clothing, kit, training program and anything else you might need.
+
+59. Race Training Schedule Creation -You’re getting ready to run your first race. You ask Copilot in Word to create a training schedule with key milestone to check off.
+
+60. Family Baby Name Generator -You want to name your baby based on your families’ heritage. After writing a list of family names Word, you ask Copilot to create suggestions that would be a good fit with your family heritage.
+
+61. Baby Schedule Creation -You've just had your baby and feel a bit overwhelmed as there’s so much to keep track of. You ask Copilot in Word to create a schedule for you based around your baby's feeding and sleeping pattern.
+
+62. Travel Itinerary Creation -You’re planning a trip with a group of friends and have a bunch of ideas of what you want to do and see. Using Copilot in Word, you ask Copilot to generate the best itinerary to share with everyone.
+
+63. Thank You Note Creation -The wedding is over and you have so many thank you notes to write. You’ve written down everyone’s name and what gift they gave in Word. You ask Copilot in Word to generate personalized thank you notes for each guest.
+
+64. Using Word to create a cover letter with a template -You’re a job seeker preparing to apply for a new position. Copilot in Word guides you through creating a tailored cover letter using a professional template.
+
+65. Using Word to create a resume with a template -You’re updating your resume for a career change. Copilot in Word helps you build a polished resume by suggesting content and formatting with a template.
+
+66. Using Word to create a letter (letter of recommendation, letter of resignation, business letter) -You’re a business owner who needs to write a formal letter like a letter of recommendation, letter of resignation, or formal business letter. Copilot in Word generates a professional letter using the appropriate template for your situation.
+
+67. Using Word to create a business cards -You’re a small business owner attending a networking event. Copilot in Word helps you design and print business cards using customizable templates.
+
+68. Using Word to create a brochure (pamphlet, leaflet) with a template -You’re a nonprofit leader promoting an event. Copilot in Word helps you create an informative brochure using a template.
+
+69. Using Word to create a card (birthday, thank you, congratulations) with a template -You’re celebrating a friend’s milestone like a birthday, graduation, or a new baby . Copilot in Word helps you craft a personalized card using a template.
+
+70. Using Word to create a proposal (business, marketing, project) with a template -You’re pitching a new project to stakeholders. Copilot in Word helps you develop a persuasive proposal using a professional template.
+
+71. Using Word to create a menu -You’re a restaurant owner updating your offerings. Copilot in Word helps you design and format a menu to showcase your dishes.
+
+72. Using Word to create a memo format -You’re communicating an internal update to your team. Copilot in Word helps you draft a clear memo using a standard format.
+
+73. Using Word to create a labels with a template -You’re organizing files or products. Copilot in Word helps you generate and print labels using templates.
+
+74. Using Word to create a program with a template (wedding, funeral, graduation, program) -You’re coordinating a special event like a wedding, funeral, graduation. Copilot in Word helps you create a professional event program using a template.
+
+75. Using Word to create a letter of recommendation with a template -You’re a teacher supporting a student’s application. Copilot in Word helps you draft a strong letter of recommendation using a template.
+
+76. Using Word to create a fax cover -You’re sending documents via fax. Copilot in Word helps you create a professional fax cover sheet.
+
+77. Using Word to build your resume with a template -You’re entering the job market for the first time. Copilot in Word helps you build a resume from scratch using templates.
+
+78. Using Word to create a report -You’re documenting research findings. Copilot in Word helps you structure and format your report for clarity.
+
+79. Using Word to create a paper (school, work) -You’re a student writing an essay. Copilot in Word helps you format and organize your paper according to guidelines.
+
+80. Using Word to create a ai document generator -You need to draft a formal document from a blank page, but you’re not sure how to start. Copilot in Word helps you outline the structure, draft sections, and refine language so you get a professional first draft quickly.
+
+81. Using Word to create a ai essay outline generator -You’re writing an essay and want a clear, logical structure before you start drafting. Copilot in Word helps you generate an outline with thesis, main points, and supporting details so you can write with confidence.
+
+82. Using Word to create a ai story outline generator -You’re plotting a short story and need a beat sheet to stay on track. Copilot in Word helps you sketch characters, plot arcs, and scene sequences to turn ideas into a story outline.
+
+83. Using Word to create a ai speech writer -You’re preparing a speech and want a persuasive flow that fits a time limit. Copilot in Word helps you outline the opening, key points, and closing, and it can adjust length and tone to match your audience.
+
+84. Using Word to create a ai grammar checker and rephraser -You’re finalizing a document and want to ensure it’s clear and error‑free. Copilot in Word helps you correct grammar, improve tone, and suggest rephrases while preserving your meaning.
+
+85. Using Word to create a ai for citations -You’re writing a paper or guide and need accurate citations in the right format. Copilot in Word helps you generate references, insert citations, and build a bibliography that matches your style guide.
+
+86. Using Word to create a diy holiday gift ideas -You’re making DIY gift kits and need a clear, printable instruction sheet. Copilot in Word helps you draft step‑by‑step instructions, materials lists, and helpful tips in a clean layout.
+
+87. Using Word to create a ai flashcards -You’re studying for a test and want to turn notes into practice flashcards. Copilot in Word helps you extract key facts, format Q&A pairs, and create a printable set.
+
+88. Using Word to create a ai to turn notes into flashcards -You have a long set of notes and need a study tool you can use on the go. Copilot in Word helps you summarize each topic into concise Q&A cards ready for printing or review.
