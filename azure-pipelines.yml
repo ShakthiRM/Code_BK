@@ -9,6 +9,8 @@ parameters:
       - prod
 
 variables:
+  # Variable group for environment-specific variables
+  - group: ama-pipeline-vars
   # Azure Container Registry Configuration
   - name: acrName
     value: 'commercialdmsacr'
@@ -31,8 +33,15 @@ variables:
   - name: artifactsFeedPypi
     value: 'https://pkgs.dev.azure.com/cmr-cap/0c8dfe80-47e5-4fc5-886b-18474e180a83/_packaging/AMA_PublicPackage/pypi/simple/'
   
-  # Variable group for environment-specific variables
-  # - group: gai-aa-${{ parameters.deploymentEnvironment }}
+  # Docker build arguments
+  - name: dockerBuildArgs
+    value: >
+      --progress=plain
+      --secret id=pip_index_url,env=PIP_INDEX_URL
+      --secret id=uv_index_cap_username,env=UV_INDEX_CAP_USERNAME
+      --secret id=uv_index_cap_password,env=UV_INDEX_CAP_PASSWORD
+  
+  
 
 
 trigger:
@@ -165,12 +174,12 @@ extends:
                     az acr login --name $(acrName)
 
               - task: 1ES.BuildContainerImage@1
-                displayName: 'Build and Push Image with Build ID'
+                displayName: 'Build and Push $(imageName):$(imageTag)'
                 inputs:
                   image: $(acrLoginServer)/$(imageName):$(imageTag)
                   context: $(Build.SourcesDirectory)/
                   dockerfile: $(Build.SourcesDirectory)/Dockerfile
-                  buildArguments: --progress=plain --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
+                  buildArguments: $(dockerBuildArgs) --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
                   enableNetwork: true
                   enablePull: false
                   enableCache: true
@@ -182,7 +191,7 @@ extends:
                   image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)
                   context: $(Build.SourcesDirectory)/
                   dockerfile: $(Build.SourcesDirectory)/Dockerfile
-                  buildArguments: --progress=plain --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
+                  buildArguments: $(dockerBuildArgs) --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
                   enableNetwork: true
                   enablePull: false
                   enableCache: true

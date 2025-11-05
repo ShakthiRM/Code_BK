@@ -1,60 +1,59 @@
 # Optimized Dockerfile for Azure Pipeline Build
 # Multi-stage build for smaller image size
 
-# Stage 1: Build stage
-FROM mcr.microsoft.com/azure-functions/python:4-python3.10 AS builder
+# Stage 1: Build stage with secrets support
+FROM mcr.microsoft.com/devcontainers/python:3.12 AS builder
 
-# Install build dependencies
-RUN apt-get update && \
-    ACCEPT_EULA=Y apt-get install -y \
-    msodbcsql18 \
-    unixodbc-dev \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
 
-# Set working directory
-WORKDIR /build
+# Install dependencies from requirements.txt using pip with secrets
+COPY requirements.txt ./
+RUN --mount=type=secret,id=pip_index_url,required=true \
+    --mount=type=secret,id=uv_index_cap_username,required=true \
+    --mount=type=secret,id=uv_index_cap_password,required=true \
+    --mount=type=cache,target=/vscode/.cache/pip,id=pip-cache \
+    PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)" \
+    UV_INDEX_CAP_USERNAME="$(cat /run/secrets/uv_index_cap_username)" \
+    UV_INDEX_CAP_PASSWORD="$(cat /run/secrets/uv_index_cap_password)" \
+    && python -m pip install --upgrade pip \
+    && python -m pip install --index-url "$PIP_INDEX_URL" --trusted-host "${PIP_INDEX_URL#*://}" --trusted-host "${PIP_INDEX_URL#*://*/}" -r requirements.txt
 
-# Copy requirements first for better caching
-COPY requirements.txt .
+# Copy the rest of the application files
+COPY . .
 
-# Accept build arguments for private feed authentication
+# Accept build arguments for backward compatibility
 ARG PIP_EXTRA_INDEX_URL
 ARG FEED_ACCESSTOKEN
 
-# Configure pip for Azure Artifacts if token provided
-RUN if [ ! -z "$PIP_EXTRA_INDEX_URL" ]; then \
-        pip config set global.extra-index-url $PIP_EXTRA_INDEX_URL; \
-    fi
-
-# Install Python dependencies
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
-
 # Stage 2: Production stage
-FROM mcr.microsoft.com/azure-functions/python:4-python3.10
+FROM mcr.microsoft.com/azurelinux/base/python:3.12 AS runtime
 
-# Set environment variables
+WORKDIR /app
+
+# Set environment variables for Azure Functions
 ENV AzureWebJobsScriptRoot=/home/site/wwwroot \
     AzureFunctionsJobHost__Logging__Console__IsEnabled=true \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# Install runtime dependencies only
-RUN apt-get update && \
-    ACCEPT_EULA=Y apt-get install -y \
-    msodbcsql18 \
+# Install Azure Functions runtime and dependencies
+RUN python -m pip install --upgrade pip && \
+    python -m pip install azure-functions azure-functions-worker
+
+# Install runtime dependencies
+RUN tdnf update -y && \
+    tdnf install -y \
     unixodbc \
-    && rm -rf /var/lib/apt/lists/*
+    && tdnf clean all
 
 # Copy Python packages from builder
-COPY --from=builder /usr/local/lib/python3.10/site-packages /usr/local/lib/python3.10/site-packages
+COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# Copy application files
-COPY . /home/site/wwwroot
+# Copy application files to Azure Functions directory
+COPY --from=builder /app /home/site/wwwroot
 
-# Set working directory
+# Set working directory for Azure Functions
 WORKDIR /home/site/wwwroot
 
 # Create non-root user for better security
