@@ -20,6 +20,8 @@ variables:
     value: '$(Build.BuildId)'
   - name: imageTagFromGitCommit
     value: 'git-$(Build.SourceVersion)'
+  - name: Codeql.Cadence
+    value: 0
   
   # Azure Service Connection
   - name: azureServiceConnection
@@ -150,7 +152,7 @@ extends:
               - task: PipAuthenticate@1
                 displayName: 'Authenticate with Azure Artifacts'
                 inputs:
-                  artifactFeeds: 'AMA_PublicPackage'
+                  artifactFeeds: 'AI Apps and Data Science/AMA_PublicPackage'
                   onlyAddExtraIndex: false
 
               - task: AzureCLI@2
