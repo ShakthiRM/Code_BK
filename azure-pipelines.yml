@@ -1,0 +1,193 @@
+parameters:
+  - name: deploymentEnvironment
+    displayName: 'Select deployment environment'
+    type: string
+    default: dev
+    values:
+      - dev
+      - staging
+      - prod
+
+variables:
+  # Azure Container Registry Configuration
+  - name: acrName
+    value: 'commercialdmsacr'
+  - name: acrLoginServer
+    value: 'commercialdmsacr.azurecr.io'
+  - name: imageName
+    value: 'gai-audience-assistant-azfunc'
+  - name: imageTag
+    value: '$(Build.BuildId)'
+  - name: imageTagFromGitCommit
+    value: 'git-$(Build.SourceVersion)'
+  
+  # Azure Service Connection
+  - name: azureServiceConnection
+    value: 'CMR CAP Sandbox'
+  
+  # Azure DevOps Artifacts Feed (for custom pip packages)
+  - name: artifactsFeedPypi
+    value: 'https://pkgs.dev.azure.com/cmr-cap/0c8dfe80-47e5-4fc5-886b-18474e180a83/_packaging/AMA_PublicPackage/pypi/simple/'
+  
+  # Variable group for environment-specific variables
+  - group: gai-aa-${{ parameters.deploymentEnvironment }}
+
+
+trigger:
+  branches:
+    include:
+      - ci-cd-integration
+
+# trigger:
+#   branches:
+#     include:
+#       - main
+#       - develop
+#       - feat/*
+
+# pr:
+#   branches:
+#     include:
+#       - main
+#       - develop
+
+resources:
+  repositories:
+  - repository: 1ESPipelineTemplates
+    type: git
+    name: 1ESPipelineTemplates/1ESPipelineTemplates
+    ref: refs/tags/release
+
+extends:
+  template: v1/1ES.Official.PipelineTemplate.yml@1ESPipelineTemplates
+  parameters:
+    # Use MSSecurity pool and images
+    pool:
+      name: MSSecurity-1ES-Build-Agents-Pool
+      image: MSSecurity-1ES-Ubuntu-2204
+      os: linux
+
+    # Override the default pool for SDL
+    sdl:
+      sourceAnalysisPool:
+        name: MSSecurity-1ES-Build-Agents-Pool
+        image: MSSecurity-1ES-Windows-2022
+        os: windows
+
+    stages:
+      # - stage: test
+      #   displayName: "Run unit tests"
+      #   jobs:
+      #   - job: test_python_functions
+      #     displayName: "Python Azure Functions unit tests"
+      #     steps:
+      #       - checkout: self
+      #         clean: true
+            
+      #       - task: UsePythonVersion@0
+      #         displayName: 'Use Python 3.10'
+      #         inputs:
+      #           versionSpec: '3.10'
+      #           addToPath: true
+
+      #       - task: PipAuthenticate@1
+      #         displayName: 'Authenticate with Azure Artifacts'
+      #         inputs:
+      #           artifactFeeds: 'AMA_PublicPackage'
+      #           onlyAddExtraIndex: false
+
+      #       - script: |
+      #           python -m pip install --upgrade pip
+      #           pip install -r requirements.txt
+      #         displayName: 'Install dependencies'
+      #         env:
+      #           PIP_EXTRA_INDEX_URL: $(artifactsFeedPypi)
+
+      #       - script: |
+      #           pip install pytest pytest-cov pytest-asyncio
+      #           pytest tests/ --junitxml=junit/test-results.xml --cov=. --cov-report=xml --cov-report=html
+      #         displayName: 'Run tests with pytest'
+      #         continueOnError: true
+
+      #       - task: PublishTestResults@2
+      #         displayName: 'Publish test results'
+      #         condition: succeededOrFailed()
+      #         inputs:
+      #           testResultsFormat: 'JUnit'
+      #           testResultsFiles: '**/test-results.xml'
+      #           failTaskOnFailedTests: false
+
+      #       - task: PublishCodeCoverageResults@1
+      #         displayName: 'Publish code coverage'
+      #         condition: succeededOrFailed()
+      #         inputs:
+      #           codeCoverageTool: 'Cobertura'
+      #           summaryFileLocation: '$(System.DefaultWorkingDirectory)/**/coverage.xml'
+      #           reportDirectory: '$(System.DefaultWorkingDirectory)/**/htmlcov'
+
+      - stage: build_and_push
+        displayName: "Build and push container image"
+        condition: and(succeeded(), or(eq(variables['Build.SourceBranchName'], 'main'), eq(variables['Build.SourceBranchName'], 'develop')))
+        jobs:
+          - job: build_azure_functions
+            displayName: "Build and push Azure Functions container image"
+            templateContext:
+              outputs:
+                - output: containerImage
+                  image: $(CONTAINER_REGISTRY)/$(imageName):$(imageTag)
+                - output: containerImage
+                  image: $(CONTAINER_REGISTRY)/$(imageName):$(imageTagFromGitCommit)
+            steps:
+              - checkout: self
+                clean: true
+
+              - task: UsePythonVersion@0
+                displayName: 'Use Python 3.10'
+                inputs:
+                  versionSpec: '3.10'
+                  addToPath: true
+
+              - task: PipAuthenticate@1
+                displayName: 'Authenticate with Azure Artifacts'
+                inputs:
+                  artifactFeeds: 'AMA_PublicPackage'
+                  onlyAddExtraIndex: false
+
+              - task: AzureCLI@2
+                displayName: 'Login to Azure Container Registry'
+                inputs:
+                  azureSubscription: $(azureServiceConnection)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    az acr login --name $(acrName)
+
+              - task: 1ES.BuildContainerImage@1
+                displayName: 'Build and Push Image with Build ID'
+                inputs:
+                  image: $(acrLoginServer)/$(imageName):$(imageTag)
+                  context: $(Build.SourcesDirectory)/
+                  dockerfile: $(Build.SourcesDirectory)/Dockerfile
+                  buildArguments: --progress=plain --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
+                  enableNetwork: true
+                  enablePull: false
+                  enableCache: true
+                  useBuildKit: true
+
+              - task: 1ES.BuildContainerImage@1
+                displayName: 'Build and Push Image with Git Commit'
+                inputs:
+                  image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)
+                  context: $(Build.SourcesDirectory)/
+                  dockerfile: $(Build.SourcesDirectory)/Dockerfile
+                  buildArguments: --progress=plain --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
+                  enableNetwork: true
+                  enablePull: false
+                  enableCache: true
+                  useBuildKit: true
+
+              - script: |
+                  echo "Images pushed successfully!"
+                  echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
+                  echo "Image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)"
+                displayName: 'Display Image Information'
