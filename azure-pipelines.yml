@@ -127,7 +127,7 @@ extends:
 
       - stage: build_and_push
         displayName: "Build and push container image"
-        condition: and(succeeded(), or(eq(variables['Build.SourceBranchName'], 'main'), eq(variables['Build.SourceBranchName'], 'develop')))
+        #condition: and(succeeded(), or(eq(variables['Build.SourceBranchName'], 'main'), eq(variables['Build.SourceBranchName'], 'develop')))
         jobs:
           - job: build_azure_functions
             displayName: "Build and push Azure Functions container image"
