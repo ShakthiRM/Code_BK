@@ -6,7 +6,7 @@ FROM mcr.microsoft.com/devcontainers/python:3.12 AS builder
 
 WORKDIR /app
 
-# Install dependencies from requirements.txt using pip with secrets
+# Install dependencies from requirements.txt using pip3 with secrets
 COPY requirements.txt ./
 RUN --mount=type=secret,id=pip_index_url,required=true \
     --mount=type=secret,id=uv_index_cap_username,required=true \
@@ -15,8 +15,8 @@ RUN --mount=type=secret,id=pip_index_url,required=true \
     PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)" \
     UV_INDEX_CAP_USERNAME="$(cat /run/secrets/uv_index_cap_username)" \
     UV_INDEX_CAP_PASSWORD="$(cat /run/secrets/uv_index_cap_password)" \
-    && python -m pip install --upgrade pip \
-    && python -m pip install --index-url "$PIP_INDEX_URL" --trusted-host "${PIP_INDEX_URL#*://}" --trusted-host "${PIP_INDEX_URL#*://*/}" -r requirements.txt
+    && pip3 install --upgrade pip \
+    && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
 
 # Copy the rest of the application files
 COPY . .
@@ -37,8 +37,8 @@ ENV AzureWebJobsScriptRoot=/home/site/wwwroot \
     PYTHONDONTWRITEBYTECODE=1
 
 # Install Azure Functions runtime and dependencies
-RUN python -m pip install --upgrade pip && \
-    python -m pip install azure-functions azure-functions-worker
+RUN pip3 install --upgrade pip && \
+    pip3 install azure-functions azure-functions-worker
 
 # Install runtime dependencies
 RUN tdnf update -y && \
