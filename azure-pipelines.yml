@@ -30,7 +30,7 @@ variables:
     value: 'https://pkgs.dev.azure.com/cmr-cap/0c8dfe80-47e5-4fc5-886b-18474e180a83/_packaging/AMA_PublicPackage/pypi/simple/'
   
   # Variable group for environment-specific variables
-  - group: gai-aa-${{ parameters.deploymentEnvironment }}
+  # - group: gai-aa-${{ parameters.deploymentEnvironment }}
 
 
 trigger:
