@@ -19,7 +19,7 @@ variables:
   - name: imageName
     value: 'gai-audience-assistant-azfunc'
   - name: imageTag
-    value: '$(Build.BuildId)'
+    value: 'staging-v1.0.3-ci-cd'
   - name: imageTagFromGitCommit
     value: 'git-$(Build.SourceVersion)'
   - name: Codeql.Cadence
@@ -145,9 +145,9 @@ extends:
             templateContext:
               outputs:
                 - output: containerImage
-                  image: $(CONTAINER_REGISTRY)/$(imageName):$(imageTag)
+                  image: $(acrLoginServer)/$(imageName):$(imageTag)
                 - output: containerImage
-                  image: $(CONTAINER_REGISTRY)/$(imageName):$(imageTagFromGitCommit)
+                  image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)
             steps:
               - checkout: self
                 clean: true
@@ -171,7 +171,7 @@ extends:
                   scriptType: bash
                   scriptLocation: inlineScript
                   inlineScript: |
-                    az acr login --name $(acrName)
+                    az acr login --name $(acrLoginServer)
 
               - task: 1ES.BuildContainerImage@1
                 displayName: 'Build and Push $(imageName):$(imageTag)'
@@ -185,20 +185,7 @@ extends:
                   enableCache: true
                   useBuildKit: true
 
-              - task: 1ES.BuildContainerImage@1
-                displayName: 'Build and Push Image with Git Commit'
-                inputs:
-                  image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)
-                  context: $(Build.SourcesDirectory)/
-                  dockerfile: $(Build.SourcesDirectory)/Dockerfile
-                  buildArguments: $(dockerBuildArgs) --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
-                  enableNetwork: true
-                  enablePull: false
-                  enableCache: true
-                  useBuildKit: true
-
               - script: |
                   echo "Images pushed successfully!"
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
-                  echo "Image: $(acrLoginServer)/$(imageName):$(imageTagFromGitCommit)"
                 displayName: 'Display Image Information'
