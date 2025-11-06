@@ -40,25 +40,19 @@ variables:
       --secret id=uv_index_cap_password,env=UV_INDEX_CAP_PASSWORD
   
   
-
-
 trigger:
   branches:
     include:
+      - main
+      - develop
       - ci-cd-integration
+      - feat/*
 
-# trigger:
-#   branches:
-#     include:
-#       - main
-#       - develop
-#       - feat/*
-
-# pr:
-#   branches:
-#     include:
-#       - main
-#       - develop
+pr:
+  branches:
+    include:
+      - main
+      - develop
 
 resources:
   repositories:
