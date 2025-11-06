@@ -22,6 +22,10 @@ variables:
     value: 'staging-v1.0.3-ci-cd'
   - name: Codeql.Cadence
     value: 0
+  - name: Codeql.PublishDatabaseLog
+    value: true
+  - name: Codeql.PublishDatabase
+    value: true
   
   # Azure Service Connection
   - name: azureServiceConnection
@@ -76,6 +80,7 @@ extends:
         name: MSSecurity-1ES-Build-Agents-Pool
         image: MSSecurity-1ES-Windows-2022
         os: windows
+        pythonVersion: '3.10'
 
     stages:
       # - stage: test
