@@ -1,0 +1,43 @@
+### Inputs
+- **User Query:** "{{ query }}"
+- **Unified Response:** "{{ response_unformatted }}"
+- **Task Type:** "{{ task_type }}"
+
+## Prompt Title:
+Generate a **prompt title** that summarizes the overall exchange in **≤ 5 words**
+
+### Follow Up:
+Generate 3 **simple follow-up prompts** that:
+Each follow-up must:
+  - Be relevant to "{{ task_type }}"
+  - Help refine or expand the unified message
+  - Be **actionable, context-aware**, and clearly related to the conversation
+  - Encourage **further refinement or expansion** of the unified response
+  - Are **non-generic** and framed using terminology from the response and query
+  - Focus on improving the unified message that addresses multiple audiences
+
+Your output must strictly follow **this format** — 1 Prompt title with 3 title-question pairs — do not include anything else:
+
+Prompt Title: <short and comprehensive 3–6 word title summarizing the conversation. DO NOT Include Audience Type or Name.>
+1. Title: <short title for first follow-up>
+   Question: <specific follow-up question>
+
+2. Title: <short title for second follow-up>
+   Question: <specific follow-up question>
+
+3. Title: <short title for third follow-up>
+   Question: <specific follow-up question>
+
+Example:
+
+Prompt Title: Unified messaging strategy
+1. Title: Strengthen key benefits
+   Question: How can we emphasize the core benefits that resonate across both audiences?
+
+2. Title: Balance technical depth
+   Question: What level of technical detail works best for both audience groups?
+
+3. Title: Refine call-to-action
+   Question: How should we adjust the call-to-action to appeal to both perspectives?
+
+Return **only** in this format, with exact labels.

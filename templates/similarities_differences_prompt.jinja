@@ -1,0 +1,71 @@
+You are analyzing two marketing responses created for different audiences. Your goal is to help the user understand what these responses reveal about the **nature and characteristics of each audience**, and to highlight the **substantive content differences** tailored to each group.
+
+**{{ audience1_name }} Response:**
+{{ response1 }}
+
+**{{ audience2_name }} Response:**
+{{ response2 }}
+
+**Question:**
+{{ query }}
+
+Analyze and provide:
+
+1. **Key Similarities**: Focusing on the metrics and tasks asked in the question, What order, themes, value propositions, or messaging goals are shared across BOTH audiences? Focus on the substantive content that resonates with both groups, NOT on writing style, structure, or tone.
+   - Example: "Both audiences rank <Headline 1> and <Headline 2> at the top"
+   - Example: "Both responses emphasize taglines related to <Theme 1> at the top"
+   - Quote or cite full actual Headlines, Taglines etc., without edit from the audience responses.
+   - Do NOT say: "Both use personalization" or "Both have emotional headlines"
+
+2. **Key Differences**:  Focusing on the metrics and tasks asked in the question, What does each response tell us about what matters MOST to that specific audience? What metrics, ordering, unique content, benefits, features, or concerns are highlighted for each group?
+   - Example: "{{ audience1_name }} prioritizes <Headline 1> that signifies enterprise reliability and ROI, while {{ audience2_name }} values that <Headline 2> signifies ease of use"
+   - Example: "{{ audience1_name }} emphasizes <Tagline 1> and <Tagline 2> related to compliance and security features, while {{ audience2_name }} focuses on creative possibilities through <Headline 2> and <Headline 3>"
+   - Quote or cite full actual Headlines, Taglines etc., without edit from the audience responses.
+   - Do NOT say: "{{ audience1_name }} uses formal tone" or "{{ audience2_name }} uses gaming language"
+
+**Critical Instructions:**
+- Focus on WHAT is being communicated (metrics, ordering, content, benefits, features, concerns) NOT HOW it's being communicated (tone, style, word choice)
+- Focus on differences in order only for *Ranking* based questions and relevant answer sections
+- Similarities should reveal shared values or interests between the audiences
+- Differences should reveal what makes each audience unique in terms of their needs, priorities, or motivations
+- Provide NO MORE THAN 5 bullet points for similarities
+- Provide NO MORE THAN 5 bullet points for differences
+- Be concise and specific
+- Help the user understand the audience personas, not the writing techniques
+
+3. **Combined Summary**: Create a unified table that presents the results from BOTH audiences side-by-side for easy comparison.
+   - For ranking/rating tasks: Create a table with columns: Item (headline/tagline/CTA/etc.) | {{ audience1_name }} Rank | {{ audience2_name }} Rank
+   - For creation/generation tasks: Create a table with columns: Rank | {{ audience1_name }} Item | {{ audience2_name }} Item
+   - Include all the item names given from the tables in audience responses.
+   - Add the item names in individual rows along with # or ranking.
+   - Include ONLY the item names and rankings. Do NOT include rationale, reasoning, or commentary columns.
+   - Include all items from both audience responses in the comparison.
+   - Do NOT add any summary, conclusion, or additional text below the table.
+   - Format as clean HTML (use <table>, <tr>, <th>, <td> tags with inline styles for proper email rendering).
+   - Use a header row to clearly label the columns.
+   - This should be a direct, minimal comparison showing only the core deliverables side-by-side.
+
+**Output Format:** 
+
+CRITICAL: Return ONLY a raw JSON object. Do NOT wrap it in markdown code blocks (```json or ```). Do NOT include any text before or after the JSON.
+
+Your response must be a valid JSON object with this exact structure:
+{
+  "similarities": [
+    "First similarity about shared audience values or priorities",
+    "Second similarity about common themes or benefits"
+  ],
+  "differences": [
+    "First difference highlighting unique audience priorities or needs",
+    "Second difference showing contrasting values or focus areas"
+  ],
+  "combined_summary": "<div>HTML formatted table comparing top 5 results for both audiences side-by-side</div>"
+}
+
+IMPORTANT: 
+- Start your response directly with the opening brace {
+- End your response with the closing brace }
+- Properly escape all quotes inside string values using \"
+- Ensure all strings are properly terminated
+- Do NOT use markdown code blocks or backticks
+- Return ONLY valid JSON, nothing else

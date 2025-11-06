@@ -5,17 +5,19 @@ import re
 from io import BytesIO
 from datetime import datetime, timezone
 from azure.storage.blob import BlobServiceClient
-from azure.data.tables import TableClient
 from azure.identity import DefaultAzureCredential
 import pandas as pd
 import numpy as np
 from docx import Document
 import base64
-from utils_connections import get_sql_connection
+from utils.utils_connections import get_sql_connection
 # Azure Document Intelligence
 from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
+from utils.utils_image import json_to_structured_text
+
+
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
@@ -25,6 +27,18 @@ azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
 # Create the BlobServiceClient object
 blob_service_client = BlobServiceClient(account_url, credential=credential)
 BlogContent= os.getenv("BlogContent", "BlogContent")
+
+## Initialize Azure Tables
+# def createAzTableClient(table_name):
+#     table_client_curr = TableClient(endpoint="https://capdevdmssecurestorage.table.core.windows.net", 
+#                                     table_name=table_name, credential=credential)
+
+#     return table_client_curr
+
+# def get_table_entities(table_name, odata_filter):
+#     table_client = createAzTableClient(table_name=table_name)#"AISearchIndexColumns")
+#     entities = table_client.query_entities(odata_filter)
+#     return entities
 
 def get_curr_time():
     # Return timezone-aware datetime in UTC
@@ -80,9 +94,62 @@ def download_blob(blob_service_client: BlobServiceClient, container_name: str, b
 
 def upload_blob_data(blob_service_client: BlobServiceClient, container_name: str, blob_name: str, data):
     blob_client = blob_service_client.get_blob_client(container=container_name, blob=blob_name)
-    
+
     # Upload the blob data - default blob type is BlockBlob
     blob_client.upload_blob(data, overwrite=True, blob_type="BlockBlob")
+
+
+def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
+    """
+    Upload chat responses to blob storage in plain text format with fixed filenames.
+
+    Args:
+        raw_reply: Raw unformatted reply text
+        formatted_reply: Formatted reply text
+        chat_key: Unique identifier for the chat session (used as folder name)
+
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    try:
+        from azure.core.exceptions import ResourceExistsError
+        from azure.storage.blob import ContentSettings
+
+        container_name = "chat-responses"
+
+        # Create container if it doesn't exist
+        try:
+            container_client = blob_service_client.create_container(container_name)
+            logging.info(f"Container {container_name} created successfully")
+        except ResourceExistsError:
+            container_client = blob_service_client.get_container_client(container_name)
+            logging.info(f"Container {container_name} already exists")
+
+        # Upload raw reply
+        raw_blob_name = f"{chat_key}/reply_unformatted.txt"
+        raw_blob_client = blob_service_client.get_blob_client(container=container_name, blob=raw_blob_name)
+        raw_blob_client.upload_blob(
+            raw_reply,
+            overwrite=True,
+            content_settings=ContentSettings(content_type="text/plain; charset=utf-8")
+        )
+        logging.info(f"Raw reply uploaded to {raw_blob_name}")
+
+        # Upload formatted reply
+        formatted_blob_name = f"{chat_key}/reply_formatted.txt"
+        formatted_blob_client = blob_service_client.get_blob_client(container=container_name, blob=formatted_blob_name)
+        formatted_blob_client.upload_blob(
+            formatted_reply,
+            overwrite=True,
+            content_settings=ContentSettings(content_type="text/plain; charset=utf-8")
+        )
+        logging.info(f"Formatted reply uploaded to {formatted_blob_name}")
+
+        return True
+
+    except Exception as e:
+        logging.error(f"Error uploading to blob storage: {str(e)}")
+        return False
 
 # def save_to_file(data, folder_name, file_name, file_format="json"):
 #     """Save data to JSON file"""
@@ -170,11 +237,11 @@ def update_table_status(partition_key, blog_id, status, **kwargs):
         cursor.close()
         conn.close()
 
-        logging.info(f"✅ SQL table updated for {blog_id} - status: {status}")
+        logging.info(f"SQL table updated for {blog_id} - status: {status}")
         return True
 
     except Exception as e:
-        logging.info(f"❌ Failed to update SQL table_status: {e}")
+        logging.info(f"Failed to update SQL table_status: {e}")
         return False
     
 # Azure Document Intelligence
@@ -283,3 +350,80 @@ def blog_status_update( file_type, file_name, blog_id, partition_key):
 
     return results
 
+# def get_blog_storage_details_from_sql(blog_id):
+#     try:
+#         conn = get_sql_connection()
+#         cursor = conn.cursor()
+
+#         # Assuming your table has these columns: AccountURL, FolderName, FileName
+#         cursor.execute(
+#             "SELECT AccountUrl FROM BlogContent WHERE BlogID = ?",
+#             (blog_id,)
+#         )
+#         row = cursor.fetchone()
+#         conn.close()
+
+#         if row:
+#             container_name="ama-blog-content"
+#             account_url = row[0].strip() if row[0] else None
+#             file_name ="final_context.json"
+
+#             return container_name, file_name
+
+#         return None, None, None
+
+#     except Exception as e:
+#         logging.error(f"Error fetching blog storage details from SQL: {str(e)}")
+#         return None, None, None
+
+def download_blob(blob_service_client: BlobServiceClient, container_name, file_name):
+    blob_client = blob_service_client.get_blob_client(container=container_name, blob=file_name)
+    blob_content = blob_client.download_blob().readall()
+    return blob_content
+
+
+def append_blog_content_to_query(query, blog_id):
+    container_name = "ama-blog-content"
+    folder_name=blog_id
+    file_name_final="final_context.json"
+    file_name=f"{folder_name}/{file_name_final}"
+    if not container_name :
+        logging.warning(f"No storage details found for BlogID {folder_name}")
+        return query
+
+    blog_content = download_blob(blob_service_client, container_name,file_name)
+    if not blog_content:
+        logging.warning(f"Could not download blog content for BlogID {folder_name}")
+        return query
+    
+    logging.info(f"Blog content successfully appended for BlogID {folder_name}")
+    return f"{query}\n\n{blog_content}"
+
+def append_image_content_to_query(query, image_ids):
+    logging.info("Appending image contents to the query...")
+    container_name = "ama-image-content"
+
+    if not container_name:
+        logging.warning("No storage details found for image IDs")
+        return query
+
+    for image_id in image_ids:
+        folder_name = str(image_id)
+        file_name_final = "final_content.json"
+        file_name = f"{folder_name}/{file_name_final}"
+
+        try:
+            blob_content = download_blob(blob_service_client, container_name, file_name)
+        except Exception as e:
+            logging.error(f"Failed to download blob for ImageId {folder_name}: {e}")
+            continue
+
+        if not blob_content:
+            logging.warning(f"Could not download blob content for ImageId {folder_name}")
+            continue
+
+        img_content = json_to_structured_text(blob_content)
+        logging.info(f"Image content successfully appended for ImageId: {folder_name}")
+        query += f"\n Content:\n{img_content}"
+
+    return query

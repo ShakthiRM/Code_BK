@@ -5,12 +5,11 @@ import re
 from io import BytesIO
 from datetime import datetime, timezone
 from azure.storage.blob import BlobServiceClient
-from azure.data.tables import TableClient
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 import pandas as pd
 import numpy as np
 import base64
-from utils_connections import get_sql_connection
+from utils.utils_connections import get_sql_connection
 import asyncio
 
 #------------------
@@ -160,11 +159,11 @@ def update_table_status_image(partition_key, image_id, status, **kwargs):
         cursor.close()
         conn.close()
 
-        logging.info(f"✅ SQL table updated for {image_id} - status: {status}")
+        logging.info(f"SQL table updated for {image_id} - status: {status}")
         return True
 
     except Exception as e:
-        logging.info(f"❌ Failed to update SQL table_status: {e}")
+        logging.info(f"Failed to update SQL table_status: {e}")
         return False
     
 #------------------------------------------------------------------------
