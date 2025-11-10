@@ -6,10 +6,10 @@ azure-ai-documentintelligence==1.0.0
 azure-communication-email == 1.0.0
 azure-functions==1.17.0
 azure-functions-durable==1.2.8
-azure-identity==1.16.0
+azure-identity==1.16.1
 azure-search-documents==11.6.0
 azure-storage-blob==12.16.0
-jinja2==3.1.4
+jinja2==3.1.6
 llama-index==0.13.0
 llama-index-core==0.13.0
 llama-index-embeddings-azure-openai==0.4.1
