@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from utils.utils_openai import get_task_config
 import json
+from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
 
 db_schema = os.getenv("ama_db_schema", "staging")
 
@@ -668,12 +669,21 @@ def _build_new_response_output(
     chat_session_id: str,
     similarities_differences: str = ""
 ) -> dict:
+    """
+    Build the response output for frontend.
+    Adds Responsible AI disclaimer to responses for frontend display only.
+    """
+    # Add disclaimer to responses for frontend display only
+    frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+    
+    # Add disclaimer to similarities/differences for frontend display only
+    frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
    
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
-        "responses": responses,
-        "similarities_differences": similarities_differences,
+        "responses": frontend_responses,
+        "similarities_differences": frontend_similarities_differences,
         "followup_questions": followup_questions
     }
 
