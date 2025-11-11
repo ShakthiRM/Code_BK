@@ -20,7 +20,7 @@ import logging
 from utils.utils_connections import get_sql_connection
 import os
 from azure.identity import DefaultAzureCredential
-credential = DefaultAzureCredential()
+credential = DefaultAzureCredential(require_envvar=True)
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def getIfExists(doc, fieldName, notExistValue):
 def _get_credential():
     """Get Azure credential for AI Search"""
     from azure.identity import DefaultAzureCredential
-    return DefaultAzureCredential()
+    return DefaultAzureCredential(require_envvar=True)
 
 def _get_ais_connection():
     """Get AI Search connection configuration"""

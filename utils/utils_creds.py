@@ -9,18 +9,16 @@ from datetime import datetime, timedelta, timezone
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
 token_provider = get_bearer_token_provider(  
-    DefaultAzureCredential(),  
+    DefaultAzureCredential(require_envvar=True),  
     "https://cognitiveservices.azure.com/.default"  
 )  
 
 
-credential = DefaultAzureCredential()
-
-AZURE_CREDENTIAL_IDENTIFIER = int(os.getenv("azure_credential_identifier", 1))
+credential = DefaultAzureCredential(require_envvar=True)
 
 # Initialize Azure OpenAI Service client with Entra ID authentication
 token_provider = get_bearer_token_provider(  
-    DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER],  
+    DefaultAzureCredential(require_envvar=True),  
     "https://cognitiveservices.azure.com/.default"  
 )  
 

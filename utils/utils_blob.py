@@ -21,8 +21,7 @@ from utils.utils_image import json_to_structured_text
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
-credential = DefaultAzureCredential()
-azure_credential_identifier = int(os.getenv("azure_credential_identifier"))
+credential = DefaultAzureCredential(require_envvar=True)
 
 # Create the BlobServiceClient object
 blob_service_client = BlobServiceClient(account_url, credential=credential)
@@ -248,7 +247,7 @@ def update_table_status(partition_key, blog_id, status, **kwargs):
 #def analyze_document_to_markdown(downloaded_content: bytes) -> str:
 def analyze_document_to_markdown(document: bytes) -> str:
     try:
-        credential = DefaultAzureCredential()
+        credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         logging.info("entered document intelligence")
 

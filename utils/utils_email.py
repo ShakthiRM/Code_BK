@@ -7,9 +7,6 @@ from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
 from utils.utils_db import get_impact_tracker_tasks, db_schema
 
-# Get Azure credential identifier from environment
-AZURE_CREDENTIAL_IDENTIFIER = int(os.getenv("azure_credential_identifier", 1))
-
 # Initialize Jinja environment
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 
@@ -105,7 +102,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
 
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+            credential=DefaultAzureCredential(require_envvar=True)
         )
 
         now_pacific = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
@@ -206,7 +203,7 @@ def send_impact_tracker_email(user_email, task_data=None):
 
     client = EmailClient(
         endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-        credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+        credential=DefaultAzureCredential(require_envvar=True)
     )
 
     # Load and render the Jinja template
@@ -250,7 +247,7 @@ def send_health_check_email(recipients, health_results):
     try:
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+            credential=DefaultAzureCredential(require_envvar=True)
         )
 
         # Calculate next check time (1 hour from now)

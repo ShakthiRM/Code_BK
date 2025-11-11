@@ -3,7 +3,6 @@ import os
 import struct
 import logging
 import pyodbc
-AZURE_CREDENTIAL_IDENTIFIER = int(os.getenv("azure_credential_identifier", 1))
 
 
 def get_sql_connection():
@@ -19,7 +18,7 @@ def get_sql_connection():
             raise ValueError("SQL_DATABASE environment variable is required")
 
         # Get Azure credentials and token
-        credential = DefaultAzureCredential().credentials[AZURE_CREDENTIAL_IDENTIFIER]
+        credential = DefaultAzureCredential(require_envvar=True)
 
         # Try both token scopes (Fabric-specific first, then standard Azure SQL)
         token_scopes = [

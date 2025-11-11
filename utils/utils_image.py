@@ -14,7 +14,7 @@ import asyncio
 
 #------------------
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
-credential = DefaultAzureCredential()
+credential = DefaultAzureCredential(require_envvar=True)
 MULTIMODAL_CONTAINER = "ama-image-content"
 
 #------------Keys------------------------------------
@@ -25,7 +25,7 @@ AZURE_OPENAI_API_VERSION = '2025-01-01-preview'
 ImageContent=os.getenv("ImageContent", "ImageContent")
 
 token_provider =get_bearer_token_provider(
-            DefaultAzureCredential(), 
+            DefaultAzureCredential(require_envvar=True), 
             "https://cognitiveservices.azure.com/.default")
 client = AzureOpenAI(
         azure_endpoint="https://cap-dev-dms-cne-openai.openai.azure.com/",
