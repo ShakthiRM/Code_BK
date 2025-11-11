@@ -22,8 +22,8 @@ def add_responsible_ai_disclaimer(response_dict: dict) -> dict:
         Modified response dictionary with disclaimers added
     """
     response_with_disclaimer = response_dict.copy()
-    response_with_disclaimer['reply'] = RESPONSIBLE_AI_TEXT_HTML + response_dict.get('reply', '')
-    response_with_disclaimer['reply_unformatted'] = RESPONSIBLE_AI_TEXT_PLAIN + response_dict.get('reply_unformatted', '')
+    response_with_disclaimer['reply'] = RESPONSIBLE_AI_TEXT_HTML + (response_dict.get('reply') or '')
+    response_with_disclaimer['reply_unformatted'] = RESPONSIBLE_AI_TEXT_PLAIN + (response_dict.get('reply_unformatted') or '')
     return response_with_disclaimer
 
 
