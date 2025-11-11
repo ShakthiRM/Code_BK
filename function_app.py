@@ -1201,7 +1201,7 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             try:
                 blob_service_client = BlobServiceClient(
                     account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential()
+                    credential=DefaultAzureCredential(require_envvar=True)
                 )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
                 expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
@@ -1292,7 +1292,7 @@ def upload_images(req: func.HttpRequest) -> func.HttpResponse:
         partition_key = "img785-89ac-51d0-a16e-187530"
 
 
-        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential())
+        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential(require_envvar=True))
         results = []
 
         for idx, uploaded_image in enumerate(uploaded_images):
@@ -1668,7 +1668,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             try:
                 blob_service_client = BlobServiceClient(
                     account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential()
+                    credential=DefaultAzureCredential(require_envvar=True)
                 )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
                 expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)

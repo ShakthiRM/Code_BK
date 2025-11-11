@@ -27,7 +27,7 @@ from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_fi
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
-credential = DefaultAzureCredential()
+credential = DefaultAzureCredential(require_envvar=True)
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
 
 AzOAIConn_swc = json.loads(os.getenv("AOAI_Conn_swc", "{}"))
