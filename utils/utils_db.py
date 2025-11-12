@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from utils.utils_openai import get_task_config
 import json
+from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
 
 db_schema = os.getenv("ama_db_schema", "staging")
 
@@ -668,12 +669,21 @@ def _build_new_response_output(
     chat_session_id: str,
     similarities_differences: str = ""
 ) -> dict:
+    """
+    Build the response output for frontend.
+    Adds Responsible AI disclaimer to responses for frontend display only.
+    """
+    # Add disclaimer to responses for frontend display only
+    frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+    
+    # Add disclaimer to similarities/differences for frontend display only
+    frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
    
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
-        "responses": responses,
-        "similarities_differences": similarities_differences,
+        "responses": frontend_responses,
+        "similarities_differences": frontend_similarities_differences,
         "followup_questions": followup_questions
     }
 
@@ -810,12 +820,18 @@ def get_prompt_history(user_email, chat_session_id):
                     "feedback": feedback_val
                 })
 
+            # Add disclaimer to responses for frontend display only
+            frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+            
+            # Add disclaimer to similarities/differences for frontend display only
+            frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+
             chat_history.append({
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "responses": responses,
-                "similarities_differences": similarities_differences if is_multi_audience and len(audiences) > 1 else None
+                "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
             })
 
         # Final structured output
@@ -970,13 +986,19 @@ def get_share_session_history(share_session_id, audience_row_key):
                     "feedback": feedback_val
                 })
 
+            # Add disclaimer to responses for frontend display only
+            frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+            
+            # Add disclaimer to similarities/differences for frontend display only
+            frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+
             chat_history.append({
                 "row_key": row_dict["RowKey"],
                 "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "responses": responses,
-                "similarities_differences": similarities_differences if is_multi_audience and len(audiences) > 1 else None
+                "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
             })
 
         # ✅ Final structured output
