@@ -18,8 +18,6 @@ variables:
     value: 'commercialdmsacr.azurecr.io'
   - name: imageName
     value: 'gai-audience-assistant-azfunc'
-  - name: imageTag
-    value: 'staging-v1.0.3-ci-cd'
   - name: Codeql.Cadence
     value: 0
   - name: Codeql.PublishDatabaseLog
@@ -84,59 +82,8 @@ extends:
         pythonVersion: '3.10'
 
     stages:
-      # - stage: test
-      #   displayName: "Run unit tests"
-      #   jobs:
-      #   - job: test_python_functions
-      #     displayName: "Python Azure Functions unit tests"
-      #     steps:
-      #       - checkout: self
-      #         clean: true
-            
-      #       - task: UsePythonVersion@0
-      #         displayName: 'Use Python 3.10'
-      #         inputs:
-      #           versionSpec: '3.10'
-      #           addToPath: true
-
-      #       - task: PipAuthenticate@1
-      #         displayName: 'Authenticate with Azure Artifacts'
-      #         inputs:
-      #           artifactFeeds: 'AMA_PublicPackage'
-      #           onlyAddExtraIndex: false
-
-      #       - script: |
-      #           python -m pip install --upgrade pip
-      #           pip install -r requirements.txt
-      #         displayName: 'Install dependencies'
-      #         env:
-      #           PIP_EXTRA_INDEX_URL: $(artifactsFeedPypi)
-
-      #       - script: |
-      #           pip install pytest pytest-cov pytest-asyncio
-      #           pytest tests/ --junitxml=junit/test-results.xml --cov=. --cov-report=xml --cov-report=html
-      #         displayName: 'Run tests with pytest'
-      #         continueOnError: true
-
-      #       - task: PublishTestResults@2
-      #         displayName: 'Publish test results'
-      #         condition: succeededOrFailed()
-      #         inputs:
-      #           testResultsFormat: 'JUnit'
-      #           testResultsFiles: '**/test-results.xml'
-      #           failTaskOnFailedTests: false
-
-      #       - task: PublishCodeCoverageResults@1
-      #         displayName: 'Publish code coverage'
-      #         condition: succeededOrFailed()
-      #         inputs:
-      #           codeCoverageTool: 'Cobertura'
-      #           summaryFileLocation: '$(System.DefaultWorkingDirectory)/**/coverage.xml'
-      #           reportDirectory: '$(System.DefaultWorkingDirectory)/**/htmlcov'
-
       - stage: build_and_push
         displayName: "Build and push container image"
-        #condition: and(succeeded(), or(eq(variables['Build.SourceBranchName'], 'main'), eq(variables['Build.SourceBranchName'], 'develop')))
         jobs:
           - job: build_azure_functions
             displayName: "Build and push Azure Functions container image"
@@ -160,40 +107,14 @@ extends:
                   artifactFeeds: 'AI Apps and Data Science/AMA_PublicPackage'
                   onlyAddExtraIndex: false
 
-              - task: AzureCLI@2
-                displayName: 'Login to Azure Container Registry'
-                inputs:
-                  azureSubscription: $(azureServiceConnection)
-                  scriptType: bash
-                  scriptLocation: inlineScript
-                  inlineScript: |
-                    az acr login --name $(acrLoginServer)
-
-              - task: 1ES.BuildContainerImage@1
-                displayName: 'Build and Push $(imageName):$(imageTag)'
-                inputs:
-                  image: $(acrLoginServer)/$(imageName):$(imageTag)
-                  context: $(Build.SourcesDirectory)/
-                  dockerfile: $(Build.SourcesDirectory)/Dockerfile
-                  buildArguments: $(dockerBuildArgs) --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
-                  enableNetwork: true
-                  enablePull: false
-                  enableCache: true
-                  useBuildKit: true
-
-              - script: |
-                  echo "Images pushed successfully!"
-                  echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
-                displayName: 'Display Image Information'
-
-                # --- Set imageTag dynamically to git-<short-sha> ---
+              # Set imageTag dynamically to git-<short-sha>
               - script: |
                   SHORT_SHA=$(echo $(Build.SourceVersion) | cut -c1-8)
                   echo "##vso[task.setvariable variable=imageTag]git-${SHORT_SHA}"
                   echo "imageTag set to git-${SHORT_SHA}"
                 displayName: 'Set imageTag to git-<short-sha>'
 
-              # --- Login to Azure Container Registry ---
+              # Login to Azure Container Registry
               - task: AzureCLI@2
                 displayName: 'Login to Azure Container Registry'
                 inputs:
@@ -203,15 +124,16 @@ extends:
                   inlineScript: |
                     az acr login --name $(acrName)
 
-              # --- Build and push container image ---
+              # Build and push container image
               - task: 1ES.BuildContainerImage@1
                 displayName: 'Build and Push $(imageName):$(imageTag)'
                 inputs:
                   image: $(acrLoginServer)/$(imageName):$(imageTag)
-                  context: $(Build.SourcesDirectory)/
+                  context: $(Build.SourcesDirectory)
                   dockerfile: $(Build.SourcesDirectory)/Dockerfile
-                  buildArguments: $(dockerBuildArgs) \
-                    --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) \
+                  buildArguments: >-
+                    $(dockerBuildArgs)
+                    --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi)
                     --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
                   enableNetwork: true
                   enablePull: false
@@ -223,7 +145,7 @@ extends:
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
                 displayName: 'Display Image Information'
 
-              # --- Deploy image to staging slot ---
+              # Deploy image to staging slot
               - task: AzureCLI@2
                 displayName: 'Deploy image to staging slot'
                 inputs:
