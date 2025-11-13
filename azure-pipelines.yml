@@ -184,3 +184,70 @@ extends:
                   echo "Images pushed successfully!"
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
                 displayName: 'Display Image Information'
+
+                # --- Set imageTag dynamically to git-<short-sha> ---
+              - script: |
+                  SHORT_SHA=$(echo $(Build.SourceVersion) | cut -c1-8)
+                  echo "##vso[task.setvariable variable=imageTag]git-${SHORT_SHA}"
+                  echo "imageTag set to git-${SHORT_SHA}"
+                displayName: 'Set imageTag to git-<short-sha>'
+
+              # --- Login to Azure Container Registry ---
+              - task: AzureCLI@2
+                displayName: 'Login to Azure Container Registry'
+                inputs:
+                  azureSubscription: $(azureServiceConnection)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    az acr login --name $(acrName)
+
+              # --- Build and push container image ---
+              - task: 1ES.BuildContainerImage@1
+                displayName: 'Build and Push $(imageName):$(imageTag)'
+                inputs:
+                  image: $(acrLoginServer)/$(imageName):$(imageTag)
+                  context: $(Build.SourcesDirectory)/
+                  dockerfile: $(Build.SourcesDirectory)/Dockerfile
+                  buildArguments: $(dockerBuildArgs) \
+                    --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) \
+                    --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
+                  enableNetwork: true
+                  enablePull: false
+                  enableCache: true
+                  useBuildKit: true
+
+              - script: |
+                  echo "✅ Image pushed successfully!"
+                  echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
+                displayName: 'Display Image Information'
+
+              # --- Deploy image to staging slot ---
+              - task: AzureCLI@2
+                displayName: 'Deploy image to staging slot'
+                inputs:
+                  azureSubscription: $(azureServiceConnection)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    RESOURCE_GROUP="$(RESOURCE_GROUP)"
+                    APP_NAME="$(FUNCTION_APP_NAME)"
+                    STAGING_SLOT="staging"
+                    IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
+
+                    echo "Deploying ${IMAGE} to slot ${STAGING_SLOT} for app ${APP_NAME} in ${RESOURCE_GROUP}"
+
+                    # Update the staging slot with the new image
+                    az functionapp config container set \
+                      --name "$APP_NAME" \
+                      --resource-group "$RESOURCE_GROUP" \
+                      --slot "$STAGING_SLOT" \
+                      --docker-custom-image-name "$IMAGE"
+
+                    echo "Restarting the staging slot..."
+                    az functionapp restart \
+                      --name "$APP_NAME" \
+                      --resource-group "$RESOURCE_GROUP" \
+                      --slot "$STAGING_SLOT"
+
+                    echo "✅ Deployment to staging completed successfully!"
