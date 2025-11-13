@@ -50,6 +50,7 @@ trigger:
       - main
       - develop
       - ci-cd-integration
+      - infra/staging-cd
       - feat/*
 
 pr:
