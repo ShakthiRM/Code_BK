@@ -78,7 +78,7 @@ extends:
     sdl:
       sourceAnalysisPool:
         name: MSSecurity-1ES-Build-Agents-Pool
-        image: MSSecurity-1ES-Windows-2022
+        image: MSSecurity-1ES-Windows-2019
         os: windows
       codeql:
         language: python
@@ -149,9 +149,9 @@ extends:
                 clean: true
 
               - task: UsePythonVersion@0
-                displayName: 'Use Python 3.10'
+                displayName: 'Use Python 3.11'
                 inputs:
-                  versionSpec: '3.10'
+                  versionSpec: '3.11'
                   addToPath: true
 
               - task: PipAuthenticate@1
