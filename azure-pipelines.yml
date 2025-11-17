@@ -83,6 +83,8 @@ extends:
         os: windows
       codeql:
         language: python
+      baseline:
+        enabled: true # Auto-baselining for existing SDL violations
 
     stages:
       - stage: build_and_push
