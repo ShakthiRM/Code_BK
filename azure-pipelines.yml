@@ -141,9 +141,9 @@ extends:
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
                 displayName: 'Display Image Information'
 
-              # Deploy image to staging slot
+              # Deploy image to Function App
               - task: AzureCLI@2
-                displayName: 'Deploy image to staging slot'
+                displayName: 'Deploy image to Function App'
                 inputs:
                   azureSubscription: $(azureServiceConnection)
                   scriptType: bash
@@ -151,22 +151,22 @@ extends:
                   inlineScript: |
                     RESOURCE_GROUP="$(RESOURCE_GROUP)"
                     APP_NAME="$(FUNCTION_APP_NAME)"
-                    STAGING_SLOT="staging"
+                    SLOT="production"
                     IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
 
-                    echo "Deploying ${IMAGE} to slot ${STAGING_SLOT} for app ${APP_NAME} in ${RESOURCE_GROUP}"
+                    echo "Deploying ${IMAGE} to ${SLOT} slot for app ${APP_NAME} in ${RESOURCE_GROUP}"
 
-                    # Update the staging slot with the new image
+                    # Update the ${SLOT} slot with the new image
                     az functionapp config container set \
                       --name "$APP_NAME" \
                       --resource-group "$RESOURCE_GROUP" \
-                      --slot "$STAGING_SLOT" \
+                      --slot "$SLOT" \
                       --docker-custom-image-name "$IMAGE"
 
-                    echo "Restarting the staging slot..."
+                    echo "Restarting the ${SLOT} slot..."
                     az functionapp restart \
                       --name "$APP_NAME" \
                       --resource-group "$RESOURCE_GROUP" \
-                      --slot "$STAGING_SLOT"
+                      --slot "$SLOT"
 
-                    echo "✅ Deployment to staging completed successfully!"
+                    echo "✅ Deployment to ${SLOT} slot completed successfully!"
