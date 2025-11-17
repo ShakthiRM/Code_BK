@@ -19,7 +19,7 @@ variables:
   - name: imageName
     value: 'gai-audience-assistant-azfunc'
   - name: imageTag
-    value: 'staging-v1.0.3-ci-cd'
+    value: "$(Build.SourceBranchName)-v$(Build.BuildId)"
   - name: Codeql.Cadence
     value: 0
   - name: Codeql.PublishDatabaseLog
@@ -49,14 +49,14 @@ trigger:
     include:
       - main
       - develop
-      - ci-cd-integration
-      - feat/*
+      - staging
 
 pr:
   branches:
     include:
       - main
       - develop
+      - staging
 
 resources:
   repositories:
@@ -78,65 +78,16 @@ extends:
     sdl:
       sourceAnalysisPool:
         name: MSSecurity-1ES-Build-Agents-Pool
-        image: MSSecurity-1ES-Windows-2019
+        image: MSSecurity-1ES-Windows-2022
         os: windows
       codeql:
         language: python
+      baseline:
+        enabled: true # Auto-baselining for existing SDL violations
 
     stages:
-      # - stage: test
-      #   displayName: "Run unit tests"
-      #   jobs:
-      #   - job: test_python_functions
-      #     displayName: "Python Azure Functions unit tests"
-      #     steps:
-      #       - checkout: self
-      #         clean: true
-            
-      #       - task: UsePythonVersion@0
-      #         displayName: 'Use Python 3.10'
-      #         inputs:
-      #           versionSpec: '3.10'
-      #           addToPath: true
-
-      #       - task: PipAuthenticate@1
-      #         displayName: 'Authenticate with Azure Artifacts'
-      #         inputs:
-      #           artifactFeeds: 'AMA_PublicPackage'
-      #           onlyAddExtraIndex: false
-
-      #       - script: |
-      #           python -m pip install --upgrade pip
-      #           pip install -r requirements.txt
-      #         displayName: 'Install dependencies'
-      #         env:
-      #           PIP_EXTRA_INDEX_URL: $(artifactsFeedPypi)
-
-      #       - script: |
-      #           pip install pytest pytest-cov pytest-asyncio
-      #           pytest tests/ --junitxml=junit/test-results.xml --cov=. --cov-report=xml --cov-report=html
-      #         displayName: 'Run tests with pytest'
-      #         continueOnError: true
-
-      #       - task: PublishTestResults@2
-      #         displayName: 'Publish test results'
-      #         condition: succeededOrFailed()
-      #         inputs:
-      #           testResultsFormat: 'JUnit'
-      #           testResultsFiles: '**/test-results.xml'
-      #           failTaskOnFailedTests: false
-
-      #       - task: PublishCodeCoverageResults@1
-      #         displayName: 'Publish code coverage'
-      #         condition: succeededOrFailed()
-      #         inputs:
-      #           codeCoverageTool: 'Cobertura'
-      #           summaryFileLocation: '$(System.DefaultWorkingDirectory)/**/coverage.xml'
-      #           reportDirectory: '$(System.DefaultWorkingDirectory)/**/htmlcov'
-
       - stage: build_and_push
         displayName: "Build and push container image"
-        #condition: and(succeeded(), or(eq(variables['Build.SourceBranchName'], 'main'), eq(variables['Build.SourceBranchName'], 'develop')))
         jobs:
           - job: build_azure_functions
             displayName: "Build and push Azure Functions container image"
@@ -160,6 +111,7 @@ extends:
                   artifactFeeds: 'AI Apps and Data Science/AMA_PublicPackage'
                   onlyAddExtraIndex: false
 
+              # Login to Azure Container Registry
               - task: AzureCLI@2
                 displayName: 'Login to Azure Container Registry'
                 inputs:
@@ -167,21 +119,76 @@ extends:
                   scriptType: bash
                   scriptLocation: inlineScript
                   inlineScript: |
-                    az acr login --name $(acrLoginServer)
+                    az acr login --name $(acrName)
 
+              # Build and push container image
               - task: 1ES.BuildContainerImage@1
                 displayName: 'Build and Push $(imageName):$(imageTag)'
                 inputs:
                   image: $(acrLoginServer)/$(imageName):$(imageTag)
-                  context: $(Build.SourcesDirectory)/
+                  context: $(Build.SourcesDirectory)
                   dockerfile: $(Build.SourcesDirectory)/Dockerfile
-                  buildArguments: $(dockerBuildArgs) --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi) --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
+                  buildArguments: >-
+                    $(dockerBuildArgs)
+                    --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi)
+                    --build-arg FEED_ACCESSTOKEN=$(System.AccessToken)
                   enableNetwork: true
                   enablePull: false
                   enableCache: true
                   useBuildKit: true
 
               - script: |
-                  echo "Images pushed successfully!"
+                  echo "Image pushed successfully!"
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
                 displayName: 'Display Image Information'
+
+              # Deploy image to staging or production slot conditionally
+              - task: AzureCLI@2
+                displayName: 'Conditional Deployment to Slot'
+                inputs:
+                  azureSubscription: $(azureServiceConnection)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    RESOURCE_GROUP="$(RESOURCE_GROUP)"
+                    APP_NAME="$(FUNCTION_APP_NAME)"
+                    BRANCH_NAME="$(Build.SourceBranchName)"
+                    IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
+                    SLOT_NAME=""
+                    SLOT_ARG=""
+                    
+                    # 1. Determine the target slot and build the slot argument string
+                    if [ "$BRANCH_NAME" == "main" ]; then
+                      SLOT_NAME="production"
+                      # SLOT_ARG remains empty for the production slot
+                    elif [ "$BRANCH_NAME" == "staging" ]; then
+                      SLOT_NAME="staging"
+                      SLOT_ARG="--slot $SLOT_NAME"
+                    else
+                      echo "Branch '$BRANCH_NAME' does not match 'main' or 'staging'. Skipping deployment."
+                      exit 0 # Exit successfully if no deployment is needed
+                    fi
+
+                    echo "Deploying ${IMAGE} to ${SLOT_NAME} slot for app ${APP_NAME} in ${RESOURCE_GROUP}"
+
+                    # 2. Update the slot with the new image, conditionally including $SLOT_ARG
+                    # If SLOT_NAME is 'production', $SLOT_ARG is empty, targeting the default slot.
+                    # If SLOT_NAME is 'staging', $SLOT_ARG is "--slot staging".
+                    az functionapp config container set \
+                      --name "$APP_NAME" \
+                      --resource-group "$RESOURCE_GROUP" \
+                      $SLOT_ARG \
+                      --docker-custom-image-name "$IMAGE"
+
+                    echo "Restarting the ${SLOT_NAME} slot..."
+                    # 3. Restart the slot, conditionally including $SLOT_ARG
+                    az functionapp restart \
+                      --name "$APP_NAME" \
+                      $SLOT_ARG \
+                      --resource-group "$RESOURCE_GROUP"
+
+                    echo "Deployment to ${SLOT_NAME} completed successfully!"
+                
+                # Condition ensures the task runs only if the branch is 'main' or 'staging'
+                condition: |
+                  and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging'))
