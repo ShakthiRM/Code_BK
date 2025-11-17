@@ -189,5 +189,5 @@ extends:
                     echo "✅ Deployment to ${SLOT_NAME} completed successfully!"
                 
                 # Condition ensures the task runs only if the branch is 'main' or 'staging'
-                condition: |
-                  and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging'))
+                # condition: |
+                #   and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging'))
