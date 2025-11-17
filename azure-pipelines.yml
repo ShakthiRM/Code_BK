@@ -18,6 +18,8 @@ variables:
     value: 'commercialdmsacr.azurecr.io'
   - name: imageName
     value: 'gai-audience-assistant-azfunc'
+  - name: imageTag
+    value: "$(Build.SourceBranchName)-v$(Build.BuildId)"
   - name: Codeql.Cadence
     value: 0
   - name: Codeql.PublishDatabaseLog
@@ -107,13 +109,6 @@ extends:
                 inputs:
                   artifactFeeds: 'AI Apps and Data Science/AMA_PublicPackage'
                   onlyAddExtraIndex: false
-
-              # Set imageTag dynamically to git-<short-sha>
-              - script: |
-                  SHORT_SHA=$(echo $(Build.SourceVersion) | cut -c1-8)
-                  echo "##vso[task.setvariable variable=imageTag]git-${SHORT_SHA}"
-                  echo "imageTag set to git-${SHORT_SHA}"
-                displayName: 'Set imageTag to git-<short-sha>'
 
               # Login to Azure Container Registry
               - task: AzureCLI@2
