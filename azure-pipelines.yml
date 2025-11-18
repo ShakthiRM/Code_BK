@@ -150,13 +150,23 @@ extends:
           succeeded()
 
         jobs:
+          # 1. Resolve the expression and store the boolean result in a variable
+          - script: |
+              if [ "$(Build.SourceBranchName)" == "main" ]; then
+                echo "##vso[task.setvariable variable=isMainBranch]true"
+              else
+                echo "##vso[task.setvariable variable=isMainBranch]false"
+              fi
+            displayName: 'Set Branch Flag'
+
+          # 2. Use the variable in the deployment job condition
           - deployment: deploy_to_slot
             displayName: 'Conditional Deployment to Slot'
 
             # 1ES PT Release Job Configuration
             templateContext:
               type: releaseJob
-              isProduction: eq(variables['Build.SourceBranchName'], 'main')
+              isProduction: $(isMainBranch)
             
             strategy:
               runOnce:
