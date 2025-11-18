@@ -153,6 +153,7 @@ extends:
         jobs:
           - deployment: deploy_to_staging_slot
             displayName: 'Deployment to Staging Slot'
+            environment: AMA-Backend-Staging
 
             # 1ES PT Release Job Configuration
             templateContext:
@@ -231,6 +232,7 @@ extends:
         jobs:
           - deployment: deploy_to_production_slot
             displayName: 'Deployment to Production Slot'
+            environment: AMA-Backend-Production
 
             # 1ES PT Release Job Configuration
             templateContext:
