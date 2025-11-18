@@ -147,8 +147,8 @@ extends:
         displayName: "Deploy to Azure Functions Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
         condition: |
-          and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging')) 
-          
+          and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging', 'infra/staging-cd')) 
+
         jobs:
         - deployment: deploy_to_slot
           displayName: 'Conditional Deployment to Slot'
@@ -162,7 +162,7 @@ extends:
               inlineScript: |
                 RESOURCE_GROUP="$(RESOURCE_GROUP)"
                 APP_NAME="$(FUNCTION_APP_NAME)"
-                BRANCH_NAME="$(Build.SourceBranchName)"
+                BRANCH_NAME="staging"
                 IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
                 SLOT_NAME=""
                 SLOT_ARG=""
