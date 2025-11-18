@@ -169,7 +169,7 @@ extends:
             # 1ES PT Release Job Configuration
             templateContext:
               type: releaseJob
-              isProduction: $[eq(variables['isMainBranch'], 'true')]
+              isProduction: ${{ eq(variables['Build.SourceBranchName'], 'main') }}
             
             strategy:
               runOnce:
