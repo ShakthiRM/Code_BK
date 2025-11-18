@@ -49,15 +49,14 @@ trigger:
     include:
       - main
       - develop
-      - ci-cd-integration
-      - infra/staging-cd
-      - feat/*
+      - staging
 
 pr:
   branches:
     include:
       - main
       - develop
+      - staging
 
 resources:
   repositories:
