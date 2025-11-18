@@ -147,7 +147,7 @@ extends:
         displayName: "Deploy to Azure Functions Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
         condition: |
-          and(succeeded()) 
+          succeeded()
 
         jobs:
           - job: deploy_to_slot
