@@ -146,7 +146,7 @@ extends:
         displayName: "Deploy to Azure Functions Staging Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
         condition: |
-          and(succeeded(), in(variables['Build.SourceBranchName'], 'staging')) 
+          and(succeeded(), eq(variables['Build.SourceBranchName'], 'staging')) 
 
         jobs:
           - deployment: deploy_to_staging_slot
@@ -222,7 +222,7 @@ extends:
         displayName: "Deploy to Azure Functions Production Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
         condition: |
-          and(succeeded(), in(variables['Build.SourceBranchName'], 'main'))
+          and(succeeded(), eq(variables['Build.SourceBranchName'], 'main'))
 
         jobs:
           - deployment: deploy_to_production_slot
