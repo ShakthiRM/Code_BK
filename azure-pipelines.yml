@@ -150,7 +150,7 @@ extends:
           and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging', 'infra/staging-cd')) 
 
         jobs:
-          - deployment: deploy_to_slot
+          - job: deploy_to_slot
             displayName: 'Conditional Deployment to Slot'
             steps:
               - task: AzureCLI@2
