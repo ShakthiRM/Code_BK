@@ -176,7 +176,6 @@ extends:
                           APP_NAME="$(FUNCTION_APP_NAME)"
                           IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
                           SLOT_NAME="staging"
-                          SLOT_ARG="--slot $SLOT_NAME"
 
                           # 2. Update the slot with the new image
                           echo "Deploying ${IMAGE} to ${SLOT_NAME} slot for app ${APP_NAME} in ${RESOURCE_GROUP}"
@@ -185,14 +184,14 @@ extends:
                           az functionapp config container set \
                             --name "$APP_NAME" \
                             --resource-group "$RESOURCE_GROUP" \
-                            "$SLOT_ARG" \
+                            --slot "staging" \
                             --image "$IMAGE"
 
                           echo "Restarting the ${SLOT_NAME} slot..."
                           # 3. Restart the slot, conditionally including $SLOT_ARG
                           az functionapp restart \
                             --name "$APP_NAME" \
-                            "$SLOT_ARG" \
+                            --slot "staging" \
                             --resource-group "$RESOURCE_GROUP"
                           echo "Restart complete. Waiting for container to start..."
                           sleep 30
@@ -214,9 +213,9 @@ extends:
                         inlineScript: |
                           echo "Verifying deployed container image..."
                           az webapp config container show \
-                            --name "$APP_NAME" \
+                            --name "$FUNCTION_APP_NAME" \
                             --resource-group "$RESOURCE_GROUP" \
-                            "$SLOT_ARG" \
+                            --slot "staging" \
                             --query "linuxFxVersion" \
                             --output tsv
                           echo ""
@@ -288,7 +287,7 @@ extends:
                         inlineScript: |
                           echo "Verifying deployed container image..."
                           az webapp config container show \
-                            --name "$APP_NAME" \
+                            --name "$FUNCTION_APP_NAME" \
                             --resource-group "$RESOURCE_GROUP" \
                             --query "linuxFxVersion" \
                             --output tsv
