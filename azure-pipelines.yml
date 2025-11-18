@@ -150,51 +150,87 @@ extends:
           succeeded()
 
         jobs:
-          - job: deploy_to_slot
+          - deployment: deploy_to_slot
             displayName: 'Conditional Deployment to Slot'
-            steps:
-              - task: AzureCLI@2
-                displayName: 'Conditional Deployment to Slot'
-                inputs:
-                  azureSubscription: $(azureServiceConnection)
-                  scriptType: bash
-                  scriptLocation: inlineScript
-                  inlineScript: |
-                    RESOURCE_GROUP="$(RESOURCE_GROUP)"
-                    APP_NAME="$(FUNCTION_APP_NAME)"
-                    BRANCH_NAME="staging"
-                    IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
-                    SLOT_NAME=""
-                    SLOT_ARG=""
-                    
-                    # 1. Determine the target slot and build the slot argument string
-                    if [ "$BRANCH_NAME" == "main" ]; then
-                      SLOT_NAME="production"
-                      # SLOT_ARG remains empty for the production slot
-                    elif [ "$BRANCH_NAME" == "staging" ]; then
-                      SLOT_NAME="staging"
-                      SLOT_ARG="--slot $SLOT_NAME"
-                    else
-                      echo "Branch '$BRANCH_NAME' does not match 'main' or 'staging'. Skipping deployment."
-                      exit 0 # Exit successfully if no deployment is needed
-                    fi
 
-                    echo "Deploying ${IMAGE} to ${SLOT_NAME} slot for app ${APP_NAME} in ${RESOURCE_GROUP}"
+            # 1ES PT Release Job Configuration
+            templateContext:
+              type: releaseJob
+              isProduction: eq(variables['Build.SourceBranchName'], 'main')
+            
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - task: AzureCLI@2
+                      displayName: 'Conditional Deployment to Slot'
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          RESOURCE_GROUP="$(RESOURCE_GROUP)"
+                          APP_NAME="$(FUNCTION_APP_NAME)"
+                          BRANCH_NAME="staging"
+                          IMAGE="$(acrLoginServer)/$(imageName):$(imageTag)"
+                          SLOT_NAME=""
+                          SLOT_ARG=""
+                          
+                          # 1. Determine the target slot and build the slot argument string
+                          if [ "$BRANCH_NAME" == "main" ]; then
+                            SLOT_NAME="production"
+                            # SLOT_ARG remains empty for the production slot
+                          elif [ "$BRANCH_NAME" == "staging" ]; then
+                            SLOT_NAME="staging"
+                            SLOT_ARG="--slot $SLOT_NAME"
+                          else
+                            echo "Branch '$BRANCH_NAME' does not match 'main' or 'staging'. Skipping deployment."
+                            exit 0 # Exit successfully if no deployment is needed
+                          fi
 
-                    # 2. Update the slot with the new image, conditionally including $SLOT_ARG
-                    # If SLOT_NAME is 'production', $SLOT_ARG is empty, targeting the default slot.
-                    # If SLOT_NAME is 'staging', $SLOT_ARG is "--slot staging".
-                    az functionapp config container set \
-                      --name "$APP_NAME" \
-                      --resource-group "$RESOURCE_GROUP" \
-                      $SLOT_ARG \
-                      --docker-custom-image-name "$IMAGE"
+                          echo "Deploying ${IMAGE} to ${SLOT_NAME} slot for app ${APP_NAME} in ${RESOURCE_GROUP}"
 
-                    echo "Restarting the ${SLOT_NAME} slot..."
-                    # 3. Restart the slot, conditionally including $SLOT_ARG
-                    az functionapp restart \
-                      --name "$APP_NAME" \
-                      $SLOT_ARG \
-                      --resource-group "$RESOURCE_GROUP"
+                          # 2. Update the slot with the new image, conditionally including $SLOT_ARG
+                          # If SLOT_NAME is 'production', $SLOT_ARG is empty, targeting the default slot.
+                          # If SLOT_NAME is 'staging', $SLOT_ARG is "--slot staging".
+                          az functionapp config container set \
+                            --name "$APP_NAME" \
+                            --resource-group "$RESOURCE_GROUP" \
+                            "$SLOT_ARG" \
+                            --image "$IMAGE"
 
-                    echo "✅ Deployment to ${SLOT_NAME} completed successfully!"
+                          echo "Restarting the ${SLOT_NAME} slot..."
+                          # 3. Restart the slot, conditionally including $SLOT_ARG
+                          az functionapp restart \
+                            --name "$APP_NAME" \
+                            "$SLOT_ARG" \
+                            --resource-group "$RESOURCE_GROUP"
+                          echo "Restart complete. Waiting for container to start..."
+                          sleep 30
+
+                          echo "======================================"
+                          echo "✅ Deployment to ${SLOT_NAME} completed successfully!"
+                          echo "======================================"
+                          echo "Environment: ${SLOT_NAME}"
+                          echo "Function App: $(APP_NAME)"
+                          echo "Image: $(IMAGE)"
+                          echo "======================================"
+
+                    - task: AzureCLI@2
+                      displayName: "Verify Container Image in Deployed Slot"
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          echo "Verifying deployed container image..."
+                          az webapp config container show \
+                            --name "$APP_NAME" \
+                            --resource-group "$RESOURCE_GROUP" \
+                            "$SLOT_ARG" \
+                            --query "linuxFxVersion" \
+                            --output tsv
+                          echo ""
+                          echo "Expected: DOCKER|$(acrLoginServer)/$(imageName):$(imageTag)"
+
+# TODO before using in production: Update #174 - "$(Build.SourceBranchName)" and #150 - and(succeeded(), in(variables['Build.SourceBranchName'], 'main', 'staging')) 
