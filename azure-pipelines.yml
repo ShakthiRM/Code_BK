@@ -147,8 +147,7 @@ extends:
         displayName: "Deploy to Azure Functions Staging Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
         condition: |
-          succeeded()
-        # and(succeeded(), in(variables['Build.SourceBranchName'], 'staging'))
+          and(succeeded(), in(variables['Build.SourceBranchName'], 'staging')) 
 
         jobs:
           - deployment: deploy_to_staging_slot
@@ -200,8 +199,8 @@ extends:
                           echo "✅ Deployment to ${SLOT_NAME} completed successfully!"
                           echo "======================================"
                           echo "Environment: ${SLOT_NAME}"
-                          echo "Function App: $(APP_NAME)"
-                          echo "Image: $(IMAGE)"
+                          echo "Function App: ${APP_NAME}"
+                          echo "Image: ${IMAGE}"
                           echo "======================================"
 
                     - task: AzureCLI@2
@@ -215,9 +214,7 @@ extends:
                           az webapp config container show \
                             --name "$FUNCTION_APP_NAME" \
                             --resource-group "$RESOURCE_GROUP" \
-                            --slot "staging" \
-                            --query "linuxFxVersion" \
-                            --output tsv
+                            --slot "staging"
                           echo ""
                           echo "Expected: DOCKER|$(acrLoginServer)/$(imageName):$(imageTag)"
 
@@ -274,8 +271,8 @@ extends:
                           echo "✅ Deployment to ${SLOT_NAME} completed successfully!"
                           echo "======================================"
                           echo "Environment: ${SLOT_NAME}"
-                          echo "Function App: $(APP_NAME)"
-                          echo "Image: $(IMAGE)"
+                          echo "Function App: ${APP_NAME}"
+                          echo "Image: ${IMAGE}"
                           echo "======================================"
 
                     - task: AzureCLI@2
@@ -288,11 +285,6 @@ extends:
                           echo "Verifying deployed container image..."
                           az webapp config container show \
                             --name "$FUNCTION_APP_NAME" \
-                            --resource-group "$RESOURCE_GROUP" \
-                            --query "linuxFxVersion" \
-                            --output tsv
+                            --resource-group "$RESOURCE_GROUP"
                           echo ""
                           echo "Expected: DOCKER|$(acrLoginServer)/$(imageName):$(imageTag)"
-
-
-# TODO before using in production: Update #150 - and(succeeded(), in(variables['Build.SourceBranchName'], 'staging')) 
