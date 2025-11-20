@@ -1,0 +1,48 @@
+{# Similarities and Differences Comparison Template #}
+{# Generates clean HTML structure with CSS classes only (no inline styles) #}
+
+<div class="comparison-container">
+  <h2 class="comparison-main-heading">{{ audience1_name }} vs {{ audience2_name }}</h2>
+
+  {% if similarities or differences %}
+  <div class="comparison-grid">
+    {# Similarities Section #}
+    {% if similarities %}
+    <div class="comparison-section comparison-similarities">
+      <h3 class="comparison-section-heading similarities-heading">Key Similarities</h3>
+      <ul class="comparison-list">
+        {% for similarity in similarities %}
+        <li class="comparison-list-item">{{ similarity }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    {# Differences Section #}
+    {% if differences %}
+    <div class="comparison-section comparison-differences">
+      <h3 class="comparison-section-heading differences-heading">Key Differences</h3>
+      <ul class="comparison-list">
+        {% for difference in differences %}
+        <li class="comparison-list-item">{{ difference }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {# Combined Summary Section with Table #}
+  {% if combined_summary %}
+  <div class="comparison-summary-container">
+    <h2 class="comparison-summary-heading">Side-by-Side Comparison</h2>
+
+    <div class="comparison-summary-content">
+      <div class="comparison-summary-text">
+        {{ combined_summary | safe }}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+</div>

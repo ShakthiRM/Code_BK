@@ -13,7 +13,19 @@ RUN apt-get update && ACCEPT_EULA=Y apt-get install -y msodbcsql18
   
 #### Copy requirements file and install Python dependencies  
 COPY requirements.txt /  
-RUN pip install --no-cache-dir -r /requirements.txt  
+
+# RUN pip install --no-cache-dir -r /requirements.txt  
+
+
+RUN --mount=type=secret,id=pip_index_url,required=true \
+    --mount=type=secret,id=uv_index_cap_username,required=true \
+    --mount=type=secret,id=uv_index_cap_password,required=true \
+    --mount=type=cache,target=/vscode/.cache/pip,id=pip-cache \
+    PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)" \
+    UV_INDEX_CAP_USERNAME="$(cat /run/secrets/uv_index_cap_username)" \
+    UV_INDEX_CAP_PASSWORD="$(cat /run/secrets/uv_index_cap_password)" \
+    && pip3 install --upgrade pip setuptools wheel \
+    && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
   
 #### Copy application files to the working directory  
 COPY . /home/site/wwwroot 

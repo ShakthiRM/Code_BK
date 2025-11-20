@@ -1,0 +1,1054 @@
+
+from utils.utils_connections import get_sql_connection
+import logging
+import os
+from datetime import datetime, timezone
+from utils.utils_openai import get_task_config
+import json
+from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
+
+db_schema = os.getenv("ama_db_schema", "staging")
+
+GAI_Responses= os.getenv("GAI_Responses", "GAI_Responses")
+PromptHistoryTitle = os.getenv("PromptHistoryTitle", "PromptHistoryTitle")
+PersonaListGet=os.getenv("PersonaListGet", "PersonaListGet")
+DEFAULT_PARTITION_KEY = os.getenv("DEFAULT_PARTITION_KEY", "c837d785-89ac-51d0-a16e-27c9b2d7u3e0")
+PromptTable=os.getenv("PromptTable","PromptTable")
+ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
+
+
+def get_persona_details(persona_row_key):
+    query = f"SELECT * FROM {PersonaListGet} WHERE RowKey = ?"
+    result = get_table_entities(query, [persona_row_key])
+
+    if result:
+        return result[0]
+    else:
+        return None
+    
+
+def get_impact_tracker_tasks(user_email):
+    
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    
+    sql_query = f"EXEC {db_schema}.GetAMAUserTasks ?"
+
+    logging.info(f"Executing {sql_query} for user_email: {user_email}")
+    cursor.execute(sql_query, (user_email,))
+
+        
+    rows = cursor.fetchall()
+    column_names = [column[0] for column in cursor.description]
+        
+
+    data = [dict(zip(column_names, row)) for row in rows]
+
+    if cursor:
+            cursor.close()
+    if conn:
+        conn.close()
+
+    return data
+
+
+def get_ama_usage():
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    
+    sql_query = f"EXEC {db_schema}.GetAMAUsageSummary"
+
+    logging.info(f"Executing {sql_query}")
+    
+    try:
+        cursor.execute(sql_query)
+        
+        rows = cursor.fetchall()
+        column_names = [column[0] for column in cursor.description]
+        
+        # Convert rows to dictionaries, handling datetime objects
+        data = []
+        for row in rows:
+            row_dict = {}
+            for col_name, value in zip(column_names, row):
+                # Convert datetime objects to strings to avoid ODBC type issues
+                if hasattr(value, 'isoformat'):  # datetime object
+                    row_dict[col_name] = value.isoformat()
+                else:
+                    row_dict[col_name] = value
+            data.append(row_dict)
+        
+        return data
+        
+    except Exception as e:
+        logging.error(f"Error executing {sql_query}: {e}")
+        raise e
+    
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+def get_impact_leadership():
+    
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    sql_query = f"EXEC {db_schema}.GetAMALeaders"
+
+    logging.info(f"{sql_query}")
+    cursor.execute(sql_query)
+
+        
+    rows = cursor.fetchall()
+    column_names = [column[0] for column in cursor.description]
+        
+
+    data = [dict(zip(column_names, row)) for row in rows]
+
+    if cursor:
+            cursor.close()
+    if conn:
+        conn.close()
+
+    return data
+
+
+def get_unique_ama_users():
+          
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    
+    query = "EXEC {db_schema}.[GetAMAUsersForMail]" 
+
+    cursor.execute(query)
+    rows = cursor.fetchall()
+
+    column_names = [column[0] for column in cursor.description]
+
+    data = [dict(zip(column_names, row)) for row in rows]
+
+    return data
+
+def get_table_entities(query, params=None):
+    connection = get_sql_connection()
+    cursor = connection.cursor()
+    cursor.execute(query, params or [])
+    rows = cursor.fetchall()
+    columns = [column[0] for column in cursor.description]
+
+    results = [dict(zip(columns, row)) for row in rows]
+
+    cursor.close()
+    connection.close()
+    return results
+
+
+def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
+    
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    update_failed = f"""
+        UPDATE {GAI_Responses}
+        SET
+            reply_unformatted = ?,
+            reply_formatted = ?,
+            status = 'FAILED',
+            end_time = ?,
+            retriever_final = ?,
+            no_of_iterations = ?,
+            llm_url = ?,
+            llm_logs = ?
+        WHERE RowKey = ?
+    """
+
+    cursor.execute(update_failed, (
+        response_unformatted,
+        response_unformatted,
+        datetime.now(timezone.utc),
+        retriever_type,
+        no_of_iterations,
+        aoai_endpoint,
+        llm_error,
+        row_key
+    ))
+    conn.commit()
+
+    cursor.close()
+    conn.close()
+
+def insert_initial_response(task_type, params, trimmed_conversation):
+
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    # Extract audience info from audiences_list
+    audiences_list = params.get('audiences_list', [])
+    
+    # Concatenate audience data for database storage (backward compatibility)
+    audience_row_keys = ";".join([aud.get('audience_row_key', '') for aud in audiences_list])
+    audience_selected_names = ";".join([aud.get('audience_selected', '') for aud in audiences_list])
+    audience_ids = ";".join([aud.get('audience_id', '') for aud in audiences_list])
+
+    base_fields = [
+        "Partitionkey", "RowKey", "ChatSessionID", "user_email", "model_selected", "audience_row_key",
+        "query", "conversation", "search_intents", "current_msg_intent",
+        "start_time", "status", "feedback", "task_type", "audience_selected", "tasks", "audience_id"
+    ]
+
+    model_selected, _ = get_task_config(task='response')
+
+    base_values = [
+        DEFAULT_PARTITION_KEY, params['row_key'], params['chat_session_id'], params['user_email'],
+        params.get('model_selected', model_selected), audience_row_keys, params['query'], trimmed_conversation,
+        '', '', datetime.now(timezone.utc), 'WIP', params['feedback'], params['task_type'],
+        audience_selected_names, params['tasks'], audience_ids
+    ]
+
+    if task_type == "Blog Review & Refine" and params.get('blog_id'):
+        base_fields.append("blog_id")
+        base_values.append(params['blog_id'])
+    elif task_type == "Image" and params.get('image_id'):
+        base_fields.append("image_id")
+        img_id = ",".join(params['image_id']) if isinstance(params['image_id'], list) else params['image_id']
+        base_values.append(img_id)
+
+    placeholders = ', '.join(['?' for _ in base_values])
+    fields_str = ', '.join(base_fields)
+
+    insert_query = f"""
+        INSERT INTO {GAI_Responses} ({fields_str})
+        VALUES ({placeholders})
+    """
+
+    cursor.execute(insert_query, tuple(base_values))
+    conn.commit()
+
+    cursor.close()
+    conn.close()
+
+def update_ama_response(row_key, chat_session_id, user_email, results, status_flag=None):
+
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    status_options = ['FAILED', 'DONE']
+    status = "" if status_flag is None else status_options[status_flag]
+
+    update_query = f"""
+        UPDATE {GAI_Responses}
+        SET
+            reply_unformatted = ?,
+            reply_formatted = ?,
+            retriever_final = ?,
+            MessageTestingFile = ?,
+            no_of_iterations = ?,
+            llm_url = ?,
+            llm_logs = ?,
+            end_time = ?,
+            status = ?,
+            llm_error_message = ?,
+            Followup_Title1 = ?, Followup_Question1 = ?,
+            Followup_Title2 = ?, Followup_Question2 = ?,
+            Followup_Title3 = ?, Followup_Question3 = ?,
+            response_comparison = ?
+        WHERE RowKey = ?
+    """
+
+    followup_questions = results.get('followup_questions',[ {"title": "", "Question": ""} for i in range(3)])
+
+    cursor.execute(update_query, (
+        results.get('reply_unformatted',""),
+        results.get('reply_formatted',""),
+        results.get('retriever_type',""),
+        results.get('mt_filename',""),
+        results.get('no_of_iterations',""),
+        results.get('aoai_endpoint',""),
+        results.get('llm_logs',""),
+        datetime.now(timezone.utc),
+        status,
+        results.get('llm_error_message',""),
+        followup_questions[0].get("title",""),
+        followup_questions[0].get("Question",""),
+        followup_questions[1].get("title",""),
+        followup_questions[1].get("Question",""),
+        followup_questions[2].get("title",""),
+        followup_questions[2].get("Question",""),
+        results.get('response_comparison',""),
+        row_key
+    ))
+    conn.commit()
+
+    upsert_prompt_title(cursor, conn, chat_session_id, user_email, results.get('generated_title', ""))
+
+    cursor.close()
+    conn.close()
+
+def update_followup_error(row_key, error_message, followup_llm_logs=None):
+    """
+    Update database when follow-up generation fails.
+    Saves error details to llm_logs in the followup_generation section.
+
+    Args:
+        row_key: Database row key identifier
+        error_message: Error message string
+        followup_llm_logs: Optional error logs dictionary
+
+    Raises:
+        ValueError: If RowKey doesn't exist in database
+    """
+    import json
+
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    # Check if RowKey exists and read existing llm_logs
+    select_query = f"SELECT llm_logs FROM {GAI_Responses} WHERE RowKey = ?"
+    cursor.execute(select_query, (row_key,))
+    row = cursor.fetchone()
+
+    if not row:
+        cursor.close()
+        conn.close()
+        raise ValueError(f"RowKey '{row_key}' not found in database")
+
+    # Parse existing logs and merge error into followup_generation section
+    try:
+        existing_logs = json.loads(row[0]) if row[0] else {"main_response": {}}
+    except json.JSONDecodeError:
+        logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating new structure.")
+        existing_logs = {"main_response": {}}
+
+    # Add error to followup_generation section
+    existing_logs["followup_generation"] = followup_llm_logs or {
+        "status": "error",
+        "error_message": str(error_message),
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
+    # Update database with error logs
+    update_query = f"""
+        UPDATE {GAI_Responses}
+        SET llm_logs = ?
+        WHERE RowKey = ?
+    """
+
+    cursor.execute(update_query, (json.dumps(existing_logs), row_key))
+    conn.commit()
+
+    cursor.close()
+    conn.close()
+
+    logging.info(f"Follow-up error saved for RowKey: {row_key}")
+
+
+def update_followup_questions(row_key, chat_session_id, user_email, followup_questions, generated_title, followup_llm_logs=None):
+    """
+    Update follow-up questions and logs for an existing response.
+    This function is used by the standalone /generate_followup endpoint.
+
+    Args:
+        row_key: Database row key identifier
+        chat_session_id: Chat session identifier
+        user_email: User email for title table
+        followup_questions: List of 3 follow-up question dictionaries
+        generated_title: Title for the prompt history
+        followup_llm_logs: Optional followup generation logs (JSON string or dict) to merge into existing llm_logs
+    """
+    import json
+
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    # Ensure we have exactly 3 follow-up questions
+    while len(followup_questions) < 3:
+        followup_questions.append({"title": "", "Question": ""})
+
+    # Check if RowKey exists in database
+    check_query = f"SELECT COUNT(*) FROM {GAI_Responses} WHERE RowKey = ?"
+    cursor.execute(check_query, (row_key,))
+    row_exists = cursor.fetchone()[0]
+
+    if row_exists == 0:
+        cursor.close()
+        conn.close()
+        raise ValueError(f"RowKey '{row_key}' not found in database. Cannot update follow-up questions for non-existent response.")
+
+    # If followup_llm_logs is provided, read existing logs and merge
+    updated_llm_logs = None
+    if followup_llm_logs is not None:
+        try:
+            # Read existing llm_logs from database
+            select_query = f"SELECT llm_logs FROM {GAI_Responses} WHERE RowKey = ?"
+            cursor.execute(select_query, (row_key,))
+            row = cursor.fetchone()
+
+            if row and row[0]:
+                # Parse existing logs
+                try:
+                    existing_logs = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+                except json.JSONDecodeError:
+                    logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating new structure.")
+                    existing_logs = {"main_response": {}, "followup_generation": {}}
+            else:
+                # No existing logs, create new structure
+                logging.info(f"No existing llm_logs for RowKey {row_key}. Creating new structure.")
+                existing_logs = {"main_response": {}, "followup_generation": {}}
+
+            # Parse followup_llm_logs if it's a string
+            if isinstance(followup_llm_logs, str):
+                try:
+                    followup_logs_parsed = json.loads(followup_llm_logs)
+                except json.JSONDecodeError:
+                    logging.error(f"followup_llm_logs is not valid JSON: {followup_llm_logs}")
+                    followup_logs_parsed = {"error": "Invalid JSON", "raw": followup_llm_logs}
+            else:
+                followup_logs_parsed = followup_llm_logs
+
+            # Update the followup_generation section
+            existing_logs["followup_generation"] = followup_logs_parsed
+
+            # Convert back to JSON string
+            updated_llm_logs = json.dumps(existing_logs)
+            logging.info(f"Updated llm_logs with followup generation logs for RowKey: {row_key}")
+
+        except Exception as e:
+            logging.error(f"Error updating llm_logs for RowKey {row_key}: {e}")
+            # Don't fail the entire operation if log update fails
+            updated_llm_logs = None
+
+    # Build UPDATE query based on whether we have logs to update
+    if updated_llm_logs is not None:
+        update_query = f"""
+            UPDATE {GAI_Responses}
+            SET
+                Followup_Title1 = ?, Followup_Question1 = ?,
+                Followup_Title2 = ?, Followup_Question2 = ?,
+                Followup_Title3 = ?, Followup_Question3 = ?,
+                llm_logs = ?
+            WHERE RowKey = ?
+        """
+        cursor.execute(update_query, (
+            followup_questions[0]["title"],
+            followup_questions[0]["Question"],
+            followup_questions[1]["title"],
+            followup_questions[1]["Question"],
+            followup_questions[2]["title"],
+            followup_questions[2]["Question"],
+            updated_llm_logs,
+            row_key
+        ))
+    else:
+        # Original behavior - only update follow-up questions
+        update_query = f"""
+            UPDATE {GAI_Responses}
+            SET
+                Followup_Title1 = ?, Followup_Question1 = ?,
+                Followup_Title2 = ?, Followup_Question2 = ?,
+                Followup_Title3 = ?, Followup_Question3 = ?
+            WHERE RowKey = ?
+        """
+        cursor.execute(update_query, (
+            followup_questions[0]["title"],
+            followup_questions[0]["Question"],
+            followup_questions[1]["title"],
+            followup_questions[1]["Question"],
+            followup_questions[2]["title"],
+            followup_questions[2]["Question"],
+            row_key
+        ))
+
+    conn.commit()
+
+    # Update prompt title
+    upsert_prompt_title(cursor, conn, chat_session_id, user_email, generated_title)
+
+    cursor.close()
+    conn.close()
+
+    logging.info(f"Follow-up questions updated for RowKey: {row_key}")
+
+
+def upsert_prompt_title(cursor, conn, chat_session_id, user_email, title):
+    upsert_query = f"""
+        MERGE {PromptHistoryTitle} AS target
+        USING (SELECT ? AS ChatSessionID) AS source
+        ON (target.ChatSessionID = source.ChatSessionID)
+        WHEN MATCHED THEN
+            UPDATE SET
+                UserEmail = ?,
+                Title = ?,
+                TimeDate = ?
+        WHEN NOT MATCHED THEN
+            INSERT (ChatSessionID, UserEmail, Title, TimeDate)
+            VALUES (?, ?, ?, ?);
+    """
+
+    current_timestamp = datetime.now(timezone.utc)
+    cursor.execute(upsert_query, (
+        chat_session_id, user_email, title, current_timestamp,
+        chat_session_id, user_email, title, current_timestamp
+    ))
+    conn.commit()
+    logging.info(f"Title generated and upserted to PromptTile: {title}")
+
+
+
+def update_impact_tracker(user_email, task_submissions):
+    
+    submission_results = {
+        "success": [],
+        "failed": []
+    }
+
+    inserted_uuid = None
+    impact_updated_on = datetime.now()
+    conn = None
+    cursor = None
+
+    try:
+        for submission in task_submissions:
+            impact_group_id = submission.get('impact_group_id')
+            tasks = submission.get('tasks')
+            task_type = submission.get('task_type')
+            audience_selected = submission.get('audience_selected')
+            task_date = submission.get('task_date')
+            business_impact = submission.get('business_impact')
+            cost_avoidance = submission.get('cost_avoidance')
+            time_saving = submission.get('time_saving')
+            marketing_leadership_email = submission.get('marketing_leadership_email')
+
+            try:
+                conn = get_sql_connection()
+                cursor = conn.cursor()
+
+                
+                sql_query = f"EXEC {db_schema}.AddAMAImpactTracker ?, ?, ?,?, ?, ?,?, ?, ?,?, ?"
+                cursor.execute(sql_query,
+                    (impact_group_id,
+                     user_email,
+                     tasks, task_type,
+                     audience_selected,
+                     task_date,
+                     impact_updated_on,
+                     business_impact,
+                     cost_avoidance,
+                     time_saving,
+                     marketing_leadership_email)
+                )
+
+                row = cursor.fetchone()
+                inserted_uuid = row[0] if row else None
+
+                conn.commit()
+                submission_results["success"].append(impact_group_id)
+                logging.info(f"Record inserted successfully. UUID: {inserted_uuid}")
+                logging.info(f"Impact Tracker Updated Successfully for impact_group_id - {impact_group_id}")
+
+            except Exception as e:
+                submission_results["failed"].append(impact_group_id)
+                logging.error(f"Record insertion unsuccessful for impact_group_id - {impact_group_id}. Error - {e}")
+
+            finally:
+                if cursor:
+                    cursor.close()
+                if conn:
+                    conn.close()
+
+    except Exception as e:
+        logging.error(f"Error in update_impact_tracker: {e}")
+        raise
+
+    return submission_results, inserted_uuid, impact_updated_on
+
+
+def snooze_impact_tracker(user_email, snooze_days, reason):
+    """
+    Snooze impact tracker form for a user.
+
+    Args:
+        user_email: User's email address
+        snooze_days: Number of days to snooze
+        reason: Reason for snoozing
+
+    Returns:
+        datetime: Snooze until timestamp
+    """
+    conn = None
+    cursor = None
+
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        sql_query = f"EXEC {db_schema}.SnoozeImpactForm ?, ?, ?"
+        cursor.execute(sql_query, (user_email, snooze_days, reason))
+
+        conn.commit()
+        logging.info("Snooze record added/updated successfully.")
+
+        from datetime import timedelta
+        snooze_until = datetime.now() + timedelta(days=snooze_days)
+
+        return snooze_until
+
+    except Exception as e:
+        logging.error(f"Error in snooze_impact_tracker: {e}")
+        raise
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+def _build_response_output(
+    reply: str,
+    reply_unformatted: str,
+    followup_questions: list,
+    row_key: str,
+    chat_session_id: str,
+    llm_url: str = None,
+    llm_logs: str = None,
+    status: str = None,
+    retriever_type: str = "MarketingMessageSimplify"
+) -> dict:
+    """
+    Build standardized output response for promptflow function.
+
+    This function creates a consistent JSON structure for all API responses,
+    whether success, LLM error, or exception cases.
+
+    Args:
+        reply: The formatted reply text to return to user
+        reply_unformatted: The unformatted reply text
+        followup_questions: List of followup question dictionaries
+        row_key: Database row key identifier
+        chat_session_id: Chat session identifier
+        llm_url: Optional LLM endpoint URL used
+        llm_logs: message /  metrics from  LLM logs (JSON string)
+        status: Optional status field (e.g., "Failed") - only included if provided
+        retriever_type: Retriever type used (default: "MarketingMessageSimplify")
+
+    Returns:
+        Dictionary with standardized response structure for API output
+    """
+    output = {
+        "current_msg_intent": "",
+        "reply": reply,
+        "reply_unformatted": reply_unformatted,
+        "followup_questions": followup_questions,
+        "search_intents": "",
+        "selected_retriever": retriever_type,
+        "source_docs": "[]",
+        "source_docs_all": '{"retrieved_memory": []}',
+        "source_ids": [],
+        "row_key": row_key,
+        "chat_session_id": chat_session_id,
+        "llm_url": llm_url,
+        "llm_logs": llm_logs
+    }
+
+    # Add status only if provided (for error cases)
+    if status:
+        output["status"] = status
+
+    return output
+
+
+def _build_new_response_output(
+    responses: list,
+    followup_questions: list,
+    row_key: str,
+    chat_session_id: str,
+    similarities_differences: str = ""
+) -> dict:
+    """
+    Build the response output for frontend.
+    Adds Responsible AI disclaimer to responses for frontend display only.
+    """
+    # Add disclaimer to responses for frontend display only
+    frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+    
+    # Add disclaimer to similarities/differences for frontend display only
+    frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+   
+    output = {
+        "row_key": row_key,
+        "chat_session_id": chat_session_id,
+        "responses": frontend_responses,
+        "similarities_differences": frontend_similarities_differences,
+        "followup_questions": followup_questions
+    }
+
+    return output
+
+
+def get_prompt_history(user_email, chat_session_id):
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    try:
+        columns_to_fetch = [
+            "RowKey",
+            "start_time",
+            "audience_selected",
+            "query",
+            "reply_formatted",
+            "reply_unformatted",
+            "status",
+            "tasks",
+            "task_type",
+            "audience_row_key",
+            "audience_id",
+            "blog_id",
+            "image_id",
+            "response_comparison",
+            "Feedback"
+        ]
+        columns_str = ", ".join(columns_to_fetch)
+        sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
+
+        logging.info(f"Executing SQL query on {GAI_Responses} for user_email: {user_email} AND ChatSessionID: {chat_session_id}")
+        cursor.execute(sql_query, user_email, chat_session_id)
+
+        rows = cursor.fetchall()
+        if not rows:
+            raise ValueError(f"No prompt history found for user_email: {user_email} and chat_session_id: {chat_session_id}")
+
+        column_names = [column[0] for column in cursor.description]
+        first_row_dict = dict(zip(column_names, rows[0]))
+
+        status = first_row_dict["status"]
+        audience_row_keys = first_row_dict["audience_row_key"]
+        task_type = first_row_dict["task_type"]
+        audience_selected_names = first_row_dict["audience_selected"]
+        audience_ids = first_row_dict["audience_id"]
+        tasks = first_row_dict["tasks"]
+        blog_id = first_row_dict["blog_id"]
+        image_id = first_row_dict["image_id"]
+
+        # Parse semicolon-separated audience data
+        audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
+        audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
+        audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
+
+        if not audience_row_key_list:
+            audience_row_key_list = [audience_row_keys or ""]
+        if not audience_selected_list:
+            audience_selected_list = [audience_selected_names or ""]
+        if not audience_id_list:
+            audience_id_list = [audience_ids or ""]
+
+        # Build audiences list
+        audiences = []
+        max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
+        for idx in range(max_len):
+            audiences.append({
+                "audience_row_key": audience_row_key_list[idx] if idx < len(audience_row_key_list) else "",
+                "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
+                "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
+            })
+
+        # Build chat history
+        chat_history = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            reply_formatted = row_dict["reply_formatted"]
+            reply_unformatted = row_dict["reply_unformatted"]
+            feedback_value = row_dict.get("Feedback")
+            similarities_differences = row_dict.get("response_comparison")
+
+            responses = []
+            is_multi_audience = False
+
+            try:
+                # CASE 3: Multi-audience JSON formatted reply
+                if reply_formatted and reply_formatted.strip().startswith("{"):
+                    reply_dict = json.loads(reply_formatted)
+                    reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
+                    feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
+                    is_multi_audience = True
+
+                    # Create one response per audience
+                    for audience in audiences:
+                        aud_row_key = audience["audience_row_key"]
+                        aud_id = audience["audience_id"]
+                        responses.append({
+                            "audience_row_key": aud_row_key,
+                            "reply": reply_dict.get(aud_row_key, ""),
+                            "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
+                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
+                        })
+
+                # CASE 1 & 2: Non-JSON replies
+                else:
+                    # Extract semicolon-separated audience_row_keys from this row
+                    aud_keys_raw = row_dict.get("audience_row_key", "")
+                    aud_keys = [k.strip() for k in aud_keys_raw.split(";") if k.strip()]
+
+                    # CASE 1: Multi-audience but single reply 
+                    if len(aud_keys) > 1:
+                        responses.append({
+                            "audience_row_key": ";".join(aud_keys),
+                            "reply": reply_formatted or "",
+                            "reply_unformatted": reply_unformatted or "",
+                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                        })
+                    # CASE 2: Single audience reply → normal
+                    else:
+                        responses.append({
+                            "audience_row_key": aud_keys[0] if aud_keys else "",
+                            "reply": reply_formatted or "",
+                            "reply_unformatted": reply_unformatted or "",
+                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                        })
+
+            except (json.JSONDecodeError, TypeError, AttributeError) as e:
+                logging.warning(f"Failed to parse reply/feedback JSON, using fallback: {e}")
+                feedback_val = feedback_value if isinstance(feedback_value, str) else ""
+                responses.append({
+                    "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
+                    "reply": reply_formatted or "",
+                    "reply_unformatted": reply_unformatted or "",
+                    "feedback": feedback_val
+                })
+
+            # Add disclaimer to responses for frontend display only
+            frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+            
+            # Add disclaimer to similarities/differences for frontend display only
+            frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+
+            chat_history.append({
+                "row_key": row_dict["RowKey"],
+                "start_time": row_dict["start_time"],
+                "query": row_dict["query"],
+                "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
+            })
+
+        # Final structured output
+        final_output = {
+            "task_type": task_type,
+            "tasks": tasks,
+            "status": status,
+            "audiences": audiences,
+            "chat_history": chat_history
+        }
+
+        if task_type == "Blog Review & Refine" and blog_id:
+            final_output["blog_id"] = blog_id
+        elif task_type == "Image" and image_id:
+            final_output["image_id"] = image_id.split(",") if isinstance(image_id, str) else image_id
+
+        return final_output
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for get_prompt_history function.")
+
+
+def get_share_session_history(share_session_id, audience_row_key):
+    import json
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    try:
+        columns_to_fetch = [
+            "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
+            "reply_formatted", "reply_unformatted", "tasks", "task_type",
+            "audience_row_key", "audience_id", "blog_id", "image_id",
+            "response_comparison", "Feedback"
+        ]
+        columns_str = ", ".join(columns_to_fetch)
+
+        # ✅ Fetch all records linked to this share_session_id (like old code)
+        sql_query = f"""
+            SELECT {columns_str}
+            FROM {GAI_Responses}
+            WHERE RowKey IN (
+                SELECT RowKey
+                FROM {ShareChatSessionMapping}
+                WHERE ShareSessionID = ?
+            )
+            ORDER BY start_time ASC
+        """
+        cursor.execute(sql_query, (share_session_id,))
+        rows = cursor.fetchall()
+
+        if not rows:
+            raise ValueError(f"No share session history found for share_session_id: {share_session_id}")
+
+        column_names = [col[0] for col in cursor.description]
+
+        # ✅ Collect all distinct task-level metadata across all rows
+        task_type = None
+        tasks = None
+        blog_id = None
+        image_id = None
+        all_audiences = {}
+
+        # --- Aggregate all audiences from all rows ---
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            task_type = task_type or row_dict.get("task_type")
+            tasks = tasks or row_dict.get("tasks")
+            blog_id = blog_id or row_dict.get("blog_id")
+            image_id = image_id or row_dict.get("image_id")
+
+            audience_row_keys = row_dict.get("audience_row_key", "")
+            audience_selected_names = row_dict.get("audience_selected", "")
+            audience_ids = row_dict.get("audience_id", "")
+
+            audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
+            audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
+            audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
+
+            max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
+            for idx in range(max_len):
+                ark = audience_row_key_list[idx] if idx < len(audience_row_key_list) else ""
+                if ark and ark not in all_audiences:
+                    all_audiences[ark] = {
+                        "audience_row_key": ark,
+                        "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
+                        "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
+                    }
+
+        # ✅ Convert audience dict → list
+        audiences = list(all_audiences.values())
+
+        # ✅ Build full chat history for all rows
+        chat_history = []
+        for row in rows:
+            row_dict = dict(zip(column_names, row))
+            reply_formatted = row_dict["reply_formatted"]
+            reply_unformatted = row_dict["reply_unformatted"]
+            feedback_value = row_dict.get("Feedback")
+            similarities_differences = row_dict.get("response_comparison")
+
+            responses = []
+            is_multi_audience = False
+
+            try:
+                # CASE 3: Multi-audience JSON formatted reply
+                if reply_formatted and reply_formatted.strip().startswith("{"):
+                    reply_dict = json.loads(reply_formatted)
+                    reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
+                    feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
+                    is_multi_audience = True
+
+                    for audience in audiences:
+                        aud_row_key = audience["audience_row_key"]
+                        responses.append({
+                            "audience_row_key": aud_row_key,
+                            "reply": reply_dict.get(aud_row_key, ""),
+                            "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
+                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
+                        })
+
+                # CASE 1 & 2: Non-JSON replies
+                else:
+                    aud_keys_raw = row_dict.get("audience_row_key", "")
+                    aud_keys = [k.strip() for k in aud_keys_raw.split(";") if k.strip()]
+
+                    if len(aud_keys) > 1:
+                        responses.append({
+                            "audience_row_key": ";".join(aud_keys),
+                            "reply": reply_formatted or "",
+                            "reply_unformatted": reply_unformatted or "",
+                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                        })
+                    else:
+                        responses.append({
+                            "audience_row_key": aud_keys[0] if aud_keys else "",
+                            "reply": reply_formatted or "",
+                            "reply_unformatted": reply_unformatted or "",
+                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                        })
+
+            except (json.JSONDecodeError, TypeError, AttributeError) as e:
+                logging.warning(f"Failed to parse reply/feedback JSON, fallback used: {e}")
+                feedback_val = feedback_value if isinstance(feedback_value, str) else ""
+                responses.append({
+                    "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
+                    "reply": reply_formatted or "",
+                    "reply_unformatted": reply_unformatted or "",
+                    "feedback": feedback_val
+                })
+
+            # Add disclaimer to responses for frontend display only
+            frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+            
+            # Add disclaimer to similarities/differences for frontend display only
+            frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+
+            chat_history.append({
+                "row_key": row_dict["RowKey"],
+                "chat_session_id": row_dict.get("ChatSessionID"),
+                "start_time": row_dict["start_time"],
+                "query": row_dict["query"],
+                "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
+            })
+
+        # ✅ Final structured output
+        final_output = {
+            "task_type": task_type,
+            "tasks": tasks,
+            "audiences": audiences,
+            "chat_history": chat_history
+        }
+
+        if task_type == "Blog Review & Refine" and blog_id:
+            final_output["blog_id"] = blog_id
+        elif task_type == "Image" and image_id:
+            final_output["image_id"] = image_id.split(",") if isinstance(image_id, str) else image_id
+
+        return final_output
+
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+        logging.info("SQL connection and cursor closed for get_share_session_history.")
+
+
+
+def get_task_critical_instructions(task_type):
+    logging.info(f"Fetching task_critical_instructions for task_type: {task_type}")
+
+    try:
+        conn = get_sql_connection()  
+        cursor = conn.cursor()
+
+        sql_query = f"""
+            SELECT TOP 1 Task_Critical_Instructions
+            FROM {PromptTable}
+            WHERE Task = ?
+        """
+        cursor.execute(sql_query, (task_type,))
+        row = cursor.fetchone()
+
+        if row and row[0]:
+            logging.info(f"Fetched task_critical_instructions for task_type: {task_type}")
+            return row[0]
+        else:
+            logging.info(f"No task_critical_instructions found for task_type: {task_type}")
+            return ""
+    except Exception as e:
+        logging.error(f"Error fetching task_critical_instructions: {e}")
+        return ""
+    finally:
+        cursor.close()
+        conn.close()
