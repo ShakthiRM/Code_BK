@@ -1,3 +1,5 @@
+##PromptTable
+
 | Column Name                   | Data Type         | Description                                                                                                                   |
 |-------------------------------|-------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | TaskID                        | int               | Task ID for Create/Optimize                                                                                                   |
@@ -9,4 +11,85 @@
 | Order                         | tinyint           | Order of the Task to be displayed in the application                                                                          |
 | ID                            | int               | Unique ID                                                                                                                     |
 | Group                         | varchar(30)       | To which group each task belongs to                                                                                           |
-| Task_Critical_Instructions    | varchar(max)      | Critical instructions to be followed for each task                                                                            |
+| Task_Critical_Instructions    | varchar(max)      | Critical instructions to be followed for each task       
+
+##UserAccessEmail                                                                     
+
+| Column Name     | Data Type        | Description                                           |
+|-----------------|------------------|-------------------------------------------------------|
+| ID              | int              | Unique ID                                             |
+| user_email      | nvarchar(255)    | Email of the user to be granted access               |
+| user_name       | nvarchar(255)    | Name of the user to be granted access                |
+| user_group      | varchar(50)      | Group the user belongs to (Dev/User)                 |
+| user_team       | varchar(100)     | Team the user belongs to                             |
+| updated_by      | varchar(100)     | Updated by developer name                            |
+| updated_on      | datetime         | Updated timestamp                                     |
+| access_status   | bit              | 1 or 0 to indicate active or inactive access         |
+
+## PersonaListGet
+
+| Column Name             | Data Type         | Description                                                                 |
+|-------------------------|-------------------|-----------------------------------------------------------------------------|
+| PartitionKey            | nvarchar(50)      | Same GUID for all audiences                                                 |
+| Rowkey                  | nvarchar(50)      | Unique RowKey for each persona                                              |
+| AudienceType            | nvarchar(50)      | Audience category (e.g., AI Sentiment, Developers)                          |
+| CreatedBy               | nvarchar(50)      | Created by developer name                                                   |
+| CustomPersona           | bit               | Custom persona flag                                                         |
+| CustomerType            | nvarchar(100)     | Persona inside Audience Type (e.g., AI Optimist, AI Pessimist, AI Neutral)  |
+| Description             | nvarchar(1050)    | Detailed audience description                                               |
+| FileIdentifier          | nvarchar(100)     | File identifier                                                             |
+| FiltersUsed             | nvarchar(50)      | Filters used                                                                |
+| Image                   | nvarchar(50)      | Image used for each persona                                                 |
+| Other                   | nvarchar(1500)    | Additional audience description                                             |
+| Perception              | float             | Perception score                                                            |
+| Segment                 | navrachar(100)    | Segment each audience falls into                                            |
+| Selected                | nvarchar(50)      | True/False flag                                                             |
+| Sub Audience            | nvarchar(50)      | Sub category of audience                                                    |
+| Summary                 | nvarchar(max)     | Summary of each persona                                                     |
+| SurveyQuestionaries     | nvarchar(500)     | Survey questionnaires                                                       |
+| SysTemp                 | nvarchar(150)     | System temp                                                                 |
+| audience_name_formatted | nvarchar(100)     | Formatted audience name                                                     |
+| index                   | nvarchar(50)      | Index used in AI Search Index                                               |
+| metadata_string         | nvarchar(50)      | Metadata string                                                             |
+| odata                   | nvarchar(1700)    | OData filter for selecting persona in AI Search Index                       |
+| DecisionMaking          | nvarchar(50)      | Decision-making attribute                                                   |
+| OrgSize                 | nvarchar(50)      | Organization size                                                           |
+| Revenue                 | nvarchar(50)      | Revenue category                                                            |
+| Audience_Description    | nvarchar(400)     | Audience description                                                        |
+| Summary_Backend         | nvarchar(max)     | Summary from survey data (excluding open-ended responses)                   |
+| Summary_Backend_2       | nvarchar(max)     | Additional summarized data                                                  |
+| Summary_Backend_3       | nvarchar(max)     | Additional summarized data                                                  |
+| audienceOrder           | tinyint           | Display order of persona inside each audience                               |
+| deployment              | nvarchar(50)      | Deployment info                                                             |
+| model                   | nvarchar(50)      | Model info                                                                  |
+| audience_id             | nvarchar(50)      | Unique ID for each audience  
+
+## AI Search Index Columns
+
+| Column Name   | Data Type       | Description                                       |
+|---------------|------------------|---------------------------------------------------|
+| PartitionKey  | nvarchar(50)     | PartitionKey to match with Persona List Table     |
+| RowKey        | tinyint          | Unique ID for each index                          |
+| column        | nvarchar(100)    | Columns to be used for that index                 |
+| index         | nvarchar(50)     | Index name                                        |
+                                            
+##Prompt History Title
+
+| Column Name    | Data Type        | Description                                                                        |
+|----------------|-------------------|------------------------------------------------------------------------------------|
+| ChatSessionID  | nvarchar(100)     | Unique ID for a particular user session (when they click Create/Optimize)         |
+| UserEmail      | nvarchar(200)     | Email ID of the user                                                               |
+| Title          | nvarchar(300)     | Consolidated title of all responses in the session for My Task History display     |
+| TimeDate       | datetime          | DateTime when the record was created                                               |
+
+## Share Chat Session Mapping
+
+| Column Name       | Data Type        | Description                                                                                         |
+|-------------------|-------------------|-----------------------------------------------------------------------------------------------------|
+| ShareSessionID     | nvarchar(255)     | Unique ID generated when the user clicks **Share** for a response.                                  |
+| ChatSessionID      | nvarchar(255)     | Chat session identifier of the response being shared.                                               |
+| Rowkey             | varchar(255)      | Unique RowKey of the response.                                                                      |
+| user_email         | nvarchar(255)     | Email address of the user performing the share action.                                              |
+| Timestamp          | datetime          | Date and time when the share action was recorded.                                                   |
+| audience_row_key   | nvarchar(500)     | RowKey(s) of the persona(s) selected for the response. For multiple personas, values are comma-separated. |
+
