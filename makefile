@@ -30,7 +30,7 @@ tag:
   
 # Login to Azure and Azure Container Registry  
 login:  
-	az login --use-device-code  
+	az login 
 	az acr login --name $(ACR_NAME)  
   
 # Push the Docker image to Azure Container Registry  
