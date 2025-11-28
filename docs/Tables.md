@@ -93,3 +93,13 @@
 | Timestamp          | datetime          | Date and time when the share action was recorded.                                                   |
 | audience_row_key   | nvarchar(500)     | RowKey(s) of the persona(s) selected for the response. For multiple personas, values are comma-separated. |
 
+## AMA Impact Form Snooze
+
+| Column Name     | Data Type        | Description                                                                                 |
+|-----------------|------------------|---------------------------------------------------------------------------------------------|
+| id              | int              | Unique identifier for each snooze record.                                                   |
+| user_email      | nvarchar(255)    | Email address of the user who initiated the snooze.                                         |
+| snoozer_start   | datetime         | Timestamp indicating when the user clicked the snooze button.                               |
+| snooze_end      | datetime         | Automatically calculated end time — 7 days after the snooze start.                          |
+| reason          | nvarchar(500)    | User-provided reason for initiating the snooze.                                             |
+
