@@ -8,22 +8,22 @@ This Azure DevOps pipeline automates the build, test, and deployment of a **Pyth
 
 ## Table of Contents
 
-| Section                                                   | Description                                    |
-| --------------------------------------------------------- | ---------------------------------------------- |
-| [Prerequisites](#prerequisites)                           | Azure resources and configuration requirements |
-| [Pipeline Architecture Flow](#pipeline-architecture-flow) | Visual flowchart of the complete CI/CD process |
-| [Pipeline Stages](#pipeline-stages)                       | Detailed breakdown of all pipeline stages      |
-| [Security & Compliance](#security-&-compliance)           | 1ES templates and security scanning tools      |
-| [Variables & Configuration](#variables-&-configuration)   | Variable groups and pipeline configuration     |
-| [Trigger Configuration](#trigger-configuration)           | CI/PR triggers and manual overrides            |
-| [Environment Strategy](#environment-strategy)             | Staging and production deployment strategy     |
-| [Docker Multi-Stage Build](#docker-multi-stage-build)     | Container build process and optimization       |
-| [Azure Artifacts Integration](#azure-artifacts-integration) | PyPI feed configuration and authentication   |
-| [Deployment Strategy](#deployment-strategy)               | Deployment process and rollback strategy       |
-| [Monitoring & Verification](#monitoring-&-verification)   | Deployment verification and health checks      |
-| [Troubleshooting](#troubleshooting)                       | Common issues and solutions                    |
-| [Best Practices Implemented](#best-practices-implemented) | Security and deployment best practices         |
-| [Support & Maintenance](#support-&-maintenance)           | Contact information and support channels       |
+| Section                                                     | Description                                    |
+| ----------------------------------------------------------- | ---------------------------------------------- |
+| [Prerequisites](#prerequisites)                             | Azure resources and configuration requirements |
+| [Pipeline Architecture Flow](#pipeline-architecture-flow)   | Visual flowchart of the complete CI/CD process |
+| [Pipeline Stages](#pipeline-stages)                         | Detailed breakdown of all pipeline stages      |
+| [Security & Compliance](#security-&-compliance)             | 1ES templates and security scanning tools      |
+| [Variables & Configuration](#variables-&-configuration)     | Variable groups and pipeline configuration     |
+| [Trigger Configuration](#trigger-configuration)             | CI/PR triggers and manual overrides            |
+| [Environment Strategy](#environment-strategy)               | Staging and production deployment strategy     |
+| [Docker Multi-Stage Build](#docker-multi-stage-build)       | Container build process and optimization       |
+| [Azure Artifacts Integration](#azure-artifacts-integration) | PyPI feed configuration and authentication     |
+| [Deployment Strategy](#deployment-strategy)                 | Deployment process and rollback strategy       |
+| [Monitoring & Verification](#monitoring-&-verification)     | Deployment verification and health checks      |
+| [Troubleshooting](#troubleshooting)                         | Common issues and solutions                    |
+| [Best Practices Implemented](#best-practices-implemented)   | Security and deployment best practices         |
+| [Support & Maintenance](#support-&-maintenance)             | Contact information and support channels       |
 
 ---
 
@@ -76,7 +76,7 @@ B -->|main/develop/staging| C[Stage 1: Build & Push]
 
     J -->|staging branch| K[Stage 2: Deploy Staging]
     J -->|main branch| L[Stage 3: Deploy Production]
-    J -->|develop branch| M[End - Build Only]
+    J -->|develop branch| M[Build & Push Complete]
 
     K --> N[Update Staging Container]
     N --> O[Restart Staging Slot]
@@ -241,18 +241,18 @@ Pipeline parameter `deploymentEnvironment` allows manual selection of deployment
 
 ## Environment Strategy
 
-| Environment    | Branch    | Approval Required | Purpose                    |
-| -------------- | --------- | ----------------- | -------------------------- |
-| **Build Only** | `develop` | No                | Build and validate image   |
-| **Staging**    | `staging` | No                | Pre-production testing     |
-| **Production** | `main`    | Yes               | Live production deployment |
+| Environment      | Branch    | Approval Required | Purpose                     |
+| ---------------- | --------- | ----------------- | --------------------------- |
+| **Build & Push** | `develop` | No                | Build and push image to ACR |
+| **Staging**      | `staging` | No                | Pre-production testing      |
+| **Production**   | `main`    | Yes               | Live production deployment  |
 
 ### **Deployment Decision Logic**
 
 ```
 IF branch == 'main' → Deploy to Production
 ELSE IF branch == 'staging' → Deploy to Staging
-ELSE IF branch == 'develop' → Build Only
+ELSE IF branch == 'develop' → Build and push image Only
 ```
 
 ---
