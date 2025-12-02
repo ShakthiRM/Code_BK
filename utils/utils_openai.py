@@ -42,6 +42,7 @@ tasks_config = {
 }
 
 topK= int(os.getenv("topK", 5))
+Ocp_Apim_Subscription_Key=os.getenv("Ocp_Apim_Subscription_Key")
 
 def get_task_config(task: str = 'response'):
     task_config = tasks_config[task]
@@ -70,7 +71,8 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
         api_version=aoai_api_version,
         temperature=0.4,
         max_tokens=maxTokens,
-        timeout=timeout
+        timeout=timeout,
+        default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
 
     return llm, aoai_endpoint, deployment_name
@@ -91,7 +93,8 @@ def get_llm_embed_instance(selected_instance=None):
         use_azure_ad=True,
         azure_ad_token_provider=token_provider,
         azure_endpoint=aoai_embed_endpoint,
-        api_version=aoai_embed_api_version
+        api_version=aoai_embed_api_version,
+        default_headers  ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
 
     return embed_model, aoai_embed_endpoint, deployment_name
@@ -116,6 +119,7 @@ def get_structured_llm_client(selected_instance=None, task='structured_llm'):
         api_version=aoai_api_version,
         azure_ad_token_provider=token_provider,
         timeout=timeout,
+        default_headers  ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
     
     return client, deployment_name, aoai_endpoint
