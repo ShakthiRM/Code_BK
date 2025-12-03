@@ -7,14 +7,65 @@
 Promptflow is the core engine that processes user queries and generates AI-powered responses tailored to different audience segments. It can create responses for a single audience, multiple audiences, or blend multiple audiences into one unified message.
 
 ---
+## Visual Flow Diagram
+
+```mermaid
+graph TD
+    A["🎯 User Request Arrives"] --> B["✅ Validate Parameters"]
+    B -->|❌ Invalid| B_ERROR["⚠️ Error 400<br/>Missing Fields"]
+    B -->|✅ Valid| C["📝 Prepare Query<br/>Added Critical Instructions"]
+    C --> D["📚 Load Chat History"]
+    D --> E["🔄 Format Conversation"]
+    E --> F["💾 Save to Database<br/>Status: WIP"]
+    F --> G{"📊 How Many<br/>Audiences?"}
+    
+    G -->|1 Audience| PATH_A["🎯 PATH A:<br/>Single Audience"]
+    G -->|2 Audiences<br/>+ Unified Flag| PATH_C["🎯 PATH C:<br/>Unified Message"]
+    G -->|2 Audiences| PATH_B["🎯 PATH B:<br/>Multi-Audience"]
+    
+    PATH_A --> A1["🤖 Generate Response<br/>for Audience"]
+    PATH_A --> A2["🎨 Format Response"]
+    PATH_A --> A3["❓ Generate Follow-ups"]
+    PATH_A --> A4["💾 Update Database"]
+    PATH_A --> A_OUTPUT["✅ Return Response<br/>1 Response + 3 Follow-ups"]
+    
+    PATH_B --> B1["🤖 Generate for Both<br/>Audiences Parallel"]
+    PATH_B --> B2["🎨 Format Both"]
+    PATH_B --> B3["📊 Compare Responses"]
+    PATH_B --> B4["❓ Generate Follow-ups"]
+    PATH_B --> B5["💾 Update Database"]
+    PATH_B --> B_OUTPUT["✅ Return Responses<br/>2 Responses + Comparison + Follow-ups"]
+    
+    PATH_C --> C0{"📜 Previous<br/>Response?"}
+    C0 -->|❌ Not Found| C0_FALLBACK["↩️ Switch to PATH B"]
+    C0 -->|✅ Found| C1["📥 Extract Both<br/>Responses"]
+    C1 --> C2["👥 Get Audience Brands"]
+    C2 --> C3["🤖 Generate Unified<br/>Message"]
+    C3 --> C4["🎨 Format Unified"]
+    C4 --> C5["❓ Generate Follow-ups"]
+    C5 --> C6["💾 Update Database"]
+    C6 --> C_OUTPUT["✅ Return Unified<br/>1 Unified Response + Follow-ups"]
+    
+    A_OUTPUT --> EMAIL["📧 Send Email"]
+    B_OUTPUT --> EMAIL
+    C_OUTPUT --> EMAIL
+    EMAIL --> DONE["🎉 Complete"]
+    B_ERROR --> DONE
+    C0_FALLBACK --> B1
+  
+```
+
+---
+
+## Detailed Overview
 
 ## 🎯 Three Scenarios - How Promptflow Works
 
 Depending on what the user needs, Promptflow follows one of three different paths:
 
-1. **Single Audience Path** → Create response for 1 audience (15-30 seconds)
-2. **Multi-Audience Path** → Create responses for 2 audiences + comparison (20-45 seconds)
-3. **Unified Message Path** → Blend 2 audience perspectives into 1 message (25-50 seconds)
+1. **Single Audience Path** → Create response for 1 audience
+2. **Multi-Audience Path** → Create responses for 2 audiences + comparison
+3. **Unified Message Path** → Blend 2 audience perspectives into 1 message
 
 ---
 
