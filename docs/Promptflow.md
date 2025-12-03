@@ -9,7 +9,7 @@ Promptflow is the core engine that processes user queries and generates AI-power
 ---
 ## Visual Flow Diagram
 
-```mermaid
+:::mermaid
 graph TD
     A["🎯 User Request Arrives"] --> B["✅ Validate Parameters"]
     B -->|❌ Invalid| B_ERROR["⚠️ Error 400<br/>Missing Fields"]
@@ -53,7 +53,7 @@ graph TD
     B_ERROR --> DONE
     C0_FALLBACK --> B1
   
-```
+:::
 
 ---
 
