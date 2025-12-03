@@ -11,47 +11,53 @@ Promptflow is the core engine that processes user queries and generates AI-power
 
 :::mermaid
 graph TD
-    A["🎯 User Request Arrives"] --> B["✅ Validate Parameters"]
-    B -->|❌ Invalid| B_ERROR["⚠️ Error 400<br/>Missing Fields"]
-    B -->|✅ Valid| C["📝 Prepare Query<br/>Added Critical Instructions"]
-    C --> D["📚 Load Chat History"]
-    D --> E["🔄 Format Conversation"]
-    E --> F["💾 Save to Database<br/>Status: WIP"]
-    F --> G{"📊 How Many<br/>Audiences?"}
+    A["User Request Arrives"] --> B["Validate Parameters"]
+    B -->|❌ Invalid| B_ERROR["Error 400<br/>Missing Fields"]
+    B -->|✅ Valid| C["Prepare Query<br/>Added Critical Instructions"]
+    C --> D["Load Chat History"]
+    D --> E["Format Conversation"]
+    E --> F["Save to Database<br/>Status: WIP"]
+    F --> G{"How Many Audiences?"}
     
-    G -->|1 Audience| PATH_A["🎯 PATH A:<br/>Single Audience"]
-    G -->|2 Audiences<br/>+ Unified Flag| PATH_C["🎯 PATH C:<br/>Unified Message"]
-    G -->|2 Audiences| PATH_B["🎯 PATH B:<br/>Multi-Audience"]
+    G -->|1 Audience| PATH_A["PATH A:<br/>Single Audience"]
+    PATH_A --> A1["Generate Response"]
+    A1 --> A2["Format Response"]
+
+    G -->|2 Audiences| PATH_B["PATH B:<br/>Multi-Audience"]
+    PATH_B --> B1["Generate Both Responses (Parallel)"]
+    B1 --> B2["Format Both"]
+    B2 --> B3["Compare Outputs"]
+
+    G -->|2 Audiences + Unified Flag| PATH_C["PATH C:<br/>Unified Message"]
+    PATH_C --> C0{"Previous Response?"}
+    C0 -->|No| C0_FALLBACK["Switch to PATH B"]
+    C0 -->|Yes| C1["Extract Audience Responses"]
+    C1 --> C2["Get Audience Brands"]
+    C2 --> C3["Generate Unified Message"]
+    C3 --> C4["Format Unified"]
+
+    A2 --> FOLLOWUPS["Generate Follow-ups"]
+    B3 --> FOLLOWUPS
+    C4 --> FOLLOWUPS
     
-    PATH_A --> A1["🤖 Generate Response<br/>for Audience"]
-    PATH_A --> A2["🎨 Format Response"]
-    PATH_A --> A3["❓ Generate Follow-ups"]
-    PATH_A --> A4["💾 Update Database"]
-    PATH_A --> A_OUTPUT["✅ Return Response<br/>1 Response + 3 Follow-ups"]
+    FOLLOWUPS --> UPDATEDB["Update Database"]
     
-    PATH_B --> B1["🤖 Generate for Both<br/>Audiences Parallel"]
-    PATH_B --> B2["🎨 Format Both"]
-    PATH_B --> B3["📊 Compare Responses"]
-    PATH_B --> B4["❓ Generate Follow-ups"]
-    PATH_B --> B5["💾 Update Database"]
-    PATH_B --> B_OUTPUT["✅ Return Responses<br/>2 Responses + Comparison + Follow-ups"]
-    
-    PATH_C --> C0{"📜 Previous<br/>Response?"}
-    C0 -->|❌ Not Found| C0_FALLBACK["↩️ Switch to PATH B"]
-    C0 -->|✅ Found| C1["📥 Extract Both<br/>Responses"]
-    C1 --> C2["👥 Get Audience Brands"]
-    C2 --> C3["🤖 Generate Unified<br/>Message"]
-    C3 --> C4["🎨 Format Unified"]
-    C4 --> C5["❓ Generate Follow-ups"]
-    C5 --> C6["💾 Update Database"]
-    C6 --> C_OUTPUT["✅ Return Unified<br/>1 Unified Response + Follow-ups"]
-    
-    A_OUTPUT --> EMAIL["📧 Send Email"]
+    UPDATEDB --> A_OUTPUT["Final Output<br/>1 Response + Follow-ups"]
+    UPDATEDB --> B_OUTPUT["Final Output<br/>2 Responses + Comparison + Follow-ups"]
+    UPDATEDB --> C_OUTPUT["Final Output<br/>Unified Response + Follow-ups"]
+
+    A_OUTPUT --> EMAIL["Send Email"]
     B_OUTPUT --> EMAIL
     C_OUTPUT --> EMAIL
-    EMAIL --> DONE["🎉 Complete"]
+    EMAIL --> DONE["Complete"]
     B_ERROR --> DONE
-    C0_FALLBACK --> B1
+    C0_FALLBACK --> PATH_B
+
+    style G fill:#fff4e1,stroke:#ff8c00,stroke-width:2px
+    style C0 fill:#fff4e1,stroke:#ff8c00,stroke-width:2px
+    style DONE fill:#e8f5e9,stroke:#107c10,stroke-width:2px
+    style B fill:#e1f5ff,stroke:#0078d4,stroke-width:2px
+    style B_ERROR fill:#ffe8e8,stroke:#d13438,stroke-width:2px
   
 :::
 
