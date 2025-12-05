@@ -84,7 +84,3 @@ graph LR
 
   
 
-## APIM Implementation Details
-
-  
-
