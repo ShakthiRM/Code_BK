@@ -47,9 +47,9 @@ graph LR
 
     A[" Web<br/>App"] -->|"HTTP POST"| B[" Azure<br/>Function"]
 
-    B -->|"Direct Call<br/>with API Key"| D[" Azure OpenAI"]
+    B -->|"Managed Identity"| D[" Azure OpenAI"]
 
-    D -->|"LLM Response"| B
+    D -->|"Response"| B
 
     B -->|"Response"| A
 
@@ -70,15 +70,15 @@ graph LR
 
     A[" Web<br/>App"] -->|"HTTP POST"| B[" Azure<br/>Function"]
 
-    B -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST chat/completions<br/>Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
+    B -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST chat/completions<br/>POST Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
 
     C -->|"Managed Identity<br/>"| D[" Azure OpenAI"]
 
-    D -->|"LLM Response<br/>"| C
+    D -->|"Response<br/>"| C
 
     C -->|"Response"| B
 
-    B -->|"Status 200"| A
+    B -->|"Response"| A
 
     style A fill:#e3f2fd,stroke:#0078d4,stroke-width:3px
 
