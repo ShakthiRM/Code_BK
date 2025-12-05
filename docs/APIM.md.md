@@ -1,4 +1,4 @@
-# PromptFlow with APIM Architecture
+# PromptFlow with API Management
 
   
 
@@ -24,31 +24,43 @@
 
 ## Why APIM is Important?
 
-  
 
-| Aspect | Benefit |
-
-|--------|---------|
-
+| **Aspect** | **Benefit** |
+|--|--|
 | **Security** | Managed Identity eliminates API key exposure in code |
-
 | **Reliability** | Automatic retry with exponential backoff handles transient failures |
-
 | **Fair Usage** | Rate limiting & token throttling prevent resource exhaustion |
-
 | **Load Distribution** | Routes requests across multiple regions for better availability |
-
 | **Observability** | Centralized logging and metrics for all API calls |
-
 | **Control** | Single policy configuration for all backend services |
 
+ 
   
 
 ---
 
+## PromptFlow → Before APIM Flow
   
+:::mermaid
 
-## PromptFlow → APIM Flow
+graph LR
+
+    A[" Web<br/>App"] -->|"HTTP POST"| B[" Azure<br/>Function"]
+
+    B -->|"Direct Call<br/>with API Key"| D[" Azure OpenAI"]
+
+    D -->|"LLM Response"| B
+
+    B -->|"Response"| A
+
+    style A fill:#e3f2fd,stroke:#0078d4,stroke-width:3px
+
+    style B fill:#fff3e0,stroke:#ff8c00,stroke-width:3px
+
+    style D fill:#fff9c4,stroke:#fbc02d,stroke-width:3px
+
+:::
+## PromptFlow → After APIM Flow
 
   
 
@@ -56,17 +68,17 @@
 
 graph LR
 
-    A["🌐 Frontend<br/>Client"] -->|"HTTP POST<br/>JSON Body"| B["⚙️ Azure<br/>Function<br/>Backend"]
+    A[" Web<br/>App"] -->|"HTTP POST"| B[" Azure<br/>Function"]
 
-    B -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST /openai/chat/completions"| C["🛡️ APIM<br/>Gateway"]
+    B -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST chat/completions<br/>Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
 
-    C -->|"Managed Identity<br/>Bearer Token<br/>No Key Exposure"| D["🚀 Azure OpenAI<br/>NCUS/EastUS/SWC"]
+    C -->|"Managed Identity<br/>"| D[" Azure OpenAI"]
 
-    D -->|"LLM Response<br/>+ Token Metadata"| C
+    D -->|"LLM Response<br/>"| C
 
-    C -->|"Response<br/>+ Region Headers"| B
+    C -->|"Response"| B
 
-    B -->|"JSON Response<br/>Status 200"| A
+    B -->|"Status 200"| A
 
     style A fill:#e3f2fd,stroke:#0078d4,stroke-width:3px
 
