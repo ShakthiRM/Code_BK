@@ -1,5 +1,7 @@
 ##PromptTable
 
+The Prompt Table maintains all prompts used by the AMA application, including the task definition and required instructions for each prompt. 
+
 | Column Name                   | Data Type         | Description                                                                                                                   |
 |-------------------------------|-------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | TaskID                        | int               | Task ID for Create/Optimize                                                                                                   |
@@ -13,7 +15,9 @@
 | Group                         | varchar(30)       | To which group each task belongs to                                                                                           |
 | Task_Critical_Instructions    | varchar(max)      | Critical instructions to be followed for each task       
 
-##UserAccessEmail                                                                     
+##UserAccessEmail   
+
+The User Access Email table stores the list of user email IDs for the AMA application. Only users in this table are granted access to perform the Blank Workbook and Blog Review tasks.
 
 | Column Name     | Data Type        | Description                                           |
 |-----------------|------------------|-------------------------------------------------------|
@@ -27,6 +31,8 @@
 | access_status   | bit              | 1 or 0 to indicate active or inactive access         |
 
 ## PersonaListGet
+
+The Persona List Get table stores all audience and sub-audience definitions used by the AMA application. It includes each persona, its description, and the index for each audiences.
 
 | Column Name             | Data Type         | Description                                                                 |
 |-------------------------|-------------------|-----------------------------------------------------------------------------|
@@ -66,6 +72,8 @@
 
 ## AI Search Index Columns
 
+The AI Search Index Columns table stores each search index along with the list of column names used within that index.
+
 | Column Name   | Data Type       | Description                                       |
 |---------------|------------------|---------------------------------------------------|
 | PartitionKey  | nvarchar(50)     | PartitionKey to match with Persona List Table     |
@@ -75,6 +83,7 @@
                                             
 ##Prompt History Title
 
+The Prompt History Title table stores the title assigned to each user conversation in AMA. This will be dispalyed in the History feature in AMA.
 | Column Name    | Data Type        | Description                                                                        |
 |----------------|-------------------|------------------------------------------------------------------------------------|
 | ChatSessionID  | nvarchar(100)     | Unique ID for a particular user session (when they click Create/Optimize)         |
