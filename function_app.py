@@ -91,7 +91,55 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="FetchPrompts")
 @app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
-  
+    """
+    Retrieves and groups available prompt tiles with role-based access control.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP GET request with query parameters
+            - user_email (string, required): User's email address for access control filtering
+    
+    Request:
+        GET /api/fetch_prompts?user_email=john.doe@microsoft.com
+        
+        Request Body: None (GET request)
+    
+    Response:
+        Success (HTTP 200):
+        {
+            "Marketing Workbook": [
+                {
+                    "id": "prompt_001",
+                    "title": "Content Generation",
+                    "prompt": "<html><body>Prompt content...</body></html>",
+                    "order": 1,
+                    "group": "Marketing"
+                }
+            ],
+            "Development": [
+                {
+                    "id": "prompt_002", 
+                    "title": "Code Review",
+                    "prompt": "<html><body>Prompt content...</body></html>",
+                    "order": 2,
+                    "group": "Development"
+                }
+            ],
+            "Blank Workbook": [
+                {
+                    "id": "prompt_003",
+                    "title": "Blank Workbook",
+                    "prompt": "<html><body>Blank workbook prompt...</body></html>",
+                    "order": 1,
+                    "group": "Advanced"
+                }
+            ]
+        }
+        
+        Error (HTTP 500):
+        {
+            "error": "SQL fetch failed: Connection timeout"
+        }
+    """
     try:
         user_email = req.params.get("user_email", "").lower().strip()
         conn = get_sql_connection()
@@ -181,7 +229,60 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="get_audience_details")
 @app.route(route="get_audience_details", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
- 
+    """
+    Retrieves and groups audience/persona data with hierarchical organization and role-based access control.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP GET request with query parameters
+            - user_email (string, required): User's email address for access control and Policy Insiders filtering
+    
+    Request:
+        
+        Request Body: None (GET request)
+    
+    Response:
+        Success (HTTP 200):
+        [
+            {
+                "id": "aud_001",
+                "title": "AI Sentiment", 
+                "description": "Audiences segmented by AI adoption sentiment",
+                "subAudiences": [
+                    {
+                        "id": "sub_001",
+                        "title": "AI Optimist",
+                        "description": "Users with positive AI outlook",
+                        "order": 1
+                    },
+                    {
+                        "id": "sub_002",
+                        "title": "AI Neutral", 
+                        "description": "Users with neutral AI stance",
+                        "order": 2
+                    }
+                ]
+            },
+            {
+                "id": "aud_002",
+                "title": "Developers",
+                "description": "Developer audience segmentation",
+                "subAudiences": [
+                    {
+                        "id": "sub_003",
+                        "title": "Enterprise Developer",
+                        "description": "Enterprise development professionals",
+                        "order": 1
+                    }
+                ]
+            }
+        ]
+        
+        Error (HTTP 500):
+        {
+            "error": "Failed to retrieve or process audience details.",
+            "details": "Database connection failed"
+        }
+    """
     try:
         user_email = req.params.get("user_email", "").lower().strip()
         conn = get_sql_connection()
@@ -320,6 +421,27 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="prompthistory")
 @app.route(route="prompthistory", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves conversation history for specific chat sessions.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP POST request with JSON body containing user_email and chat_session_id parameters
+    
+    Request:
+
+        Content-Type: application/json
+        {
+            "parameters": {
+                "user_email": "john.doe@microsoft.com",
+                "chat_session_id": "session_12345"
+            }
+        }
+    
+    Response:
+        Success (HTTP 200): JSON array of conversation history with messages, timestamps, and metadata
+        Error (HTTP 400/404/500): JSON error object with error description and details
+    """
+    
     logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
     try:
@@ -390,7 +512,27 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="OverallFeedback")
 @app.route(route="OverallFeedback", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
-    
+    """
+Stores user session feedback and ratings in the database.
+
+Arguments:
+    req (func.HttpRequest): HTTP POST request with JSON body containing user_email, session_feedback, and feedback_rating
+
+Request:
+    POST /api/OverallFeedback
+    Content-Type: application/json
+    {
+        "parameters": {
+            "user_email": "john.doe@microsoft.com",
+            "session_feedback": "Great experience with the AI assistant",
+            "feedback_rating": 5
+        }
+    }
+
+Response:
+    Success (HTTP 200): JSON object with status and confirmation message
+    Error (HTTP 400/500): Text or JSON error message with details
+"""
     try:
         # Parse input JSON
         req_json = req.get_json()
@@ -455,6 +597,29 @@ def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="FeedbackUpdate")
 @app.route(route="FeedbackUpdate", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
+    
+    """
+    Updates like/dislike feedback for AI responses with support for single and multi-audience scenarios.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP POST request with JSON body containing chat_session_id, row_key, feedback, and optional audience_row_key
+    
+    Request:
+        POST /api/FeedbackUpdate
+        Content-Type: application/json
+        {
+            "parameters": {
+                "chat_session_id": "session_12345",
+                "row_key": "response_001",
+                "feedback": "like",
+                "audience_row_key": "aud_001"
+            }
+        }
+    
+    Response:
+        Success (HTTP 200): Text confirmation of feedback update
+        Error (HTTP 400/404/500): Text error message with details
+    """
     try:
         # Parse input JSON
         req_json = req.get_json()
@@ -593,6 +758,37 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
 def MyTask(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves a list of user's chat session tasks with titles and audience information.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP GET request with user_email query parameter
+    
+    Request:
+        GET /api/MyTask?user_email=john.doe@microsoft.com
+        Authorization: Function key required
+    
+    Response:
+        Success (HTTP 200):
+        [
+            {
+                "chat_session_id": "session_12345",
+                "title": "AI Trends Analysis - AI Developer",
+                "time_date": "2024-12-03T10:30:00"
+            },
+            {
+                "chat_session_id": "session_12346",
+                "title": "Marketing Strategy - BDM",
+                "time_date": "2024-12-02T15:45:00"
+            }
+        ]
+        
+        Error (HTTP 400):
+        "Missing required query parameter: user_email"
+        
+        Error (HTTP 500):
+        {"error": "Connection timeout"}
+    """
     try:
         user_email = req.params.get("user_email")
         if not user_email:
@@ -647,7 +843,42 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="share_session_id_mapping")
 @app.route(route="share_session_id_mapping", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
 def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
-
+    """
+    Creates a mapping between share session ID and chat session for enabling conversation sharing.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP POST request with JSON body containing session mapping parameters
+    
+    Request:
+        POST /api/share_session_id_mapping
+        Content-Type: application/json
+        Authorization: Function key required
+        
+        {
+            "parameters": {
+                "user_email": "john.doe@microsoft.com",
+                "share_session_id": "share_abc123",
+                "chat_session_id": "session_12345",
+                "row_key": "response_001",
+                "audience_row_key": "aud_001"
+            }
+        }
+    
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "message": "Share session ID share_abc123 mapped to chat session ID session_12345 for user john.doe@microsoft.com."
+        }
+        
+        Error (HTTP 400):
+        {"error": "Invalid JSON format in request body."}
+        {"error": "Missing required parameter in request: 'user_email'"}
+        
+        Error (HTTP 500):
+        {"error": "Database query failed.", "details": "Connection timeout"}
+        {"error": "Something went wrong.", "details": "Unexpected error"}
+    """
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -732,6 +963,46 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="share_session_history")
 @app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves shared conversation history for a given share session ID.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP GET request with share_session_id query parameter
+    
+    Request:
+        GET /api/share_session_history?share_session_id=share_abc123
+        Authorization: Function key required
+    
+    Response:
+        Success (HTTP 200):
+        [
+            {
+                "row_key": "response_001",
+                "user_query": "What are the latest AI trends?",
+                "response": "Based on current research, the latest AI trends include...",
+                "timestamp": "2024-12-03T10:30:00Z",
+                "audience_selected": "AI Developer",
+                "task_type": "Information Retrieval"
+            },
+            {
+                "row_key": "response_002",
+                "user_query": "Tell me more about machine learning",
+                "response": "Machine learning is a subset of AI that...",
+                "timestamp": "2024-12-03T10:35:00Z",
+                "audience_selected": "AI Developer",
+                "task_type": "Educational Content"
+            }
+        ]
+        
+        Error (HTTP 400):
+        {"error": "share_session_id is required in the request parameters."}
+        
+        Error (HTTP 404):
+        {"error": "No audience_row_key found for share_session_id: share_abc123"}
+        
+        Error (HTTP 500):
+        {"error": "Something went wrong.", "details": "Connection timeout"}
+    """
     logging.info('Python HTTP trigger function processed a request for Share Session History.')
 
     try:
@@ -785,7 +1056,50 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
-
+    """
+    Main AI processing endpoint that handles user queries and generates audience-specific responses.
+    
+    Arguments:
+        req (func.HttpRequest): HTTP POST request with JSON body containing query, audience, and session parameters
+    
+    Request:
+        POST /api/promptflow
+        Content-Type: application/json
+        Authorization: Function key required
+        
+        {
+            "parameters": {
+                "user_email": "john.doe@microsoft.com",
+                "chat_session_id": "session_12345",
+                "query": "What are the key messaging strategies for AI products?",
+                "audience_selected": "AI Developer",
+                "audience_row_key": "aud_001",
+                "task_type": "Content Generation",
+                "conversation": "",
+                "prompt_version": 1
+            }
+        }
+    
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "row_key": "response_001",
+            "chat_session_id": "session_12345",
+            "reply": "<formatted HTML response>",
+            "reply_unformatted": "Plain text response content...",
+            "audience_selected": "AI Developer",
+            "generated_title": "AI Product Messaging Strategies",
+            "followup_questions": ["Question 1?", "Question 2?", "Question 3?"]
+        }
+        
+        Error (HTTP 400/500):
+        {
+            "status": "error",
+            "error": "Error description",
+            "details": "Detailed error message"
+        }
+    """
     logging.info('Python HTTP trigger function processed a request.')
 
     output, status_code = promptflow_local(test_num=None, req=req)
