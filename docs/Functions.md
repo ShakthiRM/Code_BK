@@ -1,4 +1,4 @@
-1. [fetch_all_prompts](#fetch_all_prompts)
+1. [fetch_all_prompts](#1-fetch_all_prompts)
 2. [get_audience_details](#get_audience_details)
 1. [prompthistory](#prompthistory)
 1. [overall_feedback_sql](#overall_feedback_sql)
@@ -23,7 +23,7 @@
 -->
 ---
 
-1. ## fetch_all_prompts
+## 1. fetch_all_prompts
 
 ### Overview
 Retrieves and groups available prompt tiles from the database with role-based access control. Returns prompts organized by tile name, with certain prompts restricted to authorized users only.
