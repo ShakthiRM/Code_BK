@@ -286,7 +286,6 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 ### Overview
 Stores user session feedback and ratings in the database. Captures user satisfaction data including textual feedback and numeric ratings for analytics and improvement purposes.
 
----
 
 ### Args
 | Parameter | Type | Required | Description |
@@ -295,7 +294,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 | `session_feedback` | `string` | No | User's textual feedback about the session experience. |
 | `feedback_rating` | `int` | No | Numeric rating for the session (e.g., 1-5 scale). |
 
----
 
 ### Request Body
 
@@ -315,8 +313,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 }
 ```
 
----
-
 ### Response Body
 **HTTP 200 - Success**
 **Content-Type:** `application/json`
@@ -327,7 +323,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
     "message": "Feedback inserted for User: <user_email>"
 }
 ```
----
 
 ### Exception
 
@@ -405,8 +400,6 @@ Updates like/dislike feedback for AI responses with toggle functionality and mul
 ```text
 Successfully updated feedback for RowKey=<row_key>, ChatSessionID=<chat_session_id>, audience_row_key=<audience_row_key>
 ```
-
----
 
 ### Exception
 
@@ -767,7 +760,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 }
 ```
 
----
 
 ### Example
 
