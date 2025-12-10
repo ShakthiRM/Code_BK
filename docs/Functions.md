@@ -4,20 +4,20 @@
 
 | # | Function | Method | Description |
 |---|----------|--------|-------------|
-| 1 | [fetch_all_prompts](#1--fetch_all_prompts) | `GET` | Retrieves and groups available prompt tiles with role-based access control |
-| 2 | [get_audience_details](#2-get_audience_details) | `GET`  | Retrieves and groups audience/persona data with hierarchical organization |
-| 3 | [prompthistory](#3-prompthistory) | `POST` |  Retrieves conversation history for specific chat sessions |
+| 1 | [fetch_all_prompts](#1-fetch_all_prompts) | `GET` | Retrieves and groups available prompt tiles with role-based access control |
+| 2 | [get_audience_details](#2-get_audience_details) | `GET` | Retrieves and groups audience/persona data with hierarchical organization |
+| 3 | [prompthistory](#3-prompthistory) | `POST` | Retrieves conversation history for specific chat sessions |
 | 4 | [overall_feedback_sql](#4-overall_feedback_sql) | `POST` | Stores user session feedback and ratings in the database |
-| 5 | [update_feedback_sql](#5-update_feedback_sql) | `POST` |  Updates like/dislike feedback for AI responses with toggle functionality |
+| 5 | [update_feedback_sql](#5-update_feedback_sql) | `POST` | Updates like/dislike feedback for AI responses with toggle functionality |
 | 6 | [MyTask](#6-mytask) | `GET` | Retrieves user's chat session tasks with titles and audience information |
 | 7 | [share_session_id_mapping](#7-share_session_id_mapping) | `POST` | Creates a mapping between share session ID and chat session |
 | 8 | [share_session_history](#8-share_session_history) | `GET` | Retrieves shared conversation history for a given share session ID |
-| 9 | [promptflow](#9-promptflow) | `POST` |  Main AI processing endpoint that handles user queries and generates responses |
-| 10 | [generate_followup_endpoint](#10-generate_followup_endpoint) | `POST` |   Generates follow-up questions for an existing AI response |
-| 11 | [health_check_critical](#11-health_check_critical) | `GET/POST` |  Health check endpoint for critical functions |
-| 12 | [impacttracker_tasks](#12-impacttracker_tasks) | `POST` |  Retrieves impact tracker tasks for a specific user |
+| 9 | [promptflow](#9-promptflow) | `POST` | Main AI processing endpoint that handles user queries and generates responses |
+| 10 | [generate_followup_endpoint](#10-generate_followup_endpoint) | `POST` | Generates follow-up questions for an existing AI response |
+| 11 | [health_check_critical](#11-health_check_critical) | `GET/POST` | Health check endpoint for critical functions |
+| 12 | [impacttracker_tasks](#12-impacttracker_tasks) | `POST` | Retrieves impact tracker tasks for a specific user |
 | 13 | [impacttracker_leaders](#13-impacttracker_leaders) | `POST` | Retrieves the list of leadership contacts for impact tracker |
-| 14 | [impacttracker_update](#14--impacttracker_update) | `POST` |  Submit impact tracker updates for completed tasks |
+| 14 | [impacttracker_update](#14-impacttracker_update) | `POST` | Submit impact tracker updates for completed tasks |
 
 ---
 
@@ -281,13 +281,12 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 ]
 
 ```
-
+---
 ## 4. overall_feedback_sql
 
 ### Overview
 Stores user session feedback and ratings in the database. Captures user satisfaction data including textual feedback and numeric ratings for analytics and improvement purposes.
 
----
 
 ### Args
 
@@ -297,7 +296,7 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 | `session_feedback` | `string` | No | User's textual feedback about the session experience. |
 | `feedback_rating` | `int` | No | Numeric rating for the session (e.g., 1-5 scale). |
 
----
+
 
 ### Request Body
 
@@ -334,7 +333,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
     "message": "Feedback inserted for User: <user_email>"
 }
 ```
----
 
 ### Exception
 
@@ -775,8 +773,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 }
 ```
 
----
-
 ### Example
 
 **Request:**
@@ -821,8 +817,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 
 Generates follow-up questions for an existing AI response on-demand. This standalone endpoint allows the UI to request follow-ups without re-running the main promptflow, enabling asynchronous follow-up generation after the initial response has been delivered.
 
----
-
 ### Args
 
 | Parameter | Type | Required | Description |
@@ -838,7 +832,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 | `audience_row_key` | string | Yes | Audience identifier from database |
 | `prompt_version` | int | No | Version of prompt template (default: 1) |
 
----
 
 ### Request Body
 
@@ -881,8 +874,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
     "llm_logs": {}
 }
 ```
-
----
 
 ### Exception
 
@@ -1038,7 +1029,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 |-------------|------------|-------------|
 | 503 | Service Unavailable | One or more critical components failed health check |
 
----
 
 ### Example
 
@@ -1088,7 +1078,6 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/health/critical_functi
 
 Retrieves impact tracker tasks for a specific user. Returns a list of tasks associated with the user's email address for tracking and reporting business impact metrics.
 
----
 
 ### Args
 
@@ -1096,7 +1085,6 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 |-----------|------|----------|-------------|
 | `user_email` | string | Yes | User's email address to filter tasks |
 
----
 
 ### Request Body
 
@@ -1118,8 +1106,6 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
     }
 }
 ```
-
----
 
 ### Response Body
 
@@ -1144,7 +1130,6 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 }
 ```
 
----
 
 ### Exception
 
@@ -1207,7 +1192,6 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
     "message": "Impact tracker tasks retrieved successfully"
 }
 ```
-
 ---
 
 ## 13. impacttracker_leaders
