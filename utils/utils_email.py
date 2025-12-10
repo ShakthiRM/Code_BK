@@ -7,6 +7,33 @@ from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
 from utils.utils_db import get_impact_tracker_tasks, db_schema
 
+"""
+Utils Email Module
+==================
+
+This module provides email sending utilities for the AI Messaging Assistant.
+
+Overview:
+    - Sends AI-generated response emails to users
+    - Supports single and multi-audience response formats
+    - Sends impact tracker reminder emails
+    - Sends health check report emails
+    - Uses Azure Communication Services for email delivery
+    - Renders HTML emails using Jinja2 templates
+
+Functions:
+    - process_impact_tracker_emails: Process and send impact tracker emails to users
+    - send_email: Send AI assistant response email (single or multi-audience)
+    - send_impact_tracker_email: Send impact tracker reminder email
+    - send_health_check_email: Send health check report email
+
+Dependencies:
+    - Azure Communication Services Email SDK
+    - Azure Identity SDK for authentication
+    - Jinja2 for email template rendering
+    - utils_db for impact tracker data retrieval
+"""
+
 # Initialize Jinja environment
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 
@@ -17,8 +44,6 @@ def process_impact_tracker_emails(unique_users=None):
     Common function to process impact tracker emails for given users
     Returns a tuple of (success_status, response_data)
     """
-    
-    
     
     email_results = {
         "success": [],
@@ -241,6 +266,19 @@ def send_health_check_email(recipients, health_results):
     """
     Send health check report email with detailed performance metrics.
 
+    Generates an HTML email with health check results, including status icons,
+    failed checks alerts, and usage statistics.
+
+    Args:
+        recipients (list): List of recipient email addresses.
+        health_results (dict): Health check results containing:
+            - overall_status: "healthy", "slow", or "unhealthy"
+            - summary: dict with total_checks, passed, failed, avg_latency
+            - checks: list of individual check results
+            - usage_statistics: optional usage metrics
+
+    Returns:
+        dict: Status of email send operation with 'status', 'message', and optional 'details'.
     """
     logging.info(f"Processing health check email for {len(recipients)} recipient(s).")
 
