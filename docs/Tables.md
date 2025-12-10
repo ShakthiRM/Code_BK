@@ -354,6 +354,12 @@ This table logs every instance when a user snoozes AMA impact notifications, cap
 | snooze_end      | datetime         | Automatically calculated end time — 7 days after the snooze start.                          |
 | reason          | nvarchar(500)    | User-provided reason for initiating the snooze.   
 
+#AMAImpactFormSnooze_Staging
+
+This staging table mirrors the schema of **AMA Impact Form Snooze** 
+
+> Schema: Same as `AMA Impact Form Snooze`
+
 ## Impact Tracker
 
 The Impact Tracker table captures and measures the business value generated from user activities, including cost savings, time savings, and overall impact. It maintains detailed records of tasks, audiences, approvals, and impact metrics to support reporting and leadership insights.
@@ -374,6 +380,12 @@ The Impact Tracker table captures and measures the business value generated from
 | marketing_leadership_email  | nvarchar  | Email ID of the approving or reviewing marketing leader. |
 | marketing_leadership_name   | nvarchar  | Name of the marketing leader associated with the impact review. |
 
+# ImpactTracker_Staging
+
+This staging table mirrors the schema of ** Impact Tracker** 
+
+> Schema: Same as ` Impact Tracker`
+
 
 ## AMA Leadership List
 
@@ -387,6 +399,12 @@ The AMALeadershipList table stores the list of leaders associated with the AMA ,
 | updated_by     | varchar   | User who last updated the leader's information. |
 | updated_on     | datetime  | Timestamp indicating when the record was last updated. |
 | active         | bit       | Indicates whether the leader is currently active (1) or inactive (0). |
+
+#AMALeadershipList_Staging
+
+This staging table mirrors the schema of **AMA Leadership List** 
+
+> Schema: Same as `AMA Leadership List`
 
 
 ## GAI Responses 
