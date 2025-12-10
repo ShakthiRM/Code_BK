@@ -21,8 +21,8 @@
 
 ---
 
-<a name="fetch_all_prompts"></a>
-## 1. fetch_all_prompts
+
+## fetch_all_prompts
 
 ### Overview
 Retrieves and groups available prompt tiles from the database with role-based access control. Returns prompts organized by tile name, with certain prompts restricted to authorized users only.
@@ -85,8 +85,7 @@ Retrieves and groups available prompt tiles from the database with role-based ac
 
 ---
 
-<a name="get_audience_details"></a>
-## 2. get_audience_details
+## get_audience_details
 
 ### Overview
 
@@ -185,8 +184,7 @@ Example:
 
 ---
 
-<a name="prompthistory"></a>
-## 3. prompthistory
+## prompthistory
 
 ### Overview
 
@@ -285,8 +283,7 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 
 ```
 
-<a name="overall_feedback_sql"></a>
-## 4. overall_feedback_sql
+## overall_feedback_sql
 
 ### Overview
 Stores user session feedback and ratings in the database. Captures user satisfaction data including textual feedback and numeric ratings for analytics and improvement purposes.
@@ -369,8 +366,7 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 
 ---
 
-<a name="update_feedback_sql"></a>
-## 5. update_feedback_sql
+## update_feedback_sql
 
 ### Overview
 Updates like/dislike feedback for AI responses with toggle functionality and multi-audience support. Supports single audience, multi-audience (single key), and combined audience feedback scenarios.
@@ -460,8 +456,7 @@ Successfully updated feedback for RowKey=response_001, ChatSessionID=session_123
 
 ---
 
-<a name="mytask"></a>
-## 6. MyTask
+## MyTask
 
 ### Overview
 Retrieves a list of user's chat session tasks with titles and audience information. Returns all chat sessions for a user sorted by most recent first, with combined title and audience information.
@@ -530,8 +525,7 @@ Retrieves a list of user's chat session tasks with titles and audience informati
 
 ---
 
-<a name="share_session_id_mapping"></a>
-## 7. share_session_id_mapping
+## share_session_id_mapping
 
 ### Overview
 Creates a mapping between share session ID and chat session for enabling conversation sharing. Allows users to share their chat conversations with others by creating a shareable link that maps to the original session.
@@ -616,8 +610,7 @@ Creates a mapping between share session ID and chat session for enabling convers
 
 ---
 
-<a name="share_session_history"></a>
-## 8. share_session_history
+## share_session_history
 
 ### Overview
 Retrieves shared conversation history for a given share session ID. Returns the conversation messages that were shared via the share_session_id_mapping endpoint, allowing recipients to view shared chat sessions.
@@ -700,8 +693,7 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/share_session_history?
 
 ---
 
-<a name="promptflow"></a>
-## 9. promptflow
+## promptflow
 
 ### Overview
 Main AI processing endpoint that handles user queries and generates audience-specific responses. Uses Azure OpenAI to generate tailored content based on the selected audience, task type, and conversation context.
@@ -822,8 +814,7 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 
 ---
 
-<a name="generate_followup_endpoint"></a>
-## 10. generate_followup_endpoint
+## generate_followup_endpoint
 
 ### Overview
 
@@ -941,8 +932,7 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 
 ---
 
-<a name="health_check_critical"></a>
-## 11. health_check_critical
+## health_check_critical
 
 ### Overview
 
@@ -1091,8 +1081,7 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/health/critical_functi
 
 ---
 
-<a name="impacttracker_tasks"></a>
-## 12. impacttracker_tasks
+## impacttracker_tasks
 
 ### Overview
 
@@ -1220,8 +1209,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 
 ---
 
-<a name="impacttracker_leaders"></a>
-## 13. impacttracker_leaders
+## impacttracker_leaders
 
 ### Overview
 
@@ -1318,8 +1306,7 @@ or
 
 ---
 
-<a name="impacttracker_update"></a>
-## 14. impacttracker_update
+## impacttracker_update
 
 ### Overview
 
@@ -1423,3 +1410,4 @@ Submit impact tracker updates for completed tasks. Allows users to record the im
     "tasks_not_submitted": 0
 }
 ```
+# 
