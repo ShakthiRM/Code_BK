@@ -35,6 +35,11 @@ The Prompt Table maintains all prompts used by the AMA application, including th
 | created_on | datetime | Timestamp when the prompt was created. |
 | updated_on | datetime | Timestamp when the prompt was last updated. |
 
+# PromptTable_Staging
+
+This staging table mirrors the schema of **PromptTable** 
+
+> Schema: Same as `PromptTable`
 ---
 
 # UserAccessEmail
@@ -48,6 +53,12 @@ The User Access Email table stores the list of user email IDs for the AMA applic
 | role | nvarchar | Role of the user in the AMA application. |
 | created_on | datetime | Record creation timestamp. |
 | updated_on | datetime | Last update timestamp. |
+
+# UserAccessEmail_Staging
+
+This staging table mirrors the schema of **userAccessEmail** 
+
+> Schema: Same as `UserAccessEmail`
 
 ---
 
@@ -63,6 +74,11 @@ The Persona List Get table stores all audience and sub-audience definitions used
 | audience_index | nvarchar | Index linking to the audience category. |
 | created_on | datetime | Timestamp when the persona record was created. |
 
+# PersonaListGet_Staging
+
+This staging table mirrors the schema of **PersonaListGet** 
+
+> Schema: Same as `PersonaListGet`
 ---
 
 # AI Search Index Columns
@@ -76,6 +92,11 @@ The AI Search Index Columns table stores each search index along with the list o
 | data_type | nvarchar | Data type of the column. |
 | is_searchable | bit | Indicates if the column is searchable. |
 
+# AISearchIndexColumns_Staging
+
+This staging table mirrors the schema of **AI Search Index Columns** 
+
+> Schema: Same as `AI Search Index Columns`
 ---
 
 # Prompt History Title
@@ -89,6 +110,11 @@ The Prompt History Title table stores the title assigned to each user conversati
 | title | nvarchar | Title assigned to the conversation. |
 | created_on | datetime | Timestamp when the history record was created. |
 
+# PromptHistoryTitle_Staging
+
+This staging table mirrors the schema of **Prompt History Title** 
+
+> Schema: Same as `Prompt History Title`
 ---
 
 # Share Chat Session Mapping
@@ -102,6 +128,11 @@ The Share Chat Session Mapping table stores the mapping between a chat session a
 | created_on | datetime | Timestamp when the share record was created. |
 | shared_by | nvarchar | Email or user ID of the user who shared the chat. |
 
+#ShareChatSessionMapping_Staging
+
+This staging table mirrors the schema of **Share Chat Session Mapping** 
+
+> Schema: Same as `Share Chat Session Mapping`
 ---
 
 # AMA Impact Form Snooze
@@ -116,6 +147,11 @@ This table logs every instance when a user snoozes AMA impact notifications, cap
 | snooze_end | datetime | Automatically calculated end time — 7 days after snooze start. |
 | reason | nvarchar(500) | User-provided reason for initiating the snooze. |
 
+#AMAImpactFormSnooze_Staging
+
+This staging table mirrors the schema of **AMA Impact Form Snooze** 
+
+> Schema: Same as `AMA Impact Form Snooze`
 ---
 
 # Impact Tracker
@@ -138,6 +174,11 @@ The Impact Tracker table captures and measures the business value generated from
 | marketing_leadership_email | nvarchar | Email of the reviewing marketing leader. |
 | marketing_leadership_name | nvarchar | Name of the marketing leader associated. |
 
+#ImpactTracker_Staging
+
+This staging table mirrors the schema of **Impact Tracker** 
+
+> Schema: Same as `Impact Tracker`
 ---
 
 # AMA Leadership List
@@ -153,50 +194,12 @@ The AMALeadershipList table stores the list of leaders associated with AMA, incl
 | updated_on | datetime | Timestamp of last update. |
 | active | bit | Indicates if the leader is active (1) or inactive (0). |
 
+#AMALeadershipList_Staging
+
+This staging table mirrors the schema of **AMA Leadership List** 
+
+> Schema: Same as `AMA Leadership List`
 ---
-
-# GAI Responses
-
-The GAI Responses table acts as the centralized repository for all conversational activity within the AMA application. It records each user query, the generated responses, associated metadata, model behavior, and follow-up insights.
-
-| Column Name | Data Type | Description |
-|-------------|-----------|-------------|
-| PartitionKey | nvarchar | Logical partition identifier for Azure Table row grouping. |
-| RowKey | nvarchar | Unique row identifier within the partition. |
-| ChatSessionID | nvarchar | Identifier for the chat session. |
-| MessageTestingFile | nvarchar | Reference to the testing file used. |
-| audience_row_key | nvarchar | Row key linked to the selected audience. |
-| audience_selected | nvarchar | Stores the selected audience type or category. |
-| conversation | nvarchar | Full conversation text. |
-| current_msg_intent | nvarchar | Detected intent of the current message. |
-| end_time | nvarchar | End timestamp of the workflow or conversation. |
-| model_selected | nvarchar | Name of the model used for the response. |
-| no_of_iterations | tinyint | Number of processing or retry attempts. |
-| query | nvarchar | User's query or prompt. |
-| reply_formatted | nvarchar | Final formatted response. |
-| reply_unformatted | nvarchar | Raw unformatted response. |
-| retriever_final | nvarchar | Final retrieved context or documents used. |
-| search_intents | nvarchar | Search-related intents identified. |
-| start_time | nvarchar | Start timestamp of the workflow. |
-| status | nvarchar | Current processing status of the record. |
-| tasks | nvarchar | List of tasks or steps executed. |
-| task_type | nvarchar | Type/category of the task. |
-| user_email | nvarchar | Email address of the user initiating the request. |
-| Feedback | nvarchar | User-provided feedback. |
-| Followup_Question1 | nvarchar | First follow-up question generated. |
-| Followup_Question2 | nvarchar | Second follow-up question generated. |
-| Followup_Question3 | nvarchar | Third follow-up question generated. |
-| Followup_Title1 | nvarchar | Title for follow-up question 1. |
-| Followup_Title2 | nvarchar | Title for follow-up question 2. |
-| Followup_Title3 | nvarchar | Title for follow-up question 3. |
-| audience_id | nvarchar | Identifier mapped to the selected audience. |
-| blog_id | varchar | Identifier referencing the associated blog entry. |
-| image_id | varchar | Identifier referencing the linked image. |
-| llm_error_message | nvarchar | Captures any error message from the LLM. |
-| llm_url | nvarchar | URL endpoint used for LLM execution. |
-| llm_logs | nvarchar | Detailed logs from the LLM execution flow. |
-| response_comparison | nvarchar | Comparison text between multiple generated responses. |
-| similarities_differences | nvarchar | Summary of similarities and differences in responses. |
 
 
 ##PromptTable
@@ -216,6 +219,12 @@ The Prompt Table maintains all prompts used by the AMA application, including th
 | Group                         | varchar(30)       | To which group each task belongs to                                                                                           |
 | Task_Critical_Instructions    | varchar(max)      | Critical instructions to be followed for each task       
 
+#PromptTable_Staging
+
+This staging table mirrors the schema of **PromptTable** 
+
+> Schema: Same as `PromptTable`
+
 ##UserAccessEmail   
 
 The User Access Email table stores the list of user email IDs for the AMA application. Only users in this table are granted access to perform the Blank Workbook and Blog Review tasks.
@@ -230,6 +239,12 @@ The User Access Email table stores the list of user email IDs for the AMA applic
 | updated_by      | varchar(100)     | Updated by developer name                            |
 | updated_on      | datetime         | Updated timestamp                                     |
 | access_status   | bit              | 1 or 0 to indicate active or inactive access         |
+
+#UserAccessEmail_Staging
+
+This staging table mirrors the schema of **UserAccessEmail** 
+
+> Schema: Same as `UserAccessEmail`
 
 ## PersonaListGet
 
@@ -271,6 +286,14 @@ The Persona List Get table stores all audience and sub-audience definitions used
 | model                   | nvarchar(50)      | Model info                                                                  |
 | audience_id             | nvarchar(50)      | Unique ID for each audience  
 
+#PersonaListGet_Staging
+
+This staging table mirrors the schema of **PersonaListGet** 
+
+> Schema: Same as `PersonaListGet`
+
+---
+
 ## AI Search Index Columns
 
 The AI Search Index Columns table stores each search index along with the list of column names used within that index.
@@ -281,6 +304,12 @@ The AI Search Index Columns table stores each search index along with the list o
 | RowKey        | tinyint          | Unique ID for each index                          |
 | column        | nvarchar(100)    | Columns to be used for that index                 |
 | index         | nvarchar(50)     | Index name                                        |
+
+#AISearchIndexColumns_Staging
+
+This staging table mirrors the schema of **AI Search Index Columns** 
+
+> Schema: Same as `AI Search Index Columns`
                                             
 ##Prompt History Title
 
@@ -292,6 +321,12 @@ The Prompt History Title table stores the title assigned to each user conversati
 | UserEmail      | nvarchar(200)     | Email ID of the user                                                               |
 | Title          | nvarchar(300)     | Consolidated title of all responses in the session for My Task History display     |
 | TimeDate       | datetime          | DateTime when the record was created                                               |
+
+#PromptHistoryTitle_Staging
+
+This staging table mirrors the schema of **Prompt History Title** 
+
+> Schema: Same as `Prompt History Title`
 
 ## Share Chat Session Mapping
 
@@ -396,3 +431,9 @@ The GAI Responses table acts as the centralized repository for all conversationa
 | llm_logs                  | nvarchar    | Detailed logs from the LLM execution flow. |
 | response_comparison       | nvarchar    | Comparison text for multi audience |
 | similarities_differences  | nvarchar    | similarities and differences in responsesfor multi audience |
+
+#GAIResponses_Staging
+
+This staging table mirrors the schema of **GAI Responses** 
+
+> Schema: Same as `GAI Responses`
