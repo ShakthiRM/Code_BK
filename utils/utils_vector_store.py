@@ -168,6 +168,17 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
     """
     @property
     def _select_fields(self) -> List[str]:
+        """
+        Get the list of fields to retrieve from Azure AI Search.
+
+        Args:
+            None
+
+        Returns:
+            List[str]: Field names including id, chunk, metadata, doc_id,
+                metadata citations, and custom fields (opentextquestion,
+                opentextanswer, source).
+        """
         res = [
             self._field_mapping["id"],
             self._field_mapping["chunk"],
@@ -183,12 +194,43 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
         return res
     
     def _create_search_query(self) -> str:
+        """
+        Create the search query string.
+
+        Args:
+            None
+
+        Returns:
+            str: The raw query string from the VectorStoreQuery.
+        """
         return self._query.query_str
     
     def _create_query_vector(self) -> Optional[List[Any]]:
+        """
+        Create the query vector for similarity search.
+
+        Args:
+            None
+
+        Returns:
+            None: This implementation uses text-only search without vectors.
+        """
         return None
 
-    def _limit_search_terms(self,full_text_query):
+    def _limit_search_terms(self, full_text_query):
+        """
+        Limit search terms to stay under Azure Search clause limit.
+
+        Azure AI Search has a maximum of 3000 clauses per query.
+        This method truncates query terms if the estimated clause
+        count exceeds the limit.
+
+        Args:
+            full_text_query (str): Original full-text search query.
+
+        Returns:
+            str: Potentially truncated query string within clause limits.
+        """
         terms = full_text_query.split()
         num_terms = len(terms)
         num_search_fields = len(self._select_fields)
@@ -206,65 +248,80 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
     def _create_query_result(
             self, search_query: str, vectors: Optional[List[Any]]
         ) -> VectorStoreQueryResult:
-            
-            search_query = self._limit_search_terms(search_query)
+        """
+        Execute search and create VectorStoreQueryResult.
 
-            results = self._search_client.search(
-                search_text=search_query,
-                vector_queries=vectors,
-                top=self._query.similarity_top_k,
-                select=self._select_fields,
-                filter=self._odata_filter,
-            )
+        Performs the actual Azure AI Search query, processes results,
+        and converts them to LlamaIndex TextNode format with legacy
+        fallback support.
 
-            id_result = []
-            node_result = []
-            score_result = []
-            for result in results:
+        Args:
+            search_query (str): The search query string.
+            vectors (Optional[List[Any]]): Vector embeddings for similarity
+                search (not used in this text-only implementation).
+
+        Returns:
+            VectorStoreQueryResult: Contains nodes (TextNode objects),
+                similarity scores, and document IDs.
+        """
+        search_query = self._limit_search_terms(search_query)
+
+        results = self._search_client.search(
+            search_text=search_query,
+            vector_queries=vectors,
+            top=self._query.similarity_top_k,
+            select=self._select_fields,
+            filter=self._odata_filter,
+        )
+
+        id_result = []
+        node_result = []
+        score_result = []
+        for result in results:
+            try:
+                node_id = result[self._field_mapping["id"]]
+                # metadata = json.loads(result[self._field_mapping["metadata"]])
+                # if isinstance(metadata, str):
+                #     metadata = json.loads(metadata)
+                metadata = {}
+                score = result["@search.score"]
+                chunk = result[self._field_mapping["chunk"]]
+
                 try:
-                    node_id = result[self._field_mapping["id"]]
-                    # metadata = json.loads(result[self._field_mapping["metadata"]])
-                    # if isinstance(metadata, str):
-                    #     metadata = json.loads(metadata)
-                    metadata = {}
-                    score = result["@search.score"]
-                    chunk = result[self._field_mapping["chunk"]]
+                    node = metadata_dict_to_node(metadata)
+                    node.set_content(chunk)
+                except Exception:
+                    # NOTE: deprecated legacy logic for backward compatibility
+                    metadata, node_info, relationships = legacy_metadata_dict_to_node(
+                        metadata
+                    )
 
-                    try:
-                        node = metadata_dict_to_node(metadata)
-                        node.set_content(chunk)
-                    except Exception:
-                        # NOTE: deprecated legacy logic for backward compatibility
-                        metadata, node_info, relationships = legacy_metadata_dict_to_node(
-                            metadata
-                        )
+                    node = TextNode(
+                        text=chunk,
+                        id_=node_id,
+                        metadata=metadata,
+                        start_char_idx=node_info.get("start", None),
+                        end_char_idx=node_info.get("end", None),
+                        relationships=relationships,
+                    )
 
-                        node = TextNode(
-                            text=chunk,
-                            id_=node_id,
-                            metadata=metadata,
-                            start_char_idx=node_info.get("start", None),
-                            end_char_idx=node_info.get("end", None),
-                            relationships=relationships,
-                        )
+                logger.debug(f"Retrieved node id {node_id} with node data of {node}")
 
-                    logger.debug(f"Retrieved node id {node_id} with node data of {node}")
+                id_result.append(node_id)
+                node_result.append(node)
+                score_result.append(score)
 
-                    id_result.append(node_id)
-                    node_result.append(node)
-                    score_result.append(score)
+            except Exception as e:
+                logging.error(str(e))
+                pass
 
-                except Exception as e:
-                    logging.error(str(e))
-                    pass
+        logger.debug(
+            f"Search query '{search_query}' returned {len(id_result)} results."
+        )
 
-            logger.debug(
-                f"Search query '{search_query}' returned {len(id_result)} results."
-            )
-
-            return VectorStoreQueryResult(
-                nodes=node_result, similarities=score_result, ids=id_result
-            )
+        return VectorStoreQueryResult(
+            nodes=node_result, similarities=score_result, ids=id_result
+        )
 
 class AzureQueryResultSearchSparseCustom(AzureQueryResultSearchBaseCustom):
     """
@@ -300,6 +357,24 @@ class AzureAISearchVectorStoreCustom(AzureAISearchVectorStore):
             standard LlamaIndex MetadataFilters.
     """
     def query(self, query: VectorStoreQuery, **kwargs: Any) -> VectorStoreQueryResult:
+        """
+        Execute a vector store query with optional OData filtering.
+
+        Supports multiple search modes (DEFAULT, SPARSE, HYBRID, SEMANTIC_HYBRID)
+        and combines filters from both LlamaIndex MetadataFilters and custom
+        pop_filter kwargs using AND logic.
+
+        Args:
+            query (VectorStoreQuery): LlamaIndex query object containing
+                query string, filters, mode, and similarity_top_k.
+            **kwargs: Additional arguments including:
+                - pop_filter (str, optional): Additional OData filter string
+                  to combine with existing filters.
+
+        Returns:
+            VectorStoreQueryResult: Search results containing nodes,
+                similarity scores, and document IDs.
+        """
         odata_filter = None
 
         pop_filter = kwargs.get("pop_filter", None)

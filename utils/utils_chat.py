@@ -923,10 +923,29 @@ async def _execute_query_with_retry(
     metrics: list = []
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    Execute a single query with automatic retry using tenacity.
+    Execute a RAG query with automatic retry logic using tenacity.
+
+    Performs end-to-end query execution including vector store initialization,
+    LLM/embedding setup, and response generation. Automatically retries up to
+    3 times with exponential backoff on failure.
+
+    Args:
+        index_name (str): Name of the Azure AI Search index.
+        metadata_string_column (str): Column name for metadata string filtering.
+        query (str): User query to execute against the RAG pipeline.
+        iteration (int): Current iteration number for logging.
+        qa_prompt: LlamaIndex PromptTemplate for question-answering.
+        persona_odata_filter: OData filter string for persona-based filtering.
+        topK (int, optional): Number of top results to retrieve. Defaults to 5.
+        task (str, optional): Task type for model selection. Defaults to "response".
+        metrics (list, optional): List to collect metrics from each attempt.
 
     Returns:
-        Tuple of (response_text, metrics_dict)
+        Tuple[str, Dict[str, Any]]: (response_text, metrics_list) containing
+            the generated response and collected metrics from all attempts.
+
+    Raises:
+        Exception: Re-raises any exception after all retry attempts exhausted.
     """
     start_time = time.time()
     error_details = ""

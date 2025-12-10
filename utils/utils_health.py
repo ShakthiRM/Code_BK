@@ -350,6 +350,22 @@ def run_all_health_checks(trigger="manual"):
 
         # Define function to run a single promptflow test
         def run_single_promptflow(run_idx):
+            """
+            Execute a single promptflow test run for health check validation.
+
+            Args:
+                run_idx (int): Index of the current test run (0-4).
+
+            Returns:
+                dict: Result dictionary containing:
+                    - success (bool): Whether the run completed successfully
+                    - latency (float): Execution time in seconds
+                    - word_count (int): Number of words in response
+                    - char_count (int): Number of characters in response
+                    - endpoint (str): Azure OpenAI endpoint used
+                    - llm_logs (dict): Parsed LLM metrics and logs
+                    - error (str or None): Error message if failed
+            """
             run_start = time.time()
             try:
                 res_llm_response = run_marketingMessagesRAGSimple(

@@ -32,6 +32,9 @@ def get_sql_connection():
     Uses Azure AD token-based authentication with DefaultAzureCredential
     and ODBC Driver 18 for secure database connectivity.
 
+    Args:
+        None
+
     Returns:
         pyodbc.Connection: Active database connection object.
 

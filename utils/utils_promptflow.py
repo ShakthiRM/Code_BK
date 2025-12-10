@@ -17,6 +17,33 @@ from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
 from utils.utils_email import send_email
 
+"""
+Promptflow Orchestration Module
+===============================
+
+This module provides the core orchestration logic for the AMA (AI Messaging Assistant) prompt flow.
+
+Overview:
+    - Orchestrates end-to-end query processing for marketing content generation
+    - Supports single-audience, multi-audience, and unified message modes
+    - Manages asynchronous parallel execution across multiple target audiences
+    - Handles database persistence, email notifications, and comprehensive logging
+
+Key Workflows:
+    1. Single-Audience Mode: Generate content for one target audience
+    2. Multi-Audience Mode: Generate separate tailored content for 2+ audiences in parallel
+    3. Unified Message Mode: Create one message effective across multiple audiences
+
+Functions:
+    - promptflow_local: Main orchestration function for query processing
+
+Dependencies:
+    - utils_chat: Query preparation, RAG execution, follow-up generation
+    - utils_db: Database operations for response persistence
+    - utils_email: Email notification dispatch
+    - utils_testing: Test payload transformations
+"""
+
 def promptflow_local(test_num:int, req):
     """Execute the main prompt flow logic for processing user queries with single or multi-audience support.
 

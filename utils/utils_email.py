@@ -41,8 +41,24 @@ logger = logging.getLogger(__name__)
 
 def process_impact_tracker_emails(unique_users=None):
     """
-    Common function to process impact tracker emails for given users
-    Returns a tuple of (success_status, response_data)
+    Process and send impact tracker reminder emails to users.
+
+    Iterates through users, retrieves their pending tasks, and sends
+    reminder emails for impact tracker submissions. Tracks success,
+    failure, and skipped emails.
+
+    Args:
+        unique_users (list, optional): List of user dictionaries with 'user_email' key.
+            Defaults to None.
+
+    Returns:
+        tuple: (success_status, response_data) where:
+            - success_status (bool): True if all emails sent successfully
+            - response_data (dict): Contains:
+                * success (bool): Overall operation success
+                * data (dict): Statistics including total_users, successful_sends,
+                  failed_sends, skipped_no_tasks, recipient lists, timestamp
+                * message (str): Summary message
     """
     
     email_results = {
