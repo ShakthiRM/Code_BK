@@ -288,7 +288,8 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 
 ---
 
-### Args| Parameter | Type | Required | Description |
+### Args
+| Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `user_email` | `string` | Yes | User's email address. |
 | `session_feedback` | `string` | No | User's textual feedback about the session experience. |
@@ -302,11 +303,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 
 **URL:** `/api/OverallFeedback`
 
-**Headers:**
-| Header | Required | Description |
-|--------|----------|-------------|
-| `x-functions-key` | Yes | Azure Function authentication key |
-| `Content-Type` | Yes | `application/json` |
 
 **Body:**
 ```json
@@ -368,7 +364,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 
 ### Overview
 Updates like/dislike feedback for AI responses with toggle functionality and multi-audience support. Supports single audience, multi-audience (single key), and combined audience feedback scenarios.
-
 
 
 ### Args
@@ -469,13 +464,13 @@ Retrieves a list of user's chat session tasks with titles and audience informati
 
 
 ### Request Body
-
 **Method:** `GET`
 
 **URL:** `/api/MyTask?user_email=<user_email>`
 
 **Body:** None
-'
+
+
 ### Response Body
 
 **HTTP 200 - Success**
@@ -818,7 +813,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 
 Generates follow-up questions for an existing AI response on-demand. This standalone endpoint allows the UI to request follow-ups without re-running the main promptflow, enabling asynchronous follow-up generation after the initial response has been delivered.
 
----
 
 ### Args
 
@@ -835,7 +829,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 | `audience_row_key` | string | Yes | Audience identifier from database |
 | `prompt_version` | int | No | Version of prompt template (default: 1) |
 
----
 
 ### Request Body
 
@@ -879,7 +872,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 }
 ```
 
----
 
 ### Exception
 
@@ -1035,7 +1027,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 |-------------|------------|-------------|
 | 503 | Service Unavailable | One or more critical components failed health check |
 
----
 
 ### Example
 
@@ -1085,7 +1076,6 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/health/critical_functi
 
 Retrieves impact tracker tasks for a specific user. Returns a list of tasks associated with the user's email address for tracking and reporting business impact metrics.
 
----
 
 ### Args
 
@@ -1093,7 +1083,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 |-----------|------|----------|-------------|
 | `user_email` | string | Yes | User's email address to filter tasks |
 
----
+
 
 ### Request Body
 
@@ -1116,7 +1106,6 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 }
 ```
 
----
 
 ### Response Body
 
@@ -1141,7 +1130,6 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 }
 ```
 
----
 
 ### Exception
 
