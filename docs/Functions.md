@@ -1,26 +1,24 @@
-1. [fetch_all_prompts](#1-fetch_all_prompts)
-2. [get_audience_details](#get_audience_details)
-1. [prompthistory](#prompthistory)
-1. [overall_feedback_sql](#overall_feedback_sql)
-1. [update_feedback_sql](#update_feedback_sql)
-1. [MyTask](#mytask)
-1. [share_session_id_mapping](#share_session_id_mapping)
-1. [share_session_history](#share_session_history)
-1. [promptflow](#promptflow)
-1. [generate_followup_endpoint](#generate_followup_endpoint)
-1. [health_check_critical](#health_check_critical)
-1. [impacttracker_tasks](#impacttracker_tasks)
-1. [impacttracker_leaders](#impacttracker_leaders)
-1. [impacttracker_update](#impacttracker_update)
-<!-- This is a comment 
-1. [blog](#blog)
-1. [blogcontenthistory](#blogcontenthistory)
-1. [blogPreviewFiles](#blogpreviewfiles)
-1. [upload_images](#upload_images)
-1. [process_images](#process_images)
-1. [imageMyFiles](#imagemyfiles)
-1. [imagePreviewFiles](#imagepreviewfiles)
--->
+# API Functions Documentation
+
+## Table of Contents
+
+| # | Function | Method | Description |
+|---|----------|--------|-------------|
+| 1 | [fetch_all_prompts](#1--fetch_all_prompts) | `GET` | Retrieves and groups available prompt tiles with role-based access control |
+| 2 | [get_audience_details](#2-get_audience_details) | `GET`  | Retrieves and groups audience/persona data with hierarchical organization |
+| 3 | [prompthistory](#3-prompthistory) | `POST` |  Retrieves conversation history for specific chat sessions |
+| 4 | [overall_feedback_sql](#4-overall_feedback_sql) | `POST` | Stores user session feedback and ratings in the database |
+| 5 | [update_feedback_sql](#5-update_feedback_sql) | `POST` |  Updates like/dislike feedback for AI responses with toggle functionality |
+| 6 | [MyTask](#6-mytask) | `GET` | Retrieves user's chat session tasks with titles and audience information |
+| 7 | [share_session_id_mapping](#7-share_session_id_mapping) | `POST` | Creates a mapping between share session ID and chat session |
+| 8 | [share_session_history](#8-share_session_history) | `GET` | Retrieves shared conversation history for a given share session ID |
+| 9 | [promptflow](#9-promptflow) | `POST` |  Main AI processing endpoint that handles user queries and generates responses |
+| 10 | [generate_followup_endpoint](#10-generate_followup_endpoint) | `POST` |   Generates follow-up questions for an existing AI response |
+| 11 | [health_check_critical](#11-health_check_critical) | `GET/POST` |  Health check endpoint for critical functions |
+| 12 | [impacttracker_tasks](#12-impacttracker_tasks) | `POST` |  Retrieves impact tracker tasks for a specific user |
+| 13 | [impacttracker_leaders](#13-impacttracker_leaders) | `POST` | Retrieves the list of leadership contacts for impact tracker |
+| 14 | [impacttracker_update](#14--impacttracker_update) | `POST` |  Submit impact tracker updates for completed tasks |
+
 ---
 
 ## 1. fetch_all_prompts
@@ -79,14 +77,15 @@ Retrieves and groups available prompt tiles from the database with role-based ac
 ```
 #### Error Response (HTTP 500):
 ```json
-{
-    "error": "SQL fetch failed: Connection timeout"
-}
-```
----
-2. ## get_audience_details
+{"error": "SQL fetch failed: Connection timeout"
 
-  
+        }
+```
+
+---
+
+## 2. get_audience_details
+
 ### Overview
 
 Retrieves and groups audience/persona data with hierarchical organization and role-based access control. Returns audiences organized by type with nested sub-audiences, filtering "Policy Insiders" based on user authorization.
@@ -182,9 +181,9 @@ Example:
 
 ```
 
-  
+---
 
-3. ## prompthistory
+## 3. prompthistory
 
 ### Overview
 
@@ -256,8 +255,6 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 
 ```
 
-  
-
 **Response:**
 
 ```json
@@ -285,8 +282,7 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 
 ```
 
-
-4. ## overall_feedback_sql
+## 4. overall_feedback_sql
 
 ### Overview
 Stores user session feedback and ratings in the database. Captures user satisfaction data including textual feedback and numeric ratings for analytics and improvement purposes.
@@ -329,9 +325,7 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 ---
 
 ### Response Body
-
 **HTTP 200 - Success**
-
 **Content-Type:** `application/json`
 
 ```json
@@ -340,7 +334,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
     "message": "Feedback inserted for User: <user_email>"
 }
 ```
-
 ---
 
 ### Exception
@@ -352,7 +345,6 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 
 
 ### Example
-
 **Request:**
 ```json
 {
@@ -373,8 +365,9 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 }
 ```
 
+---
 
-5. ## update_feedback_sql
+## 5. update_feedback_sql
 
 ### Overview
 Updates like/dislike feedback for AI responses with toggle functionality and multi-audience support. Supports single audience, multi-audience (single key), and combined audience feedback scenarios.
@@ -464,7 +457,7 @@ Successfully updated feedback for RowKey=response_001, ChatSessionID=session_123
 
 ---
 
-6. ## MyTask
+## 6. MyTask
 
 ### Overview
 Retrieves a list of user's chat session tasks with titles and audience information. Returns all chat sessions for a user sorted by most recent first, with combined title and audience information.
@@ -533,7 +526,7 @@ Retrieves a list of user's chat session tasks with titles and audience informati
 
 ---
 
-7. ## share_session_id_mapping
+## 7. share_session_id_mapping
 
 ### Overview
 Creates a mapping between share session ID and chat session for enabling conversation sharing. Allows users to share their chat conversations with others by creating a shareable link that maps to the original session.
@@ -615,9 +608,10 @@ Creates a mapping between share session ID and chat session for enabling convers
     "message": "Share session ID share_abc123 mapped to chat session ID session_12345 for user john.doe@microsoft.com."
 }
 ```
+
 ---
 
-8. ## share_session_history
+## 8. share_session_history
 
 ### Overview
 Retrieves shared conversation history for a given share session ID. Returns the conversation messages that were shared via the share_session_id_mapping endpoint, allowing recipients to view shared chat sessions.
@@ -697,9 +691,10 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/share_session_history?
     }
 ]
 ```
+
 ---
 
-9. ## promptflow
+## 9. promptflow
 
 ### Overview
 Main AI processing endpoint that handles user queries and generates audience-specific responses. Uses Azure OpenAI to generate tailored content based on the selected audience, task type, and conversation context.
@@ -817,9 +812,10 @@ Main AI processing endpoint that handles user queries and generates audience-spe
     ]
 }
 ```
+
 ---
 
-10. ## generate_followup_endpoint
+## 10. generate_followup_endpoint
 
 ### Overview
 
@@ -937,7 +933,7 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 
 ---
 
-11. ## health_check_critical
+## 11. health_check_critical
 
 ### Overview
 
@@ -1086,10 +1082,7 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/health/critical_functi
 
 ---
 
-
----
-
-12. ## impacttracker_tasks
+## 12. impacttracker_tasks
 
 ### Overview
 
@@ -1215,7 +1208,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 }
 ```
 
-
+---
 
 ## 13. impacttracker_leaders
 
@@ -1312,7 +1305,9 @@ or
 }
 ```
 
-14. ##  impacttracker_update
+---
+
+## 14. impacttracker_update
 
 ### Overview
 
@@ -1402,7 +1397,7 @@ Submit impact tracker updates for completed tasks. Allows users to record the im
             "impact_category": "Efficiency"
         }
     ]
-}
+}'
 ```
 
 **Success Response:**
