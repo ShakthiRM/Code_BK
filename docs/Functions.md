@@ -1402,7 +1402,7 @@ Submit impact tracker updates for completed tasks. Allows users to record the im
             "impact_category": "Efficiency"
         }
     ]
-}'
+}
 ```
 
 **Success Response:**
