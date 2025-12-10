@@ -40,11 +40,29 @@ BlogContent= os.getenv("BlogContent", "BlogContent")
 #     return entities
 
 def get_curr_time():
-    # Return timezone-aware datetime in UTC
     return datetime.now(timezone.utc)
 
 # ---------- Update SQL table ----------
 def update_sql_table(partition_key, blog_id, status, account_url, container_name, user_email, file_name, file_type,file_content,file_link,error_message=None):
+    """
+    Insert or update a blog record in the SQL BlogContent table using MERGE (upsert).
+
+    Args:
+        partition_key (str): Partition key for the record.
+        blog_id (str): Unique identifier for the blog.
+        status (str): Current processing status of the blog.
+        account_url (str): Azure storage account URL.
+        container_name (str): Blob container name.
+        user_email (str): Email of the user who uploaded the blog.
+        file_name (str): Name of the uploaded file.
+        file_type (str): Type/extension of the file.
+        file_content (str): Content of the file.
+        file_link (str): Link to the file in blob storage.
+        error_message (str, optional): Error message if processing failed. Defaults to None.
+
+    Returns:
+        None
+    """
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -82,6 +100,20 @@ def update_sql_table(partition_key, blog_id, status, account_url, container_name
 
 
 def download_blob(blob_service_client: BlobServiceClient, container_name: str, blob_path: str) -> bytes:
+    """
+    Download a blob from Azure Blob Storage.
+
+    Args:
+        blob_service_client (BlobServiceClient): Azure Blob Service client instance.
+        container_name (str): Name of the blob container.
+        blob_path (str): Path to the blob within the container.
+
+    Returns:
+        bytes: The binary content of the downloaded blob.
+
+    Raises:
+        Exception: If the blob download fails.
+    """
     try:
         blob_client = blob_service_client.get_blob_client(container=container_name, blob=blob_path)
         data = blob_client.download_blob().readall()
@@ -92,6 +124,18 @@ def download_blob(blob_service_client: BlobServiceClient, container_name: str, b
         raise
 
 def upload_blob_data(blob_service_client: BlobServiceClient, container_name: str, blob_name: str, data):
+    """
+    Upload data to Azure Blob Storage as a BlockBlob.
+
+    Args:
+        blob_service_client (BlobServiceClient): Azure Blob Service client instance.
+        container_name (str): Name of the blob container.
+        blob_name (str): Name/path for the blob to be created.
+        data: The data to upload (bytes or string).
+
+    Returns:
+        None
+    """
     blob_client = blob_service_client.get_blob_client(container=container_name, blob=blob_name)
 
     # Upload the blob data - default blob type is BlockBlob
@@ -165,7 +209,18 @@ def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
     
     
 def save_to_file(data, folder_name, file_name, file_format="json"):
-    """Save data to blob in correct format"""
+    """
+    Save data to Azure Blob Storage in the specified format.
+
+    Args:
+        data: The data to save (dict for JSON, bytes for other formats).
+        folder_name (str): Folder path within the blob container.
+        file_name (str): Name of the file (without extension).
+        file_format (str, optional): File format/extension. Defaults to "json".
+
+    Returns:
+        bool: True if upload successful, False otherwise.
+    """
     try:
         if file_format == "json":
             # serialize dict into JSON text
@@ -246,6 +301,18 @@ def update_table_status(partition_key, blog_id, status, **kwargs):
 # Azure Document Intelligence
 #def analyze_document_to_markdown(downloaded_content: bytes) -> str:
 def analyze_document_to_markdown(document: bytes) -> str:
+    """
+    Extract text content from a document and convert it to Markdown using Azure Document Intelligence.
+
+    Args:
+        document (bytes): Binary content of the document (PDF, DOCX, etc.).
+
+    Returns:
+        str: Extracted content in Markdown format, or empty string if extraction fails.
+
+    Raises:
+        Exception: If Document Intelligence processing fails.
+    """
     try:
         credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
@@ -275,6 +342,21 @@ def analyze_document_to_markdown(document: bytes) -> str:
 
 # Document Processing
 def process_document(downloaded_content: bytes, extension: str, folder_name: str):
+    """
+    Process a document based on its file extension and extract content.
+
+    Args:
+        downloaded_content (bytes): Binary content of the downloaded file.
+        extension (str): File extension (e.g., ".csv", ".pdf", ".docx").
+        folder_name (str): Folder name for saving the processed output.
+
+    Returns:
+        dict: Result dictionary with keys:
+            - "status": "Success" or "Error"
+            - "type": File type processed (on success)
+            - "content": Extracted content (on success)
+            - "message": Error message (on failure)
+    """
     try:
         logging.info("Processing document...")
         extension = extension.lower()
@@ -333,6 +415,18 @@ def process_document(downloaded_content: bytes, extension: str, folder_name: str
     
 
 def blog_status_update( file_type, file_name, blog_id, partition_key):
+    """
+    Process a blog document and update its status in the database.
+
+    Args:
+        file_type (str): Type of content ("document" for supported files).
+        file_name (str): Name of the file to process.
+        blog_id (str): Unique identifier for the blog.
+        partition_key (str): Partition key for the database record.
+
+    Returns:
+        dict: Processing result with "status" ("Success" or "Error") and related details.
+    """
     update_table_status(partition_key, blog_id, "Processing")
 
     if file_type == "document":
@@ -376,12 +470,33 @@ def blog_status_update( file_type, file_name, blog_id, partition_key):
 #         return None, None, None
 
 def download_blob(blob_service_client: BlobServiceClient, container_name, file_name):
+    """
+    Download a blob from Azure Blob Storage (simplified version).
+
+    Args:
+        blob_service_client (BlobServiceClient): Azure Blob Service client instance.
+        container_name (str): Name of the blob container.
+        file_name (str): Path/name of the blob to download.
+
+    Returns:
+        bytes: The binary content of the downloaded blob.
+    """
     blob_client = blob_service_client.get_blob_client(container=container_name, blob=file_name)
     blob_content = blob_client.download_blob().readall()
     return blob_content
 
 
 def append_blog_content_to_query(query, blog_id):
+    """
+    Append blog content from blob storage to a query string.
+
+    Args:
+        query (str): Original query string to append content to.
+        blog_id (str): Unique identifier for the blog (used as folder name).
+
+    Returns:
+        str: Query string with blog content appended, or original query if content not found.
+    """
     container_name = "ama-blog-content"
     folder_name=blog_id
     file_name_final="final_context.json"
@@ -399,6 +514,16 @@ def append_blog_content_to_query(query, blog_id):
     return f"{query}\n\n{blog_content}"
 
 def append_image_content_to_query(query, image_ids):
+    """
+    Append image content from blob storage to a query string for multiple images.
+
+    Args:
+        query (str): Original query string to append content to.
+        image_ids (list): List of image IDs to fetch and append content from.
+
+    Returns:
+        str: Query string with all image contents appended.
+    """
     logging.info("Appending image contents to the query...")
     container_name = "ama-image-content"
 
