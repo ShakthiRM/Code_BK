@@ -79,9 +79,9 @@ Retrieves and groups available prompt tiles from the database with role-based ac
 ```
 #### Error Response (HTTP 500):
 ```json
-{"error": "SQL fetch failed: Connection timeout"
-
-        }
+{
+    "error": "SQL fetch failed: Connection timeout"
+}
 ```
 ---
 2. ## get_audience_details
