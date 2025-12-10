@@ -78,9 +78,9 @@ Retrieves and groups available prompt tiles from the database with role-based ac
 ```
 #### Error Response (HTTP 500):
 ```json
-{"error": "SQL fetch failed: Connection timeout"
-
-        }
+{
+    "error": "SQL fetch failed: Connection timeout"
+}
 ```
 
 ---
@@ -144,7 +144,6 @@ Retrieves and groups audience/persona data with hierarchical organization and ro
 Example:
 
 ```json
-
 [
     {
         "id": "ai-sentiment-001",
@@ -179,7 +178,6 @@ Example:
         ]
     }
 ]
-
 ```
 
 ---
