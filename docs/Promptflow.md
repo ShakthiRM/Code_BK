@@ -8,6 +8,22 @@ Promptflow is the core engine that processes user queries and generates AI-power
 
 ---
 
+## Table of Contents
+
+| Section | Description |
+|---------|-------------|
+| [Visual Flow Diagram](#visual-flow-diagram) | Mermaid flowchart showing all three paths and decision points |
+| [Three Scenarios](#three-scenarios---how-promptflow-works) | Overview of single, multi, and unified audience paths |
+| [Initial Setup](#initial-setup-all-paths-start-here) | Common 6 steps all requests go through before routing |
+| [PATH A: Single Audience](#path-a-single-audience-response) | Detailed process for generating response for 1 audience |
+| [PATH B: Multi-Audience](#path-b-multi-audience-response) | Detailed process for generating responses for 2 audiences + comparison |
+| [PATH C: Unified Message](#path-c-unified-message) | Detailed process for blending 2 audiences into 1 response |
+| [Error Handling](#error-handling) | Common error scenarios and user-facing messages |
+| [Quick Comparison](#quick-comparison-table) | Side-by-side feature comparison of all three paths |
+| [Summary](#summary) | High-level overview of Promptflow capabilities |
+
+---
+
 ## Visual Flow Diagram
 
 :::mermaid
