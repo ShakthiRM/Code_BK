@@ -84,6 +84,7 @@ The AI Search Index Columns table stores each search index along with the list o
 ##Prompt History Title
 
 The Prompt History Title table stores the title assigned to each user conversation in AMA. This will be dispalyed in the History feature in AMA.
+
 | Column Name    | Data Type        | Description                                                                        |
 |----------------|-------------------|------------------------------------------------------------------------------------|
 | ChatSessionID  | nvarchar(100)     | Unique ID for a particular user session (when they click Create/Optimize)         |
@@ -92,6 +93,9 @@ The Prompt History Title table stores the title assigned to each user conversati
 | TimeDate       | datetime          | DateTime when the record was created                                               |
 
 ## Share Chat Session Mapping
+
+The Share Chat Session Mapping table stores the mapping between a chat session and its generated share ID whenever a user clicks the Share option. Share ID will be used while sharing the repsonse to Teams or to Outlook.
+
 
 | Column Name       | Data Type        | Description                                                                                         |
 |-------------------|-------------------|-----------------------------------------------------------------------------------------------------|
@@ -104,6 +108,8 @@ The Prompt History Title table stores the title assigned to each user conversati
 
 ## AMA Impact Form Snooze
 
+This table logs every instance when a user snoozes AMA impact notifications, capturing when the snooze was initiated and when it will automatically expire. It helps track user-specific snooze actions along with the provided reason for pausing notifications.
+
 | Column Name     | Data Type        | Description                                                                                 |
 |-----------------|------------------|---------------------------------------------------------------------------------------------|
 | id              | int              | Unique identifier for each snooze record.                                                   |
@@ -111,6 +117,41 @@ The Prompt History Title table stores the title assigned to each user conversati
 | snoozer_start   | datetime         | Timestamp indicating when the user clicked the snooze button.                               |
 | snooze_end      | datetime         | Automatically calculated end time — 7 days after the snooze start.                          |
 | reason          | nvarchar(500)    | User-provided reason for initiating the snooze.   
+
+## Impact Tracker
+
+The Impact Tracker table captures and measures the business value generated from user activities, including cost savings, time savings, and overall impact. It maintains detailed records of tasks, audiences, approvals, and impact metrics to support reporting and leadership insights.
+
+| Column Name                 | Data Type | Description |
+|-----------------------------|-----------|-------------|
+| id                          | int       | Unique Id for each impact record. |
+| impact_group_id             | nvarchar  | Identifier linking the record to a specific impact group or category. |
+| user_email                  | nvarchar  | Email address of the user submitting the Impact. |
+| tasks                       | nvarchar  | Task selected by user (Create/Optimize) |
+| task_type                   | nvarchar  | Task Type selected by user (Headline/Tagline/Messaging..) |
+| audience_selected           | nvarchar  | Audience selected for the audience |
+| task_date                   | date      | Date on which the task was completed. |
+| impact_updated_on           | date      | Date when the impact details were last updated. |
+| business_impact             | nvarchar  | Business Impact submitted by the user |
+| cost_avoidance              | nvarchar  | Cost savings or cost avoidance achieved through the task. |
+| time_saving                 | nvarchar  | Estimated time saved with AMA |
+| marketing_leadership_email  | nvarchar  | Email ID of the approving or reviewing marketing leader. |
+| marketing_leadership_name   | nvarchar  | Name of the marketing leader associated with the impact review. |
+
+
+## AMA Leadership List
+
+The AMALeadershipList table stores the list of leaders associated with the AMA , including their department and contact details.
+
+| Column Name   | Data Type | Description |
+|----------------|-----------|-------------|
+| leader_name    | varchar   | Name of the leader in the AMA leadership directory. |
+| leader_email   | varchar   | Official email address of the leader. |
+| leader_dept    | varchar   | Department or functional unit the leader belongs to. |
+| updated_by     | varchar   | User who last updated the leader's information. |
+| updated_on     | datetime  | Timestamp indicating when the record was last updated. |
+| active         | bit       | Indicates whether the leader is currently active (1) or inactive (0). |
+
 
 ## GAI Responses 
 
@@ -154,39 +195,3 @@ The GAI Responses table acts as the centralized repository for all conversationa
 | llm_logs                  | nvarchar    | Detailed logs from the LLM execution flow. |
 | response_comparison       | nvarchar    | Comparison text for multi audience |
 | similarities_differences  | nvarchar    | similarities and differences in responsesfor multi audience |
-
-## Impact Tracker
-
-The Impact Tracker table captures and measures the business value generated from user activities, including cost savings, time savings, and overall impact. It maintains detailed records of tasks, audiences, approvals, and impact metrics to support reporting and leadership insights.
-
-| Column Name                 | Data Type | Description |
-|-----------------------------|-----------|-------------|
-| id                          | int       | Unique Id for each impact record. |
-| impact_group_id             | nvarchar  | Identifier linking the record to a specific impact group or category. |
-| user_email                  | nvarchar  | Email address of the user submitting the Impact. |
-| tasks                       | nvarchar  | Task selected by user (Create/Optimize) |
-| task_type                   | nvarchar  | Task Type selected by user (Headline/Tagline/Messaging..) |
-| audience_selected           | nvarchar  | Audience selected for the audience |
-| task_date                   | date      | Date on which the task was completed. |
-| impact_updated_on           | date      | Date when the impact details were last updated. |
-| business_impact             | nvarchar  | Business Impact submitted by the user |
-| cost_avoidance              | nvarchar  | Cost savings or cost avoidance achieved through the task. |
-| time_saving                 | nvarchar  | Estimated time saved with AMA |
-| marketing_leadership_email  | nvarchar  | Email ID of the approving or reviewing marketing leader. |
-| marketing_leadership_name   | nvarchar  | Name of the marketing leader associated with the impact review. |
-
-
-## AMA Leadership List
-
-The AMALeadershipList table stores the list of leaders associated with the AMA , including their department and contact details.
-
-| Column Name   | Data Type | Description |
-|----------------|-----------|-------------|
-| leader_name    | varchar   | Name of the leader in the AMA leadership directory. |
-| leader_email   | varchar   | Official email address of the leader. |
-| leader_dept    | varchar   | Department or functional unit the leader belongs to. |
-| updated_by     | varchar   | User who last updated the leader's information. |
-| updated_on     | datetime  | Timestamp indicating when the record was last updated. |
-| active         | bit       | Indicates whether the leader is currently active (1) or inactive (0). |
-
-
