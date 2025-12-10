@@ -175,5 +175,18 @@ The Impact Tracker table captures and measures the business value generated from
 | marketing_leadership_email  | nvarchar  | Email ID of the approving or reviewing marketing leader. |
 | marketing_leadership_name   | nvarchar  | Name of the marketing leader associated with the impact review. |
 
-                                          |
+
+## AMA Leadership List
+
+The AMALeadershipList table stores the list of leaders associated with the AMA , including their department and contact details.
+
+| Column Name   | Data Type | Description |
+|----------------|-----------|-------------|
+| leader_name    | varchar   | Name of the leader in the AMA leadership directory. |
+| leader_email   | varchar   | Official email address of the leader. |
+| leader_dept    | varchar   | Department or functional unit the leader belongs to. |
+| updated_by     | varchar   | User who last updated the leader's information. |
+| updated_on     | datetime  | Timestamp indicating when the record was last updated. |
+| active         | bit       | Indicates whether the leader is currently active (1) or inactive (0). |
+
 
