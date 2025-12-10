@@ -1,34 +1,32 @@
-- [fetch_all_prompts](#fetch_all_prompts)
-- [get_audience_details](#get_audience_details)
-- [prompthistory](#prompthistory)
-- [overall_feedback_sql](#overall_feedback_sql)
-- [update_feedback_sql](#update_feedback_sql)
-- [MyTask](#mytask)
-- [share_session_id_mapping](#share_session_id_mapping)
-- [share_session_history](#share_session_history)
-- [promptflow](#promptflow)
-- [generate_followup_endpoint](#generate_followup_endpoint)
-- [health_check_critical](#health_check_critical)
-- [impacttracker_tasks](#impacttracker_tasks)
-- [impacttracker_leaders](#impacttracker_leaders)
-- [impacttracker_update](#impacttracker_update)
----
-- [blog](#blog)
-- [blogcontenthistory](#blogcontenthistory)
-- [blogPreviewFiles](#blogpreviewfiles)
-- [upload_images](#upload_images)
-- [process_images](#process_images)
-- [imageMyFiles](#imagemyfiles)
-- [imagePreviewFiles](#imagepreviewfiles)
+1. [fetch_all_prompts](#fetch_all_prompts)
+2. [get_audience_details](#get_audience_details)
+1. [prompthistory](#prompthistory)
+1. [overall_feedback_sql](#overall_feedback_sql)
+1. [update_feedback_sql](#update_feedback_sql)
+1. [MyTask](#mytask)
+1. [share_session_id_mapping](#share_session_id_mapping)
+1. [share_session_history](#share_session_history)
+1. [promptflow](#promptflow)
+1. [generate_followup_endpoint](#generate_followup_endpoint)
+1. [health_check_critical](#health_check_critical)
+1. [impacttracker_tasks](#impacttracker_tasks)
+1. [impacttracker_leaders](#impacttracker_leaders)
+1. [impacttracker_update](#impacttracker_update)
+<!-- This is a comment 
+1. [blog](#blog)
+1. [blogcontenthistory](#blogcontenthistory)
+1. [blogPreviewFiles](#blogpreviewfiles)
+1. [upload_images](#upload_images)
+1. [process_images](#process_images)
+1. [imageMyFiles](#imagemyfiles)
+1. [imagePreviewFiles](#imagepreviewfiles)
+-->
 ---
 
-
-## fetch_all_prompts
+1. ## fetch_all_prompts
 
 ### Overview
 Retrieves and groups available prompt tiles from the database with role-based access control. Returns prompts organized by tile name, with certain prompts restricted to authorized users only.
-
----
 
 ### Args
 
@@ -36,7 +34,6 @@ Retrieves and groups available prompt tiles from the database with role-based ac
 |-----------|------|----------|-------------|
 | `user_email` | `string` | Yes | User's email address used for access control filtering. Determines visibility of restricted prompts. |
 
----
 
 ### Request
 
@@ -51,7 +48,6 @@ Retrieves and groups available prompt tiles from the database with role-based ac
 
 **Body:** None
 
----
 
 ### Response
 
@@ -88,69 +84,34 @@ Retrieves and groups available prompt tiles from the database with role-based ac
         }
 ```
 ---
-
-## get_audience_details
+2. ## get_audience_details
 
   
-
 ### Overview
 
 Retrieves and groups audience/persona data with hierarchical organization and role-based access control. Returns audiences organized by type with nested sub-audiences, filtering "Policy Insiders" based on user authorization.
 
-  
-
----
-
-  
-
 ### Args
-
   
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `user_email` | `string` | Yes | User's email address for access control and Policy Insiders filtering. |
-
-  
-
----
-
-  
+ 
 
 ### Request Body
-
-  
-
+ 
 **Method:** `GET`
-
-  
 
 **URL:** `/api/get_audience_details?user_email=<user_email>`
 
-  
-
 **Body:** None
 
-  
-
----
-
-  
-
 ### Response Body
-
-  
-
 **HTTP 200 - Success**
 
-  
-
 **Content-Type:** `application/json`
-
-  
-
 ```json
-
 [
     {
         "id": "string",
@@ -223,7 +184,7 @@ Example:
 
   
 
-## prompthistory
+3. ## prompthistory
 
 ### Overview
 
@@ -325,7 +286,7 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 ```
 
 
-## overall_feedback_sql
+4. ## overall_feedback_sql
 
 ### Overview
 Stores user session feedback and ratings in the database. Captures user satisfaction data including textual feedback and numeric ratings for analytics and improvement purposes.
@@ -413,12 +374,12 @@ Stores user session feedback and ratings in the database. Captures user satisfac
 ```
 
 
-## update_feedback_sql
+5. ## update_feedback_sql
 
 ### Overview
 Updates like/dislike feedback for AI responses with toggle functionality and multi-audience support. Supports single audience, multi-audience (single key), and combined audience feedback scenarios.
 
----
+
 
 ### Args
 
@@ -429,7 +390,6 @@ Updates like/dislike feedback for AI responses with toggle functionality and mul
 | `feedback` | `string` | Yes | Feedback value - "like" or "dislike". Toggling the same value clears the feedback. |
 | `audience_row_key` | `string` | No | Audience identifier for multi-audience responses. Required for multi-audience scenarios. |
 
----
 
 ### Request Body
 
@@ -437,11 +397,6 @@ Updates like/dislike feedback for AI responses with toggle functionality and mul
 
 **URL:** `/api/FeedbackUpdate`
 
-**Headers:**
-| Header | Required | Description |
-|--------|----------|-------------|
-| `x-functions-key` | Yes | Azure Function authentication key |
-| `Content-Type` | Yes | `application/json` |
 
 **Body:**
 ```json
@@ -455,7 +410,6 @@ Updates like/dislike feedback for AI responses with toggle functionality and mul
 }
 ```
 
----
 
 ### Response Body
 
@@ -510,7 +464,7 @@ Successfully updated feedback for RowKey=response_001, ChatSessionID=session_123
 
 ---
 
-## MyTask
+6. ## MyTask
 
 ### Overview
 Retrieves a list of user's chat session tasks with titles and audience information. Returns all chat sessions for a user sorted by most recent first, with combined title and audience information.
@@ -522,7 +476,7 @@ Retrieves a list of user's chat session tasks with titles and audience informati
 |-----------|------|----------|-------------|
 | `user_email` | `string` | Yes | User's email address to filter tasks. |
 
----
+
 
 ### Request Body
 
@@ -548,7 +502,7 @@ Retrieves a list of user's chat session tasks with titles and audience informati
 ]
 ```
 
----
+
 
 ### Exception
 
@@ -579,7 +533,7 @@ Retrieves a list of user's chat session tasks with titles and audience informati
 
 ---
 
-## share_session_id_mapping
+7. ## share_session_id_mapping
 
 ### Overview
 Creates a mapping between share session ID and chat session for enabling conversation sharing. Allows users to share their chat conversations with others by creating a shareable link that maps to the original session.
@@ -594,7 +548,7 @@ Creates a mapping between share session ID and chat session for enabling convers
 | `row_key` | `string` | Yes | Row key up to which conversation should be shared. |
 | `audience_row_key` | `string` | No | Audience identifier for multi-audience responses. |
 
----
+
 
 ### Request Body
 
@@ -615,7 +569,7 @@ Creates a mapping between share session ID and chat session for enabling convers
 }
 ```
 
----
+
 
 ### Response Body
 
@@ -630,7 +584,6 @@ Creates a mapping between share session ID and chat session for enabling convers
 }
 ```
 
----
 
 ### Exception
 
@@ -662,14 +615,13 @@ Creates a mapping between share session ID and chat session for enabling convers
     "message": "Share session ID share_abc123 mapped to chat session ID session_12345 for user john.doe@microsoft.com."
 }
 ```
+---
 
-
-## share_session_history
+8. ## share_session_history
 
 ### Overview
 Retrieves shared conversation history for a given share session ID. Returns the conversation messages that were shared via the share_session_id_mapping endpoint, allowing recipients to view shared chat sessions.
 
----
 
 ### Args
 
@@ -677,7 +629,6 @@ Retrieves shared conversation history for a given share session ID. Returns the 
 |-----------|------|----------|-------------|
 | `share_session_id` | `string` | Yes | The unique share session identifier. |
 
----
 
 ### Request Body
 
@@ -715,7 +666,7 @@ Retrieves shared conversation history for a given share session ID. Returns the 
 | 404 | Not Found | No audience_row_key found for the specified share_session_id |
 | 500 | Internal Server Error | Database query failure or unexpected exception |
 
----
+
 
 ### Example
 
@@ -748,12 +699,11 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/share_session_history?
 ```
 ---
 
-## promptflow
+9. ## promptflow
 
 ### Overview
 Main AI processing endpoint that handles user queries and generates audience-specific responses. Uses Azure OpenAI to generate tailored content based on the selected audience, task type, and conversation context.
 
----
 
 ### Args
 
@@ -768,7 +718,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 | `conversation` | `string` | No | Previous conversation context for multi-turn conversations. |
 | `prompt_version` | `int` | No | Version of prompt template to use (default: 1). |
 
----
 
 ### Request Body
 
@@ -792,7 +741,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 }
 ```
 
----
 
 ### Response Body
 
@@ -813,7 +761,6 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 }
 ```
 
----
 
 ### Exception
 
@@ -872,7 +819,7 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 ```
 ---
 
-## 10. generate_followup_endpoint
+10. ## generate_followup_endpoint
 
 ### Overview
 
@@ -990,7 +937,7 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 
 ---
 
-## 11. health_check_critical
+11. ## health_check_critical
 
 ### Overview
 
@@ -1005,7 +952,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
     Returns comprehensive status report and sends email to configured recipients.
 
 
----
 
 ### Args
 
@@ -1013,7 +959,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 |-----------|------|----------|-------------|
 | None | - | - | This endpoint requires no parameters |
 
----
 
 ### Request Body
 
@@ -1025,7 +970,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 
 **Body:** None
 
----
 
 ### Response Body
 
@@ -1092,8 +1036,6 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 }
 ```
 
----
-
 ### Exception
 
 | HTTP Status | Error Type | Description |
@@ -1147,7 +1089,7 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/health/critical_functi
 
 ---
 
-## 12. impacttracker_tasks
+12. ## impacttracker_tasks
 
 ### Overview
 
@@ -1235,7 +1177,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 }
 ```
 
----
+
 
 ### Example
 
@@ -1273,7 +1215,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 }
 ```
 
----
+
 
 ## 13. impacttracker_leaders
 
@@ -1281,7 +1223,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 
 Retrieves the list of leadership contacts for impact tracker submissions. Returns all available leaders that users can select when submitting their impact reports.
 
----
+
 
 ### Args
 
@@ -1289,7 +1231,7 @@ Retrieves the list of leadership contacts for impact tracker submissions. Return
 |-----------|------|----------|-------------|
 | None | - | - | This endpoint requires no parameters |
 
----
+
 
 ### Request Body
 
@@ -1309,7 +1251,7 @@ or
 }
 ```
 
----
+
 
 ### Response Body
 
@@ -1332,8 +1274,6 @@ or
     "message": "Leadership list for Impact tracker retrieved successfully"
 }
 ```
-
----
 
 ### Exception
 
@@ -1371,9 +1311,8 @@ or
     "message": "Leadership list for Impact tracker retrieved successfully"
 }
 ```
----
 
-## 14. impacttracker_update
+14. ##  impacttracker_update
 
 ### Overview
 

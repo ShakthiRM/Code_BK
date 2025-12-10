@@ -27,6 +27,29 @@ from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_fi
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
+"""
+Chat Utilities Module
+======================
+This module provides comprehensive utilities for RAG-based chat operations and multi-audience messaging.
+
+Key functionalities:
+- RAG (Retrieval Augmented Generation) query execution with retry logic
+- Multi-audience parallel query processing
+- Follow-up question generation
+- Similarities/differences analysis between audience responses
+- Brand guidelines application to responses
+- Conversation history management
+- Response formatting (Markdown to HTML)
+- Unified message generation for multi-audience requests
+
+Dependencies:
+- Azure OpenAI for LLM and embeddings
+- LlamaIndex for vector store and RAG pipeline
+- Azure AI Search for vector similarity search
+- Jinja2 for prompt templating
+- Pydantic for structured output validation
+"""
+
 credential = DefaultAzureCredential(require_envvar=True)
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
 
@@ -63,7 +86,18 @@ def update_followups(followup_questions, is_multi_audience):
 
 # Pydantic models for structured output
 class SimilaritiesDifferencesResponse(BaseModel):
-    """Structured response for similarities and differences analysis between two audience responses."""
+    """
+    Pydantic model for structured LLM output in multi-audience comparison analysis.
+
+    Used with Azure OpenAI's structured output feature to parse comparison
+    results into validated fields. Ensures consistent JSON schema for
+    similarities/differences extraction between two audience responses.
+
+    Attributes:
+        similarities: List of up to 5 key similarities between responses.
+        differences: List of up to 5 key differences between responses.
+        combined_summary: HTML table comparing results side-by-side.
+    """
     
     similarities: List[str] = Field(
         description="List of key similarities between the two audience responses (max 5 items)",
@@ -175,7 +209,16 @@ ERROR_CODE_MAP = {
 
 def generate_prompt_title_llm(query: str, response_text: str, model_selected: str, audience_row_key: str):
     """
-    Generates a short (max 5 words) title for the conversation using your LLM wrapper.
+    Generate a short conversation title using LLM.
+
+    Args:
+        query (str): User query text.
+        response_text (str): Assistant response text.
+        model_selected (str): Selected model name (unused, kept for compatibility).
+        audience_row_key (str): Audience row key (unused, kept for compatibility).
+
+    Returns:
+        str: Generated title (max 5 words) or "Untitled" on failure.
     """
     # Use existing function to get LLM instance
     llm, _ = get_llm_chat_instance(maxTokens=100)
@@ -526,7 +569,16 @@ def apply_comparison_table_classes(html: str) -> str:
 
 
 def _inject_class(tag: str, class_name: str) -> str:
-    """Inject clean CSS class and remove all inline styles and existing classes from tag."""
+    """
+    Inject a CSS class into an HTML tag, removing existing styles and classes.
+
+    Args:
+        tag (str): HTML tag string to modify.
+        class_name (str): CSS class name to inject.
+
+    Returns:
+        str: Modified tag with clean CSS class applied.
+    """
     if not tag or not isinstance(tag, str):
         return tag
     
@@ -642,12 +694,6 @@ def get_persona_details(persona_row_key):
         raise ValueError(f"Persona with RowKey {persona_row_key} not found.")
 
 
-# def get_backend_summary(curr_persona_entity):
-#     backend_summary = getIfExists(curr_persona_entity, 'BackendSummary', None)
-
-#     if backend_summary:
-#         return f"\n## Backend Summary:\n{backend_summary}"
-#     return ""
 
 def get_backend_summary(curr_persona_entity):
     """

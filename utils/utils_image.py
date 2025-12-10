@@ -69,6 +69,27 @@ def get_curr_time():
 
 # ---------- Update SQL table ----------
 def update_sql_table_image(partition_key, image_id, status, account_url, container_name, user_email, file_name, file_type, file_content,file_link, error_message=None):
+    """
+    Insert or update an image record in the SQL ImageContent table.
+
+    Uses MERGE (upsert) to either update existing record or insert new one.
+
+    Args:
+        partition_key (str): Partition key for the record.
+        image_id (str): Unique identifier for the image.
+        status (str): Current processing status.
+        account_url (str): Azure storage account URL.
+        container_name (str): Blob container name.
+        user_email (str): Email of the user who uploaded the image.
+        file_name (str): Name of the uploaded file.
+        file_type (str): Type/extension of the file.
+        file_content (str): Content or description of the file.
+        file_link (str): Link to the file in blob storage.
+        error_message (str, optional): Error message if processing failed.
+
+    Returns:
+        None
+    """
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -239,40 +260,6 @@ def update_table_status_image(partition_key, image_id, status, **kwargs):
 #------------------------------------------------------------------------
 
 
-
-
-
-# def json_to_free_text(data, indent=0):
-#     if isinstance(data, str):
-#         try:
-#             data = json.loads(data)
-#         except json.JSONDecodeError:
-#             return data  # Return raw string if not valid JSON
-
-#     text_lines = []
-#     if isinstance(data, dict):
-#         for key, value in data.items():
-#             if isinstance(value, (dict, list)):
-#                 text_lines.append(" " * indent + f"{key.capitalize()}:")
-#                 text_lines.append(json_to_free_text(value, indent + 4))
-#             else:
-#                 text_lines.append(" " * indent + f"{key.capitalize()}: {value}")
-
-#     elif isinstance(data, list):
-#         for i, item in enumerate(data, start=1):
-#             if isinstance(item, dict):
-#                 flat_parts = [f"{k.capitalize()}: {v}" for k, v in item.items()]
-#                 text_lines.append(" " * indent + f"- " + ", ".join(flat_parts))
-#             elif isinstance(item, list):
-#                 text_lines.append(json_to_free_text(item, indent))
-#             else:
-#                 text_lines.append(" " * indent + f"- {item}")
-
-#     else:
-#         text_lines.append(" " * indent + str(data))
-
-#     return "\n".join(text_lines)
-
 def json_to_structured_text(data: bytes) -> str:
     """
     Convert JSON image analysis data to human-readable structured text.
@@ -434,8 +421,6 @@ def analyze_image(data_url: str, extension: str, folder_name: str):
         - For sub_heading and cta_buttons, if multiple entries exist, return them as a list.
         """
         )
-
-
 
         response = client.chat.completions.create(
             model=AZURE_OPENAI_DEPLOYMENT,

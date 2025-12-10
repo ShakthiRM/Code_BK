@@ -17,6 +17,24 @@ from azure.ai.documentintelligence.models import DocumentContentFormat
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 from utils.utils_image import json_to_structured_text
 
+"""
+Blob Storage Utilities Module
+==============================
+This module provides utilities for Azure Blob Storage operations and document processing.
+
+Key functionalities:
+- Blob download and upload operations
+- Document processing (PDF, DOCX, CSV, TXT, MD, HTML)
+- Azure Document Intelligence integration for text extraction
+- SQL database operations for blog content tracking
+- Chat response storage and retrieval
+
+Dependencies:
+- Azure Blob Storage SDK for blob operations
+- Azure Document Intelligence for document parsing
+- Azure SQL Database for metadata storage
+- Pandas/NumPy for data processing
+"""
 
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
@@ -40,6 +58,12 @@ BlogContent= os.getenv("BlogContent", "BlogContent")
 #     return entities
 
 def get_curr_time():
+    """
+    Get the current UTC timestamp.
+
+    Returns:
+        datetime: Current datetime object in UTC timezone.
+    """
     return datetime.now(timezone.utc)
 
 # ---------- Update SQL table ----------
@@ -193,19 +217,6 @@ def upload_to_blob_storage(raw_reply, formatted_reply, chat_key):
     except Exception as e:
         logging.error(f"Error uploading to blob storage: {str(e)}")
         return False
-
-# def save_to_file(data, folder_name, file_name, file_format="json"):
-#     """Save data to JSON file"""
-#     try:
-#         if file_format == "json":
-#             data_output = bytes(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-#         elif file_format == "jpg":
-#             data_output = data
-#         upload_blob_data(blob_service_client=blob_service_client, container_name="ama-blog-content", blob_name=f"{folder_name}/{file_name}.{file_format}", data=data_output)
-#         return True
-#     except Exception as e:
-#         logging.exception(f"Blob upload failed! - {folder_name}/{file_name} - {str(e)}")
-#         return False
     
     
 def save_to_file(data, folder_name, file_name, file_format="json"):
@@ -244,9 +255,20 @@ def save_to_file(data, folder_name, file_name, file_format="json"):
 
 
 def update_table_status(partition_key, blog_id, status, **kwargs):
-    f"""
-    Updates or inserts a record in the Azure SQL {BlogContent} table.
-    Equivalent to the old Azure Table Storage upsert.
+    """
+    Update or insert a blog status record in the SQL BlogContent table.
+
+    Uses MERGE (upsert) to either update existing record or insert new one.
+    Dynamically handles additional columns passed via kwargs.
+
+    Args:
+        partition_key (str): Partition key for the record.
+        blog_id (str): Unique identifier for the blog.
+        status (str): Current processing status (e.g., 'Processing', 'Completed', 'Failed').
+        **kwargs: Additional columns to update/insert dynamically.
+
+    Returns:
+        bool: True if upsert succeeded, False otherwise.
     """
     try:
         conn = get_sql_connection()
@@ -443,31 +465,7 @@ def blog_status_update( file_type, file_name, blog_id, partition_key):
 
     return results
 
-# def get_blog_storage_details_from_sql(blog_id):
-#     try:
-#         conn = get_sql_connection()
-#         cursor = conn.cursor()
 
-#         # Assuming your table has these columns: AccountURL, FolderName, FileName
-#         cursor.execute(
-#             "SELECT AccountUrl FROM BlogContent WHERE BlogID = ?",
-#             (blog_id,)
-#         )
-#         row = cursor.fetchone()
-#         conn.close()
-
-#         if row:
-#             container_name="ama-blog-content"
-#             account_url = row[0].strip() if row[0] else None
-#             file_name ="final_context.json"
-
-#             return container_name, file_name
-
-#         return None, None, None
-
-#     except Exception as e:
-#         logging.error(f"Error fetching blog storage details from SQL: {str(e)}")
-#         return None, None, None
 
 def download_blob(blob_service_client: BlobServiceClient, container_name, file_name):
     """

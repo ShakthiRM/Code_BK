@@ -447,4 +447,4 @@ def retrieve_response_synthesizer(idx, qa_prompt, output_cls=None):
 
     response_synthesizers_all  = [response_synthesizer_customTextqaRefine_compact, response_synthesizer_customTextqa_compact]
 
-    return response_synthesizers_all[idx]
+    return response_synthesizers_all[idx]   
