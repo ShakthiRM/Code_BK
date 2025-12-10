@@ -135,7 +135,7 @@ This staging table mirrors the schema of **Share Chat Session Mapping**
 > Schema: Same as `Share Chat Session Mapping`
 ---
 
-# AMA Impact Form Snooze
+# prod.AMAImpactFormSnooze
 
 This table logs every instance when a user snoozes AMA impact notifications, capturing when the snooze was initiated and when it will automatically expire. It helps track user-specific snooze actions along with their provided reason.
 
@@ -147,14 +147,14 @@ This table logs every instance when a user snoozes AMA impact notifications, cap
 | snooze_end | datetime | Automatically calculated end time — 7 days after snooze start. |
 | reason | nvarchar(500) | User-provided reason for initiating the snooze. |
 
-#AMAImpactFormSnooze_Staging
+#staging.AMAImpactFormSnooze
 
 This staging table mirrors the schema of **AMA Impact Form Snooze** 
 
 > Schema: Same as `AMA Impact Form Snooze`
 ---
 
-# Impact Tracker
+# prod.AMAImpact Tracker
 
 The Impact Tracker table captures and measures the business value generated from user activities, including cost savings, time savings, and overall impact. It maintains detailed records of tasks, audiences, approvals, and impact metrics to support reporting and leadership insights.
 
@@ -174,14 +174,14 @@ The Impact Tracker table captures and measures the business value generated from
 | marketing_leadership_email | nvarchar | Email of the reviewing marketing leader. |
 | marketing_leadership_name | nvarchar | Name of the marketing leader associated. |
 
-#ImpactTracker_Staging
+#staging.AMAImpactTracker
 
 This staging table mirrors the schema of **Impact Tracker** 
 
 > Schema: Same as `Impact Tracker`
 ---
 
-# AMA Leadership List
+# prod.AMALeadershipList
 
 The AMALeadershipList table stores the list of leaders associated with AMA, including their department and contact details.
 
@@ -194,7 +194,7 @@ The AMALeadershipList table stores the list of leaders associated with AMA, incl
 | updated_on | datetime | Timestamp of last update. |
 | active | bit | Indicates if the leader is active (1) or inactive (0). |
 
-#AMALeadershipList_Staging
+#staging.AMALeadershipList
 
 This staging table mirrors the schema of **AMA Leadership List** 
 
