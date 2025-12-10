@@ -154,5 +154,26 @@ The GAI Responses table acts as the centralized repository for all conversationa
 | llm_logs                  | nvarchar    | Detailed logs from the LLM execution flow. |
 | response_comparison       | nvarchar    | Comparison text for multi audience |
 | similarities_differences  | nvarchar    | similarities and differences in responsesfor multi audience |
+
+## Impact Tracker
+
+The Impact Tracker table captures and measures the business value generated from user activities, including cost savings, time savings, and overall impact. It maintains detailed records of tasks, audiences, approvals, and impact metrics to support reporting and leadership insights.
+
+| Column Name                 | Data Type | Description |
+|-----------------------------|-----------|-------------|
+| id                          | int       | Unique Id for each impact record. |
+| impact_group_id             | nvarchar  | Identifier linking the record to a specific impact group or category. |
+| user_email                  | nvarchar  | Email address of the user submitting the Impact. |
+| tasks                       | nvarchar  | Task selected by user (Create/Optimize) |
+| task_type                   | nvarchar  | Task Type selected by user (Headline/Tagline/Messaging..) |
+| audience_selected           | nvarchar  | Audience selected for the audience |
+| task_date                   | date      | Date on which the task was completed. |
+| impact_updated_on           | date      | Date when the impact details were last updated. |
+| business_impact             | nvarchar  | Business Impact submitted by the user |
+| cost_avoidance              | nvarchar  | Cost savings or cost avoidance achieved through the task. |
+| time_saving                 | nvarchar  | Estimated time saved with AMA |
+| marketing_leadership_email  | nvarchar  | Email ID of the approving or reviewing marketing leader. |
+| marketing_leadership_name   | nvarchar  | Name of the marketing leader associated with the impact review. |
+
                                           |
 
