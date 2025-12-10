@@ -76,377 +76,119 @@ Depending on what the user needs, Promptflow follows one of three different path
 
 ---
 
-## 🚀 COMMON INITIAL STEPS (All Paths Start Here)
+## 🚀 INITIAL SETUP (All Paths Start Here)
 
-These steps happen regardless of which path the request follows:
+Every request goes through these 6 setup steps before choosing a path:
 
-### Step 1: Request Arrives
+| Step | What Happens | Key Function |
+|------|-------------|--------------|
+| **1. Validate** | Check all required info is provided | `extract_and_validate_parameters()` |
+| **2. Prepare** | Enhance query with instructions | `prepare_query()` |
+| **3. Load History** | Get previous conversation messages | `build_chat_history()` |
+| **4. Format History** | Clean up conversation to fit AI limits | `format_conversation()` |
+| **5. Save Status** | Record request in database (status: WIP) | `insert_initial_response()` |
+| **6. Route Decision** | Decide which PATH based on audience count | Check audience count + unified flag |
 
-User submits query via API with their selection with all parameters
-
-**Function Used:** `extract_and_validate_parameters(req)`
-
-Validates all parameters
-
-**❌ If fails:** Return error 400 - "Missing required field"
-
-### Step 2: Prepare the Query
-
-Clean up and enhance the user's question by adding instructions
-
-**Function Used:** `prepare_query(query, task_type, params)`
-
-### Step 3: Load Previous Conversation
-
-Get previous messages in this conversation thread
-
-**Function Used:** `build_chat_history(chat_session_id, user_email, task_type, ...)`
-
-### Step 4: Format Conversation History
-
-Clean up and trim conversation to fit AI limits
-
-**Function Used:** `format_conversation(history=chat_history)`
-
-**Note:** Long conversations are trimmed to stay within AI token limits
-
-### Step 5: Save Request to Database
-
-Record the parameters in the database with status WIP
-
-**Function Used:** `insert_initial_response(task_type, params, trimmed_conversation)`
-
-**Stored Information:**
-- User email
-- Query text
-- Audiences selected
-- Request timestamp
-- Current status
-
-### Step 6: Decide Which Path to Follow
-
-System checks how many audiences are selected
-
-**Function Used:** `is_multi_audience_request(params)`
-
-**Decision Logic:**
-- 1 audience selected? → **PATH A: Single Audience**
-- 2 audiences selected? → Check if unified flag is set
-  - Unified flag = YES → **PATH C: Unified Message**
-  - Unified flag = NO → **PATH B: Multi-Audience**
+✅ **If validation fails** → Return error 400 and stop
 
 ---
 
-## 🎯 PATH A: SINGLE AUDIENCE RESPONSE
+## 🎯 PATH A: Single Audience Response
 
-**Scenario:** User selected 1 audience and wants response tailored to that audience
+**Input:** User selects 1 audience  
+**Output:** Create 1 tailored response + 3 follow-up questions  
 
-**Output:** 1 formatted response + 3 follow-up questions
+### Process:
 
-### A1: Generate Response with AI
+| Step | Action | Key Function |
+|------|--------|--------------|
+| **A1** | Generate AI response for audience | `run_marketingMessagesRAGSimple()` |
+| **A2** | Format to HTML | `format_reply()` |
+| **A3** | Create 3 follow-up questions | `generate_followup_questions()` |
+| **A4** | Save to database (status: DONE) | `update_ama_response()` |
+| **A5** | Package response JSON | `_build_new_response_output()` |
+| **A6** | Send email notification | `send_email()` |
+| **A7** | Return to user | HTTP 200 + JSON |
 
-AI analyzes query and creates response for the selected audience
-
-**Function Used:** `run_marketingMessagesRAGSimple(audience_row_key, query, ...)`
-
-**Input Parameters:**
-- Audience row key (which audience?)
-- Query (what are they asking?)
-- Conversation history (context)
-- Number of iterations (usually 1)
-- Task type (blog, image, general?)
-
-**Internal Process:**
-
-**Functions Used:**
-- `get_persona_details(audience_row_key)`
-  - Retrieves audience details
-- `initialize_prompt_simplify(audience_name, conversation, ...)`
-  - Adds instructions for this audience
-  - Includes conversation context
-  - Adds brand guidelines
-- `_run_parallel_queries(index, metadata, query, ...)`
-  - Searches audience knowledge base for relevant information
-  - Retrieves top matching documents
-- `apply_brand_guidelines(response_text)`
-  - Refines response to match guidelines
-
-### A2: Format Response for Display
-
-Convert AI response to professional HTML format
-
-**Functions Used:** `format_reply(response_text)` → `replace_format_reply(formatted_text)`
-
-### A3: Generate Follow-Up Questions
-
-Create 3 suggested next questions for the user
-
-**Function Used:** `generate_followup_questions(query, audiences_list, formatted_responses, ...)`
-
-### A4: Update Database
-
-Save response and all details to database with status DONE
-
-**Functions Used:**
-- `update_ama_response(row_key, chat_session_id, user_email, results, status_flag=1)`
-- `upsert_prompt_title(chat_session_id, user_email, title)`
-
-### A5: Build Final Output
-
-Package everything for the API response
-
-**Function Used:** `_build_new_response_output(responses, followup_questions, row_key, chat_session_id, ...)`
-
-**Output Structure:**
-
+**Output for User:**
 ```json
 {
   "status": "success",
-  "responses": [
-    {
-      "audience": "Selected Audience Name",
-      "reply": "<p>HTML formatted response...</p>",
-      "reply_unformatted": "Plain text version",
-      "feedback": ""
-    }
-  ],
-  "followup_questions": [
-    {"title": "Question 1", "question": "What about...?"},
-    {"title": "Question 2", "question": "How would...?"},
-    {"title": "Question 3", "question": "Can we explore...?"}
-  ],
-  "generated_title": "Session Title",
-  "latency": 23.5,
-  "llm_logs": { "metrics": "and logs" }
+  "responses": [1 response],
+  "followup_questions": [3 questions],
+  "latency": "23.5 seconds"
 }
 ```
-
-**Also Added:** Responsible AI disclaimer for transparency
-
-### A6: Send Email Notification (Background)
-
-Email user confirming response is ready
-
-**Function Used:** `send_email(user_email, user_name, query, audience_names, ...)`
-
-**Email Includes:**
-- Original query
-- Which audience was used
-- Response summary
-
-### A7: Return to User
-
-HTTP 200 (Success)
 
 ---
 
-## 🎯 PATH B: MULTI-AUDIENCE RESPONSE
+## 🎯 PATH B: Multi-Audience Response
 
-**Scenario:** User selected 2 audiences and wants responses for both + comparison
+**Input:** User selects 2 audiences (no unified flag)  
+**Output:** Create 2 responses + comparison table + 3 follow-up questions  
 
-**Output:** 2 responses + comparison table + 3 follow-up questions
+### Process:
 
-### B1: Generate Responses for Both Audiences (PARALLEL)
+| Step | Action | Key Function |
+|------|--------|--------------|
+| **B1** | Generate responses for BOTH audiences at same time | `run_multi_audience_queries()` |
+| **B2** | Format both to HTML | `format_multi_audience_responses()` |
+| **B3** | Create comparison table (similarities & differences) | `generate_similarities_differences()` |
+| **B4** | Create 3 follow-up questions | `generate_followup_questions()` |
+| **B5** | Save to database (status: DONE) | `update_ama_response()` |
+| **B6** | Package response JSON | `_build_new_response_output()` |
+| **B7** | Send email notification | `send_email()` |
+| **B8** | Return to user | HTTP 200 + JSON |
 
-AI creates 2 responses simultaneously - one for each audience
-
-**Function Used:** `run_multi_audience_queries(audiences_list, query, conversation, ...)`
-
-**Internal Process:** Same as PATH A for both audiences
-
-**Output:**
-- Response for Audience 1
-- Response for Audience 2
-
-### B2: Format Both Responses
-
-Convert both AI responses to professional HTML
-
-**Function Used:** `format_multi_audience_responses(processed_results, is_multi_audience=True)`
-
-**Actions:** Same as PATH A Step 2, but done for both responses
-
-### B3: Compare Responses
-
-Show similarities and differences between the 2 responses
-
-**Function Used:** `generate_similarities_differences(query, responses_list, audiences_list)`
-
-**Comparison Analysis:**
-- What's the same between responses?
-- What's different?
-- Which points are unique to each audience?
-- What insights can we draw?
-
-**Output:**
-- HTML comparison table showing side-by-side analysis
-- Similarities highlighted
-- Differences highlighted
-- Professional formatting with CSS classes
-
-**Why:** Helps business users understand different audience perspectives
-
-### B4: Generate Follow-Up Questions
-
-Create 3 follow-up questions for multi-audience context
-
-**Functions Used:**
-- `generate_followup_questions(query, audiences_list, formatted_responses, ...)`
-- `update_followups(followup_questions, is_multi_audience=True)`
-
-**Special for Multi-Audience:**
-- Follow-ups consider both audiences
-- Questions may prompt comparison exploration
-- Questions tailored to multi-audience insights
-
-### B5: Update Database with All Results
-
-Same as PATH A
-
-### B6: Build Final Output
-
-Package everything for API response
-
-**Function Used:** `_build_new_response_output(formatted_responses, followup_questions, ...)`
-
-**Output Structure:**
-
+**Output for User:**
 ```json
 {
   "status": "success",
-  "responses": [
-    {
-      "audience": "Audience 1 Name",
-      "reply": "<p>Audience 1 response...</p>",
-      "reply_unformatted": "Plain text"
-    },
-    {
-      "audience": "Audience 2 Name",
-      "reply": "<p>Audience 2 response...</p>",
-      "reply_unformatted": "Plain text"
-    }
-  ],
-  "similarities_differences": "<table>Comparison...</table>",
-  "followup_questions": [3, "questions"],
-  "generated_title": "Session Title",
-  "latency": 32.1,
-  "llm_logs": { "metrics": "..." }
+  "responses": [2 responses],
+  "similarities_differences": "<comparison table>",
+  "followup_questions": [3 questions],
+  "latency": "32.1 seconds"
 }
 ```
-
-### B7: Send Email Notification
-
-Same as PATH A but includes:
-- Both audiences
-- Both responses
-- Comparison, similarity and differences
-
-### B8: Return to User
-
-**Response:** HTTP 200 (Success)
-
-**Data:** JSON with 2 responses, comparison, follow-ups
 
 ---
 
-## 🎯 PATH C: UNIFIED MESSAGE
+## 🎯 PATH C: Unified Message
 
-**Scenario:** User wants 1 message that works for BOTH audiences (blend of perspectives)
+**Input:** User selects 2 audiences + unified flag  
+**Output:** Blend both audiences into 1 response + 3 follow-up questions  
 
-**Output:** 1 unified response + 3 follow-up questions
+### Process:
 
-**Example:**
-- Audience A (Developers): "Needs APIs and technical specs"
-- Audience B (Executives): "Needs ROI and strategic impact"
-- **Unified Message:** "Solution provides technical capabilities (Developers ✓) and strategic business value (Executives ✓)"
+| Step | Action | Key Function |
+|------|--------|--------------|
+| **C1** | Find previous multi-audience response | Search chat history |
+| **C2** | Extract both audience responses | Parse JSON responses |
+| **C3** | Get audience details (tone, brand guidelines) | `get_persona_details()` |
+| **C4** | Generate unified message (speaks to both) | `generate_unified_message()` |
+| **C5** | Format to HTML | `format_reply()` |
+| **C6** | Create 3 follow-up questions | `generate_followup_questions_unified()` |
+| **C7** | Save to database (status: DONE) | `update_ama_response()` |
+| **C8** | Package response JSON | `_build_new_response_output()` |
+| **C9** | Send email notification | `send_email()` |
+| **C10** | Return to user | HTTP 200 + JSON |
 
-### C1: Find Previous Response
+**Example Unified Message:**
+- Audience A needs: "APIs and technical specs"
+- Audience B needs: "ROI and business value"
+- **Output:** "Solution provides technical capabilities (for Developers) AND strategic business value (for Executives)"
 
-Search chat history for most recent multi-audience response
-
-**Decision:**
-- **Found?** → Continue to C2
-- **Not Found?** → ⚠️ Fallback to PATH B (Multi-Audience)
-
-### C2: Extract Both Audience Responses
-
-Pull out the individual responses for each audience
-
-**Process:**
-- Try to parse as JSON (responses stored as JSON)
-- Extract Audience 1 response
-- Extract Audience 2 response
-- If JSON parsing fails → use fallback approach
-
-**Output:** 2 individual audience responses as text
-
-### C3: Get Details for Both Audiences
-
-Retrieve tone, style, and brand guidelines for each audience
-
-**Functions Used:**
-- `get_persona_details(audience_1_key)`
-- `get_persona_details(audience_2_key)`
-
-### C4: Generate Unified Message
-
-AI creates ONE message that speaks to both audiences
-
-**Function Used:** `generate_unified_message(query, audience_1_key, audience_2_key, audience_1_response, audience_2_response, ...)`
-
-**Output:** Unified response text
-
-**Result:** Single message that satisfies both audiences
-
-### C5: Format Unified Response
-
-Convert to professional HTML
-
-**Functions Used:** `format_reply(unified_response)` → `replace_format_reply(formatted)`
-
-**Output:** Formatted HTML response
-
-### C6: Generate Follow-Up Questions
-
-Same as PATH A
-
-### C7: Update Database
-
-Same as PATH A
-
-### C8: Build Final Output
-
-Package for API response
-
-**Function Used:** `_build_new_response_output([unified_response], followup_questions, row_key, chat_session_id, similarities_differences="")`
-
-**Output Structure:**
-
+**Output for User:**
 ```json
 {
   "status": "success",
-  "responses": [
-    {
-      "audience": "Audience 1;Audience 2",
-      "reply": "<p>Unified message...</p>",
-      "reply_unformatted": "Plain text"
-    }
-  ],
-  "similarities_differences": "",
-  "followup_questions": [3, "questions"],
-  "generated_title": "Session Title",
-  "latency": 38.2,
-  "llm_logs": { "metrics": "..." }
+  "responses": [1 unified response for both audiences],
+  "followup_questions": [3 questions],
+  "latency": "38.2 seconds"
 }
 ```
 
-### C9: Send Email Notification
-
-Same as PATH A
-
-### C10: Return to User
-
-**Response:** HTTP 200 (Success)
+**⚠️ Fallback:** If no previous response found → switches to PATH B automatically
 
 ---
 
