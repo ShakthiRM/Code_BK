@@ -22,11 +22,39 @@ import os
 from azure.identity import DefaultAzureCredential
 credential = DefaultAzureCredential(require_envvar=True)
 
+"""
+Vector Store Utilities Module
+==============================
+This module provides utilities for Azure AI Search vector store operations.
+
+Key functionalities:
+- Azure AI Search client initialization (sync and async)
+- Custom vector store implementations with LlamaIndex
+- Metadata filtering and query customization
+- Response synthesis for RAG pipelines
+- Sparse, hybrid, and semantic hybrid search modes
+
+Dependencies:
+- Azure AI Search SDK for search operations
+- LlamaIndex for vector store abstractions
+- Azure Identity for authentication
+"""
+
 logger = logging.getLogger(__name__)
 
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 
 def get_table_entities(query, params=None):
+    """
+    Execute a SQL query and return results as list of dictionaries.
+
+    Args:
+        query (str): SQL query string to execute.
+        params (list, optional): Query parameters for parameterized queries.
+
+    Returns:
+        list: List of dictionaries with column names as keys.
+    """
     connection = get_sql_connection()
     cursor = connection.cursor()
     cursor.execute(query, params or [])
@@ -40,6 +68,21 @@ def get_table_entities(query, params=None):
     return results
 
 def get_metadata_filter_cols(index_name, isList=False):
+    """
+    Get metadata filter columns for an Azure AI Search index.
+
+    Retrieves column configuration from AISearchIndexColumns SQL table
+    and formats them for use in search queries.
+
+    Args:
+        index_name (str): Name of the AI Search index.
+        isList (bool, optional): If True, wrap each column in a list.
+            Defaults to False.
+
+    Returns:
+        dict: Mapping of column names to their formatted values.
+            Empty dict if index not found.
+    """
     query = "SELECT * FROM AISearchIndexColumns WHERE [index] = ?"  # Use [index] because it's a reserved word
     result = get_table_entities(query, [index_name])
 
@@ -60,6 +103,17 @@ def get_metadata_filter_cols(index_name, isList=False):
 
 ## Others - marketingMessageRetriever removed (duplicate in utils_chat.py)
 def getIfExists(doc, fieldName, notExistValue):
+    """
+    Safely retrieve a field value from a document with fallback.
+
+    Args:
+        doc (dict): Document/dictionary to retrieve value from.
+        fieldName (str): Name of the field to retrieve.
+        notExistValue: Default value to return if field doesn't exist or is None.
+
+    Returns:
+        The field value if exists and not None, otherwise notExistValue.
+    """
     try:
         value = doc.get(fieldName)
         if value is None:
@@ -72,16 +126,46 @@ def getIfExists(doc, fieldName, notExistValue):
 
 # Azure AI Search Configuration
 def _get_credential():
-    """Get Azure credential for AI Search"""
+    """
+    Get Azure credential for AI Search authentication.
+
+    Returns:
+        DefaultAzureCredential: Azure credential instance configured
+            to require environment variables.
+    """
     from azure.identity import DefaultAzureCredential
     return DefaultAzureCredential(require_envvar=True)
 
 def _get_ais_connection():
-    """Get AI Search connection configuration"""
+    """
+    Get Azure AI Search connection configuration.
+
+    Returns:
+        dict: Connection config with 'api_base' endpoint URL.
+    """
     return {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 
 ## Initialize AI Search
 class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
+    """
+    Custom Azure AI Search query result handler extending LlamaIndex base.
+
+    Provides customized search behavior with:
+    - Extended select fields including metadata citations and custom fields
+    - Query term limiting to prevent exceeding Azure Search clause limits
+    - Text-based search without vector embeddings (returns None for vectors)
+    - Legacy node conversion support for backward compatibility
+
+    Attributes:
+        Inherits from AzureQueryResultSearchBase with custom field mappings.
+
+    Methods:
+        _select_fields: Returns list of fields to retrieve from search.
+        _create_search_query: Returns the raw query string.
+        _create_query_vector: Returns None (text-only search).
+        _limit_search_terms: Limits query terms to stay under 3000 clause limit.
+        _create_query_result: Executes search and returns VectorStoreQueryResult.
+    """
     @property
     def _select_fields(self) -> List[str]:
         res = [
@@ -183,12 +267,38 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
             )
 
 class AzureQueryResultSearchSparseCustom(AzureQueryResultSearchBaseCustom):
+    """
+    Sparse search variant of the custom Azure query result handler.
+
+    Inherits all behavior from AzureQueryResultSearchBaseCustom.
+    Used for keyword-based sparse retrieval without vector similarity.
+    """
     pass
 
 class AzureQueryResultSearchDefaultCustom(AzureQueryResultSearchBaseCustom):
+    """
+    Default search variant of the custom Azure query result handler.
+
+    Inherits all behavior from AzureQueryResultSearchBaseCustom.
+    Used as the default search mode when no specific mode is specified.
+    """
     pass
 
 class AzureAISearchVectorStoreCustom(AzureAISearchVectorStore):
+    """
+    Custom Azure AI Search vector store extending LlamaIndex implementation.
+
+    Provides enhanced query capabilities with:
+    - Support for additional OData filters via 'pop_filter' kwarg
+    - Automatic filter combination (AND logic) when multiple filters exist
+    - Multiple search modes: DEFAULT, SPARSE, HYBRID, SEMANTIC_HYBRID
+    - Custom query result handlers for each search mode
+
+    Methods:
+        query: Execute a vector store query with optional OData filtering.
+            Supports pop_filter kwarg for additional filtering beyond
+            standard LlamaIndex MetadataFilters.
+    """
     def query(self, query: VectorStoreQuery, **kwargs: Any) -> VectorStoreQueryResult:
         odata_filter = None
 
@@ -231,6 +341,15 @@ class AzureAISearchVectorStoreCustom(AzureAISearchVectorStore):
         return azure_query_result_search.search()
 
 def get_ai_search_client(index_name):
+    """
+    Create a synchronous Azure AI Search client.
+
+    Args:
+        index_name (str): Name of the search index to connect to.
+
+    Returns:
+        SearchClient: Azure AI Search client for the specified index.
+    """
     AISConn = _get_ais_connection()
     credential = _get_credential()
     search_service_endpoint = AISConn['api_base']
@@ -245,6 +364,15 @@ def get_ai_search_client(index_name):
     return search_client
 
 def get_ai_search_client_async(index_name):
+    """
+    Create an asynchronous Azure AI Search client.
+
+    Args:
+        index_name (str): Name of the search index to connect to.
+
+    Returns:
+        SearchClientAsync: Async Azure AI Search client for the specified index.
+    """
     AISConn = _get_ais_connection()
     credential = _get_credential()
     search_service_endpoint = AISConn['api_base']
@@ -259,7 +387,21 @@ def get_ai_search_client_async(index_name):
     return search_client_async
 
 def get_ai_search_vector_store(index_name, metadata_fields, metadata_string):
+    """
+    Create a custom Azure AI Search vector store instance.
 
+    Initializes both sync and async search clients and configures
+    the vector store with proper field mappings for RAG operations.
+
+    Args:
+        index_name (str): Name of the AI Search index.
+        metadata_fields (dict): Mapping of metadata field names for filtering.
+        metadata_string (str): Field key for metadata string storage.
+
+    Returns:
+        AzureAISearchVectorStoreCustom: Configured vector store instance
+            with 1536-dimensional embeddings and custom field mappings.
+    """
     search_client = get_ai_search_client(index_name=index_name)
 
     search_client_async = get_ai_search_client_async(index_name=index_name)
@@ -284,7 +426,22 @@ def get_ai_search_vector_store(index_name, metadata_fields, metadata_string):
 ## Initialize Prompt
 ## Setup response synthesizer
 def retrieve_response_synthesizer(idx, qa_prompt, output_cls=None):
+    """
+    Get a LlamaIndex response synthesizer for RAG pipelines.
 
+    Creates response synthesizers with COMPACT mode for efficient
+    token usage in question-answering workflows.
+
+    Args:
+        idx (int): Index to select synthesizer variant:
+            - 0: Compact with text QA and refine templates
+            - 1: Compact with text QA template only
+        qa_prompt: Prompt template for question-answering.
+        output_cls (class, optional): Pydantic class for structured output.
+
+    Returns:
+        ResponseSynthesizer: Configured response synthesizer instance.
+    """
     response_synthesizer_customTextqaRefine_compact = get_response_synthesizer(text_qa_template=qa_prompt, refine_template=qa_prompt, response_mode=ResponseMode.COMPACT, output_cls = output_cls)
     response_synthesizer_customTextqa_compact = get_response_synthesizer(text_qa_template=qa_prompt, response_mode=ResponseMode.COMPACT, output_cls = output_cls)
 
