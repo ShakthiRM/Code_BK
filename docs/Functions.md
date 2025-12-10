@@ -872,7 +872,7 @@ Main AI processing endpoint that handles user queries and generates audience-spe
 ```
 ---
 
-## generate_followup_endpoint
+## 10. generate_followup_endpoint
 
 ### Overview
 
@@ -990,7 +990,7 @@ Generates follow-up questions for an existing AI response on-demand. This standa
 
 ---
 
-## health_check_critical
+## 11. health_check_critical
 
 ### Overview
 
@@ -1147,7 +1147,7 @@ curl -X GET "https://<function-app>.azurewebsites.net/api/health/critical_functi
 
 ---
 
-## impacttracker_tasks
+## 12. impacttracker_tasks
 
 ### Overview
 
@@ -1218,6 +1218,24 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 | 400 | Bad Request | Missing required user_email parameter |
 | 500 | Internal Server Error | Database query failure or unexpected exception |
 
+**Error Responses:**
+
+**HTTP 400:**
+```json
+{
+    "error": "User email is required"
+}
+```
+
+**HTTP 500:**
+```json
+{
+    "error": "Something went wrong.",
+    "details": "<error_message>"
+}
+```
+
+---
 
 ### Example
 
@@ -1257,7 +1275,7 @@ Retrieves impact tracker tasks for a specific user. Returns a list of tasks asso
 
 ---
 
-## impacttracker_leaders
+## 13. impacttracker_leaders
 
 ### Overview
 
@@ -1459,12 +1477,3 @@ Submit impact tracker updates for completed tasks. Allows users to record the im
     "tasks_not_submitted": 0
 }
 ```
-
-
-
-
-
-
-
-
-
