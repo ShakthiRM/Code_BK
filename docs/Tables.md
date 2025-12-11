@@ -225,6 +225,8 @@ This staging table mirrors the schema of **PromptTable**
 
 > Schema: Same as `PromptTable`
 
+---
+
 ##UserAccessEmail   
 
 The User Access Email table stores the list of user email IDs for the AMA application. Only users in this table are granted access to perform the Blank Workbook and Blog Review tasks.
@@ -245,6 +247,8 @@ The User Access Email table stores the list of user email IDs for the AMA applic
 This staging table mirrors the schema of **UserAccessEmail** 
 
 > Schema: Same as `UserAccessEmail`
+
+---
 
 ## PersonaListGet
 
@@ -310,6 +314,8 @@ The AI Search Index Columns table stores each search index along with the list o
 This staging table mirrors the schema of **AI Search Index Columns** 
 
 > Schema: Same as `AI Search Index Columns`
+
+---
                                             
 ##Prompt History Title
 
@@ -328,6 +334,8 @@ This staging table mirrors the schema of **Prompt History Title**
 
 > Schema: Same as `Prompt History Title`
 
+---
+
 ## Share Chat Session Mapping
 
 The Share Chat Session Mapping table stores the mapping between a chat session and its generated share ID whenever a user clicks the Share option. Share ID will be used while sharing the repsonse to Teams or to Outlook.
@@ -341,6 +349,15 @@ The Share Chat Session Mapping table stores the mapping between a chat session a
 | user_email         | nvarchar(255)     | Email address of the user performing the share action.                                              |
 | Timestamp          | datetime          | Date and time when the share action was recorded.                                                   |
 | audience_row_key   | nvarchar(500)     | RowKey(s) of the persona(s) selected for the response. For multiple personas, values are comma-separated. |
+
+
+##ShareChatSession_Staging
+
+This staging table mirrors the schema of **Share Chat Session Mapping** 
+
+> Schema: Same as `Share Chat Session Mapping`
+
+---
 
 ## AMA Impact Form Snooze
 
@@ -359,6 +376,8 @@ This table logs every instance when a user snoozes AMA impact notifications, cap
 This staging table mirrors the schema of **AMA Impact Form Snooze** 
 
 > Schema: Same as `AMA Impact Form Snooze`
+
+---
 
 ## Impact Tracker
 
@@ -386,6 +405,8 @@ This staging table mirrors the schema of ** Impact Tracker**
 
 > Schema: Same as ` Impact Tracker`
 
+---
+
 
 ## AMA Leadership List
 
@@ -405,6 +426,8 @@ The AMALeadershipList table stores the list of leaders associated with the AMA ,
 This staging table mirrors the schema of **AMA Leadership List** 
 
 > Schema: Same as `AMA Leadership List`
+
+---
 
 
 ## GAI Responses 
