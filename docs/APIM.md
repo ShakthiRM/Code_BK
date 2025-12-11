@@ -1,14 +1,13 @@
 # PromptFlow with API Management
-## Table of Contents
 
-1. ### What is APIM
+|S.No| Table of Contents |
+|--|--|
+| 1 | What is APIM |
+| 2 | Why APIM is important |
+| 3 |  Promptflow before APIM flow |
+| 4 | Promptflow after APIM flow |
 
-2. ### Why apim is important
 
-3. ### Promptflow before APIM flow
-
-4. ### Promptflow after APIM flow
-  
 
 ## What is APIM?
 
@@ -67,7 +66,7 @@ graph LR
 
 :::mermaid
 graph LR
-    A[" Web<br/>App"] -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST chat/completions<br/>POST Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
+    A[" Web<br/>App"] -->|"APIM Endpoint<br/>+ Managed Identity<br/>POST chat/completions<br/>POST Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
     
     C -->|"HTTP POST"| B[" Azure<br/>Function"]
     
