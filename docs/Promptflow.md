@@ -2,7 +2,7 @@
 
 ---
 
-## 📖 What is Promptflow?
+## What is Promptflow?
 
 Promptflow is the core engine that processes user queries and generates AI-powered responses tailored to different audience segments. It can create responses for a single audience, multiple audiences, or blend multiple audiences into one unified message.
 
@@ -29,8 +29,8 @@ Promptflow is the core engine that processes user queries and generates AI-power
 :::mermaid
 graph TD
     A["User Request Arrives"] --> B["Validate Parameters"]
-    B -->|❌ Invalid| B_ERROR["Error 400<br/>Missing Fields"]
-    B -->|✅ Valid| C["Prepare Query<br/>Added Critical Instructions"]
+    B -->|Invalid| B_ERROR["Error 400<br/>Missing Fields"]
+    B -->|Valid| C["Prepare Query<br/>Added Critical Instructions"]
     C --> D["Load Chat History"]
     D --> E["Format Conversation"]
     E --> F["Save to Database<br/>Status: WIP"]
@@ -47,8 +47,8 @@ graph TD
 
     G -->|2 Audiences + Unified Flag| PATH_C["PATH C:<br/>Unified Message"]
     PATH_C --> C0{"Previous Response?"}
-    C0 -->|❌ Not Found| C0_FALLBACK["Switch to PATH B"]
-    C0 -->|✅ Found| C1["Extract Audience Responses"]
+    C0 -->|Not Found| C0_FALLBACK["Switch to PATH B"]
+    C0 -->|Found| C1["Extract Audience Responses"]
     C1 --> C2["Get Audience Brands"]
     C2 --> C3["Generate Unified Message"]
     C3 --> C4["Format Unified"]
@@ -82,7 +82,7 @@ graph TD
 
 ## Detailed Overview
 
-## 🎯 Three Scenarios - How Promptflow Works
+## Three Scenarios - How Promptflow Works
 
 Depending on what the user needs, Promptflow follows one of three different paths:
 
@@ -92,7 +92,7 @@ Depending on what the user needs, Promptflow follows one of three different path
 
 ---
 
-## 🚀 INITIAL SETUP (All Paths Start Here)
+## INITIAL SETUP (All Paths Start Here)
 
 Every request goes through these 6 setup steps before choosing a path:
 
@@ -105,11 +105,11 @@ Every request goes through these 6 setup steps before choosing a path:
 | **5. Save Status** | Record request in database (status: WIP) | `insert_initial_response()` |
 | **6. Route Decision** | Decide which PATH based on audience count | Check audience count + unified flag |
 
-✅ **If validation fails** → Return error 400 and stop
+**If validation fails** → Return error 400 and stop
 
 ---
 
-## 🎯 PATH A: Single Audience Response
+## PATH A: Single Audience Response
 
 **Input:** User selects 1 audience  
 **Output:** Create 1 tailored response + 3 follow-up questions  
@@ -138,7 +138,7 @@ Every request goes through these 6 setup steps before choosing a path:
 
 ---
 
-## 🎯 PATH B: Multi-Audience Response
+## PATH B: Multi-Audience Response
 
 **Input:** User selects 2 audiences (no unified flag)  
 **Output:** Create 2 responses + comparison table + 3 follow-up questions  
@@ -169,7 +169,7 @@ Every request goes through these 6 setup steps before choosing a path:
 
 ---
 
-## 🎯 PATH C: Unified Message
+## PATH C: Unified Message
 
 **Input:** User selects 2 audiences + unified flag  
 **Output:** Blend both audiences into 1 response + 3 follow-up questions  
@@ -204,11 +204,11 @@ Every request goes through these 6 setup steps before choosing a path:
 }
 ```
 
-**⚠️ Fallback:** If no previous response found → switches to PATH B automatically
+**Fallback:** If no previous response found → switches to PATH B automatically
 
 ---
 
-## ⚠️ ERROR HANDLING
+## ERROR HANDLING
 
 What happens when something goes wrong:
 
@@ -242,7 +242,7 @@ What happens when something goes wrong:
 
 ---
 
-## 📊 QUICK COMPARISON TABLE
+## QUICK COMPARISON TABLE
 
 | Feature | PATH A | PATH B | PATH C |
 |---------|--------|--------|--------|
@@ -255,7 +255,7 @@ What happens when something goes wrong:
 
 ---
 
-## 🎓 Summary
+## Summary
 
 **Promptflow handles 3 scenarios:**
 
