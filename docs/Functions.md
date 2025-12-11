@@ -280,7 +280,7 @@ Retrieves conversation history for specific chat sessions. Returns all messages,
 ]
 
 ```
-
+---
 ## overall_feedback_sql
 
 ### Overview
