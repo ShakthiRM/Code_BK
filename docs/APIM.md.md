@@ -1,14 +1,19 @@
 # PromptFlow with API Management
+## Table of Contents
 
+1. ### What is APIM
+
+2. ### Why apim is important
+
+3. ### Promptflow before APIM flow
+
+4. ### Promptflow after APIM flow
   
 
 ## What is APIM?
 
-  
-
 **Azure API Management (APIM)** is an API gateway that sits between your backend services and clients. It acts as a single entry point for all API requests, handling:
 
-  
 
 - **Request routing** to backend services
 
@@ -20,10 +25,8 @@
 
 - **Monitoring & analytics** (request/response tracking)
 
-  
 
 ## Why APIM is Important?
-
 
 | **Aspect** | **Benefit** |
 |--|--|
@@ -33,9 +36,6 @@
 | **Load Distribution** | Routes requests across multiple regions for better availability |
 | **Observability** | Centralized logging and metrics for all API calls |
 | **Control** | Single policy configuration for all backend services |
-
- 
-  
 
 ---
 
@@ -64,35 +64,27 @@ graph LR
 
   
 
+
 :::mermaid
-
 graph LR
-
-    A[" Web<br/>App"] -->|"HTTP POST"| B[" Azure<br/>Function"]
-
-    B -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST chat/completions<br/>POST Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
-
-    C -->|"Managed Identity<br/>"| D[" Azure OpenAI"]
-
-    D -->|"Response<br/>"| C
-
-    C -->|"Response"| B
-
-    B -->|"Response"| A
-
-    style A fill:#e3f2fd,stroke:#0078d4,stroke-width:3px
-
-    style B fill:#fff3e0,stroke:#ff8c00,stroke-width:3px
-
-    style C fill:#fce4ec,stroke:#e91e63,stroke-width:3px
-
-    style D fill:#fff9c4,stroke:#fbc02d,stroke-width:3px
-
+    A[" Web<br/>App"] -->|"APIM Endpoint<br/>+ Subscription Key<br/>POST chat/completions<br/>POST Text Embeddings"| C[" APIM<br/>Gateway<br/>Throttling<br/>Retry"]
+    
+    C -->|"HTTP POST"| B[" Azure<br/>Function"]
+    
+    B -->|"Managed Identity<br/>"| D[" Azure OpenAI"]
+    
+    D -->|"Response<br/>"| B
+    
+    B -->|"Response"| C
+    
+    C -->|"Response"| A
+    
+    style A fill:#e3f2fd,stroke:#0078d4,stroke-width:3px
+    style B fill:#fff3e0,stroke:#ff8c00,stroke-width:3px
+    style C fill:#fce4ec,stroke:#e91e63,stroke-width:3px
+    style D fill:#fff9c4,stroke:#fbc02d,stroke-width:3px
 :::
 
-  
-
----
 
   
 
