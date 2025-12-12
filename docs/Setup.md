@@ -2,7 +2,7 @@
 
 ---
 
-## 📋 Table of Contents
+## Table of Contents
 
 <table>
   <tr><th>Section</th><th>Description</th></tr>
@@ -20,7 +20,7 @@
   <tr><td><a href="#troubleshooting">Troubleshooting</a></td><td>Common issues and solutions</td></tr>
   <tr><td><a href="#best-practices">Best Practices</a></td><td>Do's and Don'ts</td></tr>
   <tr><td><a href="#quick-reference-commands">Quick Reference Commands</a></td><td>Essential commands</td></tr>
-  <tr><td><a href="#support--resources">Support & Resources</a></td><td>Helpful links</td></tr>
+  <tr><td><a href="#support-and-resources">Support and Resources</a></td><td>Helpful links</td></tr>
 </table>
 
 ---
@@ -426,7 +426,7 @@ func azure functionapp publish <function-app-name>
 
 ---
 
-## Support & Resources
+## Support and Resources
 
 <table>
   <tr><th>Resource</th><th>Link</th></tr>
