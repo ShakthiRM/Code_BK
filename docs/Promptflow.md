@@ -76,6 +76,10 @@ graph TD
     style B fill:#fff4e1,stroke:#ff8c00,stroke-width:2px
     style B_ERROR fill:#ffe8e8,stroke:#d13438,stroke-width:2px
     style A fill:#e1f5ff,stroke:#0078d4,stroke-width:2px
+    linkStyle 1 stroke:#d13438,stroke-width:2px,color:#d13438
+    linkStyle 2 stroke:#107c10,stroke-width:2px,color:#107c10
+    linkStyle 16 stroke:#d13438,stroke-width:2px,color:#d13438
+    linkStyle 17 stroke:#107c10,stroke-width:2px,color:#107c10
 :::
 
 ---
