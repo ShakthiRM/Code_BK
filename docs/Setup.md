@@ -415,10 +415,6 @@ pip install -r requirements.txt
 az login
 az account show
 
-# Git
-git clone <repository-url>
-git pull
-
 # Docker
 docker --version
 docker run hello-world
