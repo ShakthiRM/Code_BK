@@ -10,8 +10,9 @@ from utils.utils_chat import (
         format_conversation,  
         generate_followup_questions, generate_followup_questions_unified,
         is_multi_audience_request, run_multi_audience_queries,
-        format_multi_audience_responses, generate_similarities_differences,update_followups,unified_message_prompt,
-        generate_unified_message, get_persona_details, format_reply, replace_format_reply
+        format_multi_audience_responses, generate_similarities_differences, update_followups, unified_message_prompt,
+        generate_unified_message, get_persona_details, format_reply, replace_format_reply,
+        DEFAULT_RETRIEVER  # NEW IMPORT
     )
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
@@ -243,8 +244,7 @@ def promptflow_local(test_num:int, req):
         # Run queries for all audiences (single or multi)
         logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
 
-        results['retriever_type'] = retriever_type
-
+        results['retriever_type'] = params.get('retriever_type', DEFAULT_RETRIEVER)
         # Run queries in parallel (works for both single and multi-audience)
         processed_results, error_message = loop.run_until_complete(
             run_multi_audience_queries(
@@ -252,7 +252,8 @@ def promptflow_local(test_num:int, req):
                 query=query,
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
-                prompt_version=params['prompt_version']
+                prompt_version=params['prompt_version'],
+                retriever_type=params.get('retriever_type', DEFAULT_RETRIEVER)  # NEW PARAMETER
             )
         )
 
