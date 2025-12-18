@@ -142,13 +142,13 @@ az account set --subscription "{SUBSCRIPTION_ID}"
 
    ```ini
    [global]
-   index-url = https://pkgs.dev.azure.com/cmr-cap/0c8dfe80-47e5-4fc5-886b-18474e180a83/_packaging/AMA_PublicPackage/pypi/simple/
+   index-url = https://pkgs.dev.azure.com/<organization>/<projectId>/_packaging/AMA_PublicPackage/pypi/simple/
    ```
 
    For authentication, use:
 
    ```bash
-   pip config set global.index-url https://<PAT>@pkgs.dev.azure.com/cmr-cap/0c8dfe80-47e5-4fc5-886b-18474e180a83/_packaging/AMA_PublicPackage/pypi/simple/
+   pip config set global.index-url https://<PAT>@pkgs.dev.azure.com/<organization>/<projectId>/_packaging/AMA_PublicPackage/pypi/simple/
    ```
 
 3. **Test**:
