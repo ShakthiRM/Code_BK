@@ -64,6 +64,7 @@ ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMap
 UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
 allowed_subaudiences = os.getenv("allowed_subaudiences","allowed_subaudiences")
 
+trigger_impact_intercept = os.getenv("trigger_impact_intercept","0")
 
 #######
 
@@ -1970,18 +1971,22 @@ def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="impacttracker_mail_trigger")
-@app.timer_trigger(schedule="0 30 9 * * *",arg_name="impact_mail_timer",run_on_startup=False)
+@app.timer_trigger(schedule="0 0 9 * * 5",arg_name="impact_mail_timer",run_on_startup=False)
 def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
     
     if impact_mail_timer.past_due:
         logging.info('The timer is past due!')
 
-    unique_users = get_unique_ama_users()    
-    success, response_data = process_impact_tracker_emails(unique_users)
-    utc_timestamp = datetime.now(timezone.utc).isoformat()
+    unique_users = get_unique_ama_users()  
+
+    if(int(trigger_impact_intercept)==1):  
+        success, response_data = process_impact_tracker_emails(unique_users)
+        utc_timestamp = datetime.now(timezone.utc).isoformat()
     
-    logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
-    logging.info('Email sending results: %s', json.dumps(response_data))
+        logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
+        logging.info('Email sending results: %s', json.dumps(response_data))
+    else:
+        logging.info('Impact Tracker email trigger function skipped at %s as per configuration settings', utc_timestamp)
 
 
 @app.function_name(name="impacttracker_mail")
@@ -1992,19 +1997,20 @@ def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
         req_json = req.get_json()
         parameters = req_json["parameters"]
         
-        unique_users = get_unique_ama_users()  
+        
         user_email = parameters.get('user_email')
         
         if not user_email:
-            return func.HttpResponse(
-                json.dumps({"error": "User email  is required"}),
-                mimetype="application/json",
-                status_code=400
-            )
-        unique_users = [{'user_email':user_email}]
-        
+            unique_users = get_unique_ama_users()  
+        else:
+            unique_users = [{'user_email':user_email}]      
+       
         success, response_data = process_impact_tracker_emails(unique_users)
-        
+        utc_timestamp = datetime.now(timezone.utc).isoformat()
+    
+        logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
+        logging.info('Email sending results: %s', json.dumps(response_data))
+      
         return func.HttpResponse(
             json.dumps(response_data, default=str),
             mimetype="application/json",
