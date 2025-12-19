@@ -12,6 +12,7 @@ from llama_index.core.query_engine import RetrieverQueryEngine, MultiStepQueryEn
 from llama_index.core.response_synthesizers import get_response_synthesizer, ResponseMode
 from llama_index.core.indices.query.query_transform.base import StepDecomposeQueryTransform
 from llama_index.core.prompts import PromptTemplate
+from llama_index.core.retrievers import QueryFusionRetriever
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +21,10 @@ class RetrieverType(str, Enum):
     """Enum for supported retriever types."""
     SIMPLE = "simple"                    # Current default - VectorStoreIndex retriever
     MULTI_STEP = "multi_step"            # Multi-step query decomposition
+    QUERY_FUSION = "query_fusion"        # Query fusion with multiple retrieval strategies
     # Future retrievers can be added here:
     # RECURSIVE = "recursive"
     # ROUTER = "router"
-    # FUSION = "fusion"
     # AUTO_MERGING = "auto_merging"
 
 
@@ -37,6 +38,11 @@ RETRIEVER_CONFIGS = {
         "topK_multiplier": 1,  # Can use different topK
         "num_steps": 3,        # Number of decomposition steps
         "description": "Multi-step query decomposition for complex questions"
+    },
+    RetrieverType.QUERY_FUSION: {
+        "topK_multiplier": 1,  # Can use different topK
+        "num_queries": 4,      # Number of alternative queries to generate
+        "description": "Query fusion combining multiple retrieval perspectives"
     },
 }
 
@@ -129,13 +135,13 @@ def get_multi_step_retriever(
         retriever=retriever,
         response_synthesizer=base_response_synthesizer,
         output_cls=output_cls,
-        verbose=True
+        verbose=False
     )
 
     # Create step decompose transform
     step_decompose_transform = StepDecomposeQueryTransform(
         llm=llm,
-        verbose=True
+        verbose=False
     )
 
     # Create response synthesizer for final multi-step synthesis
@@ -150,7 +156,7 @@ def get_multi_step_retriever(
     query_engine = MultiStepQueryEngine(
         query_engine=base_query_engine,
         query_transform=step_decompose_transform,
-        response_synthesizer=final_response_synthesizer,  # CRITICAL: This was missing!
+        response_synthesizer=final_response_synthesizer,
         index_summary="Marketing messages and audience insights knowledge base",
         num_steps=num_steps
     )
@@ -158,6 +164,75 @@ def get_multi_step_retriever(
     logger.info(f"Created MULTI_STEP retriever with topK={topK}, num_steps={num_steps}")
     return query_engine
 
+def get_query_fusion_retriever(
+    vector_store_index: VectorStoreIndex,
+    qa_prompt: PromptTemplate,
+    topK: int,
+    llm,
+    output_cls=None,
+    pop_filter: Optional[str] = None,
+    num_queries: int = 4
+) -> RetrieverQueryEngine:
+    """
+    Create a query fusion retriever that combines multiple retrieval perspectives.
+    
+    Query Fusion works by:
+    1. Generating multiple alternative phrasings of the user query using the LLM
+    2. Retrieving results for each alternative query
+    3. Fusing/combining the results using reciprocal rank fusion (RRF)
+    4. Synthesizing a comprehensive response from the fused results
+    
+    This approach is effective for:
+    - Capturing different perspectives on the same question
+    - Improving retrieval robustness
+    - Reducing dependence on single query formulation
+
+    Args:
+        vector_store_index: LlamaIndex VectorStoreIndex
+        qa_prompt: QA prompt template
+        topK: Number of top results to retrieve per query
+        llm: Language model instance for query generation
+        output_cls: Optional output class for structured output
+        pop_filter: Optional OData filter for persona filtering
+        num_queries: Number of alternative queries to generate (default: 4)
+    
+    Returns:
+        RetrieverQueryEngine configured with query fusion
+    """
+    # Create base retriever
+    retriever = vector_store_index.as_retriever(
+        similarity_top_k=topK,
+        vector_store_kwargs={"pop_filter": pop_filter}
+    )
+
+    # Create response synthesizer
+    response_synthesizer = get_response_synthesizer(
+        text_qa_template=qa_prompt,
+        response_mode=ResponseMode.COMPACT,
+        output_cls=output_cls
+    )
+
+    # Create query fusion retriever
+    # QueryFusionRetriever uses reciprocal rank fusion (RRF) to combine results
+    query_fusion_retriever = QueryFusionRetriever(
+        retrievers=[retriever],  # Create multiple retriever instances
+        llm=llm,
+        similarity_top_k=topK,
+        num_queries=num_queries,
+        mode="reciprocal_rerank",  # Use RRF to combine results
+        use_async=False,
+        verbose=True
+    )
+    # Create query engine with fused retriever
+    query_engine = RetrieverQueryEngine.from_args(
+        retriever=query_fusion_retriever,
+        response_synthesizer=response_synthesizer,
+        output_cls=output_cls,
+        verbose=False
+    )
+
+    logger.info(f"Created QUERY_FUSION retriever with topK={topK}, num_queries={num_queries}")
+    return query_engine
 
 def get_retriever(
     retriever_type: RetrieverType,
@@ -216,6 +291,21 @@ def get_retriever(
             output_cls=output_cls,
             pop_filter=pop_filter,
             num_steps=num_steps
+        )
+    
+    elif retriever_type == RetrieverType.QUERY_FUSION:
+        if llm is None:
+            raise ValueError("LLM instance is required for QUERY_FUSION retriever")
+        
+        num_queries = kwargs.get("num_queries", config.get("num_queries", 4))
+        return get_query_fusion_retriever(
+            vector_store_index=vector_store_index,
+            qa_prompt=qa_prompt,
+            topK=topK_adjusted,
+            llm=llm,
+            output_cls=output_cls,
+            pop_filter=pop_filter,
+            num_queries=num_queries
         )
     
     else:
