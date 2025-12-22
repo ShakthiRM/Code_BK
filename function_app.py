@@ -50,7 +50,7 @@ MULTIMODAL_CONTAINER="ama-blog-content"
 # DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 # account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
 
-app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
+app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 #SQL TABLES
 OverallFeedback = os.getenv("OverallFeedback", "OverallFeedback")
