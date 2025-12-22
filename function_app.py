@@ -1040,7 +1040,7 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
             conn.close()
        
 @app.function_name(name="promptflow")
-@app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     """
     Main AI processing endpoint that handles user queries and generates audience-specific responses.
