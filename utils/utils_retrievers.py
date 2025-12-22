@@ -13,6 +13,8 @@ from llama_index.core.response_synthesizers import get_response_synthesizer, Res
 from llama_index.core.indices.query.query_transform.base import StepDecomposeQueryTransform
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.retrievers import QueryFusionRetriever
+from llama_index.core.postprocessor import LLMRerank
+from llama_index.core.llms import LLM
 
 logger = logging.getLogger(__name__)
 
@@ -173,65 +175,141 @@ def get_query_fusion_retriever(
     pop_filter: Optional[str] = None,
     num_queries: int = 4
 ) -> RetrieverQueryEngine:
-    """
-    Create a query fusion retriever that combines multiple retrieval perspectives.
     
-    Query Fusion works by:
-    1. Generating multiple alternative phrasings of the user query using the LLM
-    2. Retrieving results for each alternative query
-    3. Fusing/combining the results using reciprocal rank fusion (RRF)
-    4. Synthesizing a comprehensive response from the fused results
+    retrieval_topK = min(topK * 10, 50)
     
-    This approach is effective for:
-    - Capturing different perspectives on the same question
-    - Improving retrieval robustness
-    - Reducing dependence on single query formulation
-
-    Args:
-        vector_store_index: LlamaIndex VectorStoreIndex
-        qa_prompt: QA prompt template
-        topK: Number of top results to retrieve per query
-        llm: Language model instance for query generation
-        output_cls: Optional output class for structured output
-        pop_filter: Optional OData filter for persona filtering
-        num_queries: Number of alternative queries to generate (default: 4)
-    
-    Returns:
-        RetrieverQueryEngine configured with query fusion
-    """
-    # Create base retriever
     retriever = vector_store_index.as_retriever(
-        similarity_top_k=topK,
+        similarity_top_k=retrieval_topK,
         vector_store_kwargs={"pop_filter": pop_filter}
     )
+    
+    logger.info(f"Query Fusion: Retrieving {retrieval_topK} chunks initially")
+    logger.info(f"Query Fusion: Will rerank to {topK} chunks using LLM + JTBD framework")
 
-    # Create response synthesizer
+    # STEP 2: Create JTBD-aware response synthesizer with enhanced prompt
+    jtbd_enhanced_prompt = PromptTemplate(
+        f"""{qa_prompt.template if hasattr(qa_prompt, 'template') else str(qa_prompt)}
+
+When analyzing the retrieved context, organize and prioritize information based on these 12 customer-centric dimensions:
+
+1. **Job to Be Done (JTBD)**: What progress is the user trying to make?
+   - Look for: Goals, objectives, desired transformations
+
+2. **Desired Outcomes**: How do they define success?
+   - Look for: Success metrics, achievement indicators, end states
+
+3. **Pains (Struggles)**: Current frustrations and challenges
+   - Look for: Problems, obstacles, friction points
+
+4. **Gains (Value Drivers)**: Benefits and value sought
+   - Look for: Improvements, advantages, positive outcomes
+
+5. **Constraints**: Limitations and requirements
+   - Look for: Technical limits, compliance needs, resource boundaries
+
+6. **Pulls (Attractors)**: What draws them to solutions
+   - Look for: Appealing features, compelling capabilities
+
+7. **Anxieties (Fears)**: Concerns that need addressing
+   - Look for: Risks, security issues, potential downsides
+
+8. **Habits (Inertia)**: Current behaviors and workflows
+   - Look for: Existing processes, established patterns
+
+9. **Triggers**: What initiates action
+   - Look for: Catalysts, timing factors, decision points
+
+10. **Ecosystem Context**: Environmental factors
+    - Look for: Integration needs, compatibility requirements
+
+11. **Switching Costs**: Barriers to change
+    - Look for: Migration effort, learning curves, transition challenges
+
+12. **Selection Criteria**: Decision-making factors
+    - Look for: Evaluation points, comparison criteria, requirements
+
+IMPORTANT: From the retrieved chunks, focus on the most relevant information that addresses these 12 dimensions. 
+Synthesize a comprehensive response that covers multiple perspectives while maintaining clarity and actionability."""
+    )
+
     response_synthesizer = get_response_synthesizer(
-        text_qa_template=qa_prompt,
+        text_qa_template=jtbd_enhanced_prompt,
         response_mode=ResponseMode.COMPACT,
         output_cls=output_cls
     )
 
-    # Create query fusion retriever
-    # QueryFusionRetriever uses reciprocal rank fusion (RRF) to combine results
+    # STEP 3: Create Query Fusion retriever (broad, diverse recall via RRF)
     query_fusion_retriever = QueryFusionRetriever(
-        retrievers=[retriever],  # Create multiple retriever instances
+        retrievers=[retriever],
         llm=llm,
-        similarity_top_k=topK,
+        similarity_top_k=retrieval_topK,
         num_queries=num_queries,
-        mode="reciprocal_rerank",  # Use RRF to combine results
+        mode="reciprocal_rerank",
         use_async=False,
-        verbose=True
+        verbose=False
     )
-    # Create query engine with fused retriever
+
+    # STEP 4: Create LLM-based reranker for semantic JTBD filtering
+    # This uses the LLM to evaluate semantic relevance to JTBD dimensions
+    jtbd_reranker_prompt = PromptTemplate(
+        """Given the user query and the candidate text, evaluate the relevance of the text to the user's 
+actual needs as expressed through these 12 JTBD (Jobs-To-Be-Done) dimensions:
+
+1. Job/Progress - Is this helping them make progress toward their goal?
+2. Outcomes - Does this clarify success metrics or desired results?
+3. Pains - Does this address current frustrations or obstacles?
+4. Gains - Does this offer valuable improvements or benefits?
+5. Constraints - Does this help navigate limitations or requirements?
+6. Pulls - Does this highlight compelling or appealing aspects?
+7. Anxieties - Does this address concerns or risks?
+8. Habits - Does this relate to current workflows or behaviors?
+9. Triggers - Does this identify catalysts for action or decision points?
+10. Ecosystem - Does this address integration or compatibility needs?
+11. Switching Costs - Does this help reduce migration effort or barriers?
+12. Criteria - Does this inform decision-making or evaluation?
+
+Query: {query_str}
+Text: {node_text}
+
+Rate the text's relevance to the user's JTBD (0-10 scale):
+- 0-2: Irrelevant to JTBD
+- 3-4: Marginally relevant
+- 5-6: Somewhat relevant (addresses 1-2 JTBD dimensions)
+- 7-8: Relevant (addresses 3-4 JTBD dimensions clearly)
+- 9-10: Highly relevant (addresses multiple JTBD dimensions clearly)
+
+Score (0-10):"""
+    )
+
+    jtbd_reranker = LLMRerank(
+        llm=llm,
+        choice_batch_size=5,  # Rerank in batches to control token usage
+        top_n=topK,  # Keep only top-K after reranking
+        prompt=jtbd_reranker_prompt,  # ✅ CRITICAL: Ensures JTBD rubric is used for evaluation
+    )
+
+    logger.info(f"Using LLMRerank for JTBD-aware post-processing")
+    logger.info(f"  - Reranker evaluates semantic relevance to 12 JTBD dimensions")
+    logger.info(f"  - LLMRerank behavior: Orders and filters, does not produce absolute numeric scores")
+
+    # STEP 5: Create standard query engine with node_postprocessors (correct pattern)
+    # This follows LlamaIndex's intended architecture
     query_engine = RetrieverQueryEngine.from_args(
         retriever=query_fusion_retriever,
         response_synthesizer=response_synthesizer,
+        node_postprocessors=[jtbd_reranker],  # ✅ Correct extension point
         output_cls=output_cls,
         verbose=False
     )
 
-    logger.info(f"Created QUERY_FUSION retriever with topK={topK}, num_queries={num_queries}")
+    logger.info(f"✅ Created CORRECTED QUERY_FUSION retriever:")
+    logger.info(f"  - Architecture: QueryFusionRetriever (RRF) → LLMRerank (JTBD semantic filter) → ResponseSynthesizer (JTBD-aware)")
+    logger.info(f"  - Initial retrieval (RRF fusion): {retrieval_topK} chunks")
+    logger.info(f"  - After JTBD-aware LLM reranking: {topK} chunks")
+    logger.info(f"  - Num alternative queries for RRF: {num_queries}")
+    logger.info(f"  - JTBD filtering: LLM-based semantic evaluation (12 dimensions)")
+    logger.info(f"  - LLMRerank scores: Relative ordering, not absolute numeric scale")
+    
     return query_engine
 
 def get_retriever(
