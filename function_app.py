@@ -91,7 +91,46 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="FetchPrompts")
 @app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
-  
+    """
+    Retrieves and groups available prompt tiles with role-based access control.
+    
+    Args:
+        req (func.HttpRequest): HTTP GET request object.
+            Query Parameters:
+                - user_email (str, required): User's email address for access control filtering.
+    
+    Request:
+        Method: GET
+        URL: /api/fetch_prompts?user_email=<user_email>
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "Marketing Workbook": [
+                {
+                    "id": "prompt_001",
+                    "title": "Content Generation",
+                    "prompt": "<html><body>Prompt content...</body></html>",
+                    "order": 1,
+                    "group": "Marketing"
+                }
+            ],
+            "Development": [
+                {
+                    "id": "prompt_002", 
+                    "title": "Code Review",
+                    "prompt": "<html><body>Prompt content...</body></html>",
+                    "order": 2,
+                    "group": "Development"
+                }
+            ]
+        }
+        
+        Error (HTTP 500):
+        {
+            "error": "SQL fetch failed: Connection timeout"
+        }
+    """
     try:
         user_email = req.params.get("user_email", "").lower().strip()
         conn = get_sql_connection()
@@ -181,7 +220,33 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="get_audience_details")
 @app.route(route="get_audience_details", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
- 
+    """
+    Retrieves and groups audience/persona data with hierarchical organization and role-based access control.
+    
+    Args:
+        req (func.HttpRequest): HTTP GET request object.
+            - user_email (str, required): User's email address for access control and Policy Insiders filtering.
+    
+    Request:
+        GET /api/get_audience_details?user_email=<user_email>
+        Body: None
+    
+    Response:
+        HTTP 200:
+            [
+                {
+                    "id": "string",
+                    "title": "string",
+                    "description": "string",
+                    "subAudiences": [
+                        {"id": "string", "title": "string", "description": "string", "order": "int"}
+                    ]
+                }
+            ]
+    
+    Error:
+        HTTP 500: {"error": "Failed to retrieve or process audience details.", "details": "<error_message>"}
+    """
     try:
         user_email = req.params.get("user_email", "").lower().strip()
         conn = get_sql_connection()
@@ -320,6 +385,45 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="prompthistory")
 @app.route(route="prompthistory", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves conversation history for specific chat sessions.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - user_email (str, required): User's email address.
+            - chat_session_id (str, optional): Specific chat session ID to retrieve history for.
+    
+    Request:
+        POST /api/prompthistory
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body: 
+        {
+            "parameters": {
+                "user_email": "string",
+                "chat_session_id": "string"
+            }
+        }
+    
+    Response:
+        HTTP 200:
+            [
+                {
+                    "chat_session_id": "string",
+                    "row_key": "string",
+                    "user_query": "string",
+                    "response": "string",
+                    "timestamp": "string",
+                    "audience_selected": "string",
+                    "task_type": "string"
+                }
+            ]
+    
+    Error:
+        HTTP 400: {"error": "User email is required"} | {"error": "Invalid JSON format in request body."} | {"error": "Missing required parameter in request: <param>"}
+        HTTP 404: {"error": "<not_found_message>"}
+        HTTP 500: {"error": "Database query failed.", "details": "<error_message>"} | {"error": "Something went wrong.", "details": "<error_message>"}
+    """
+    
     logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
     try:
@@ -390,7 +494,38 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="OverallFeedback")
 @app.route(route="OverallFeedback", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Stores user session feedback and ratings in the database.
     
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - user_email (str, required): User's email address.
+            - session_feedback (str, optional): User's textual feedback about the session.
+            - feedback_rating (int, optional): Numeric rating for the session (e.g., 1-5).
+    
+    Request:
+        POST /api/OverallFeedback
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body:
+        {
+            "parameters": {
+                "user_email": "string",
+                "session_feedback": "string",
+                "feedback_rating": int
+            }
+        }
+    
+    Response:
+        HTTP 200:
+            {
+                "status": "success",
+                "message": "Feedback inserted for User: <user_email>"
+            }
+    
+    Error:
+        HTTP 400: "Missing 'User_Email' in request."
+        HTTP 500: {"status": "error", "message": "Exception occurred: <error_message>"}
+    """
     try:
         # Parse input JSON
         req_json = req.get_json()
@@ -455,6 +590,36 @@ def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="FeedbackUpdate")
 @app.route(route="FeedbackUpdate", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Updates like/dislike feedback for AI responses with toggle and multi-audience support.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - chat_session_id (str, required): The chat session identifier.
+            - row_key (str, required): The unique row key of the response to update.
+            - feedback (str, required): Feedback value - "like" or "dislike".
+            - audience_row_key (str, optional): Audience identifier for multi-audience responses.
+    
+    Request:
+        POST /api/FeedbackUpdate
+        Content-Type: application/json
+        {
+            "parameters": {
+                "chat_session_id": "string",
+                "row_key": "string",
+                "feedback": "string",
+                "audience_row_key": "string"
+            }
+        }
+    
+    Response:
+        HTTP 200: "Successfully updated feedback for RowKey=<row_key>, ChatSessionID=<chat_session_id>, audience_row_key=<audience_row_key>"
+    
+    Error:
+        HTTP 400: "Missing 'row_key', 'feedback', or 'chat_session_id' in request." | "Invalid audience_row_key(s)..." | "Invalid or missing audience_row_key..."
+        HTTP 404: "No record found with RowKey = <row_key> or ChatSessionID = <chat_session_id>"
+        HTTP 500: "Error updating feedback: <error_message>"
+    """
     try:
         # Parse input JSON
         req_json = req.get_json()
@@ -593,6 +758,32 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="MyTask")
 @app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
 def MyTask(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves a list of user's chat session tasks with titles and audience information.
+    
+    Args:
+        req (func.HttpRequest): HTTP GET request object.
+            - user_email (str, required): User's email address to filter tasks.
+    
+    Request:
+        GET /api/MyTask?user_email=<user_email>
+        Headers: x-functions-key (required)
+        Body: None
+    
+    Response:
+        HTTP 200:
+            [
+                {
+                    "chat_session_id": "string",
+                    "title": "string",
+                    "time_date": "string"
+                }
+            ]
+    
+    Error:
+        HTTP 400: "Missing required query parameter: user_email"
+        HTTP 500: {"error": "<error_message>"}
+    """
     try:
         user_email = req.params.get("user_email")
         if not user_email:
@@ -647,7 +838,42 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="share_session_id_mapping")
 @app.route(route="share_session_id_mapping", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
 def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
-
+    """
+    Creates a mapping between share session ID and chat session for enabling conversation sharing.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - user_email (str, required): User's email address.
+            - share_session_id (str, required): Unique identifier for the shared session.
+            - chat_session_id (str, required): Original chat session identifier.
+            - row_key (str, required): Row key up to which conversation should be shared.
+            - audience_row_key (str, optional): Audience identifier for multi-audience responses.
+    
+    Request:
+        POST /api/share_session_id_mapping
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body:
+        {
+            "parameters": {
+                "user_email": "string",
+                "share_session_id": "string",
+                "chat_session_id": "string",
+                "row_key": "string",
+                "audience_row_key": "string"
+            }
+        }
+    
+    Response:
+        HTTP 200:
+            {
+                "status": "success",
+                "message": "Share session ID <share_session_id> mapped to chat session ID <chat_session_id> for user <user_email>."
+            }
+    
+    Error:
+        HTTP 400: {"error": "Invalid JSON format in request body."} | {"error": "Missing required parameter in request: <param>"}
+        HTTP 500: {"error": "Database query failed.", "details": "<error_message>"} | {"error": "Something went wrong.", "details": "<error_message>"}
+    """
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -732,6 +958,36 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="share_session_history")
 @app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves shared conversation history for a given share session ID.
+    
+    Args:
+        req (func.HttpRequest): HTTP GET request object.
+            - share_session_id (str, required): The unique share session identifier.
+    
+    Request:
+        GET /api/share_session_history?share_session_id=<share_session_id>
+        Headers: x-functions-key (required)
+        Body: None
+    
+    Response:
+        HTTP 200:
+            [
+                {
+                    "row_key": "string",
+                    "user_query": "string",
+                    "response": "string",
+                    "timestamp": "string",
+                    "audience_selected": "string",
+                    "task_type": "string"
+                }
+            ]
+    
+    Error:
+        HTTP 400: {"error": "share_session_id is required in the request parameters."}
+        HTTP 404: {"error": "No audience_row_key found for share_session_id: <share_session_id>"}
+        HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
+    """
     logging.info('Python HTTP trigger function processed a request for Share Session History.')
 
     try:
@@ -785,7 +1041,53 @@ def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="promptflow")
 @app.route(route="promptflow", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def promptflow(req: func.HttpRequest) -> func.HttpResponse:
-
+    """
+    Main AI processing endpoint that handles user queries and generates audience-specific responses.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - user_email (str, required): User's email address.
+            - chat_session_id (str, required): Unique chat session identifier.
+            - query (str, required): User's question or prompt.
+            - audience_selected (str, required): Target audience name.
+            - audience_row_key (str, required): Audience identifier from database.
+            - task_type (str, required): Type of task (e.g., "Content Generation").
+            - conversation (str, optional): Previous conversation context.
+            - prompt_version (int, optional): Version of prompt template to use.
+    
+    Request:
+        POST /api/promptflow
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body:
+        {
+            "parameters": {
+                "user_email": "string",
+                "chat_session_id": "string",
+                "query": "string",
+                "audience_selected": "string",
+                "audience_row_key": "string",
+                "task_type": "string",
+                "conversation": "string",
+                "prompt_version": int
+            }
+        }
+    
+    Response:
+        HTTP 200:
+            {
+                "status": "success",
+                "row_key": "string",
+                "chat_session_id": "string",
+                "reply": "string",
+                "reply_unformatted": "string",
+                "audience_selected": "string",
+                "generated_title": "string",
+                "followup_questions": ["string"]
+            }
+    
+    Error:
+        HTTP 400/500: {"status": "error", "error": "<error_description>", "details": "<error_message>"}
+    """
     logging.info('Python HTTP trigger function processed a request.')
 
     output, status_code = promptflow_local(test_num=None, req=req)
@@ -802,24 +1104,54 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="generate_followup", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def generate_followup_endpoint(req: func.HttpRequest) -> func.HttpResponse:
     """
-    Standalone endpoint to generate follow-up questions for an existing response.
-    This allows the UI to request follow-ups on-demand without re-running the main promptflow.
-
-    Request body:
-    {
-        "parameters": {
-            "row_key": "string",
-            "chat_session_id": "string",
-            "user_email": "string",
-            "query": "string",
-            "response_unformatted": "string",
-            "audience_selected": "string",
-            "task_type": "string",
-            "conversation": "string",
-            "audience_row_key": "string",
-            "prompt_version": int
+    Generates follow-up questions for an existing AI response on-demand.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - row_key (str, required): Unique row key of the response to generate follow-ups for.
+            - chat_session_id (str, required): Chat session identifier.
+            - user_email (str, required): User's email address.
+            - query (str, required): Original user query.
+            - response_unformatted (str, required): Unformatted AI response text.
+            - audience_selected (str, required): Target audience name.
+            - task_type (str, required): Type of task (e.g., "Content Generation").
+            - conversation (str, optional): Previous conversation context.
+            - audience_row_key (str, required): Audience identifier from database.
+            - prompt_version (int, optional): Version of prompt template (default: 1).
+    
+    Request:
+        POST /api/generate_followup
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body:
+        {
+            "parameters": {
+                "row_key": "string",
+                "chat_session_id": "string",
+                "user_email": "string",
+                "query": "string",
+                "response_unformatted": "string",
+                "audience_selected": "string",
+                "task_type": "string",
+                "conversation": "string",
+                "audience_row_key": "string",
+                "prompt_version": int
+            }
         }
-    }
+    
+    Response:
+        HTTP 200:
+            {
+                "status": "success",
+                "row_key": "string",
+                "chat_session_id": "string",
+                "generated_title": "string",
+                "followup_questions": ["string"],
+                "llm_logs": {}
+            }
+    
+    Error:
+        HTTP 400: {"error": "Missing required field(s): <fields>"} | {"error": "Invalid JSON format in request body."} | {"error": "Missing required parameter: <param>"}
+        HTTP 500: {"error": "RowKey not found", "details": "<error>", "message": "The specified response does not exist in the database"} | {"error": "Failed to generate follow-up questions", "details": "<error>"}
     """
     logging.info('Generate follow-up questions endpoint called.')
 
@@ -1734,7 +2066,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="health_check_critical")
 @app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
 def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
-    """
+    """ 
     Health check endpoint for critical functions: promptflow and generate_followup.
 
     Tests:
@@ -1744,6 +2076,43 @@ def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
     4. Generate followup: Follow-up question generation
 
     Returns comprehensive status report and sends email to configured recipients.
+
+    Args:
+        req (func.HttpRequest): HTTP GET or POST request object.
+            - No parameters required.
+    
+    Request:
+        GET /api/health/critical_functions
+        POST /api/health/critical_functions
+        Body: None
+    
+    Response:
+        HTTP 200 (healthy):
+            {
+                "overall_status": "healthy",
+                "trigger": "manual",
+                "timestamp": "string",
+                "checks": {
+                    "database": {"status": "healthy", "latency_ms": float},
+                    "azure_openai": {"status": "healthy", "instances": []},
+                    "promptflow": {"status": "healthy", "latency_ms": float},
+                    "generate_followup": {"status": "healthy", "latency_ms": float}
+                }
+            }
+        
+        HTTP 503 (unhealthy):
+            {
+                "overall_status": "unhealthy",
+                "trigger": "manual",
+                "timestamp": "string",
+                "checks": {
+                    "database": {"status": "unhealthy", "error": "string"},
+                    ...
+                }
+            }
+    
+    Error:
+        HTTP 503: System unhealthy - one or more critical components failed health check
     """
     logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
 
@@ -1768,6 +2137,36 @@ def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="impacttracker_tasks")
 @app.route(route="impacttracker/tasks", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves impact tracker tasks for a specific user.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - user_email (str, required): User's email address to filter tasks.
+    
+    Request:
+        POST /api/impacttracker/tasks
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body:
+        {
+            "parameters": {
+                "user_email": "string"
+            }
+        }
+    
+    Response:
+        HTTP 200:
+            {
+                "success": true,
+                "data": [{...}],
+                "count": int,
+                "message": "Impact tracker tasks retrieved successfully"
+            }
+    
+    Error:
+        HTTP 400: {"error": "User email is required"}
+        HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
+    """
     logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
     try:
@@ -1815,6 +2214,30 @@ def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="impacttracker_leaders")
 @app.route(route="impacttracker/leadership", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Retrieves the list of leadership contacts for impact tracker submissions.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - No parameters required.
+    
+    Request:
+        POST /api/impacttracker/leadership
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body: {} or {"parameters": {}}
+    
+    Response:
+        HTTP 200:
+            {
+                "success": true,
+                "data": [{...}],
+                "count": int,
+                "message": "Leadership list for Impact tracker retrieved successfully"
+            }
+    
+    Error:
+        HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
+    """
     logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
     try:        
@@ -1852,6 +2275,48 @@ def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="impacttracker_update")
 @app.route(route="impacttracker/update", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Submits impact tracker feedback and task submissions for a user.
+    
+    Args:
+        req (func.HttpRequest): HTTP POST request object.
+            - user_email (str, required): User's email address.
+            - task_submissions (list, required): List of task submission objects with impact data.
+    
+    Request:
+        POST /api/impacttracker/update
+        Headers: x-functions-key (required), Content-Type: application/json
+        Body:
+        {
+            "parameters": {
+                "user_email": "string",
+                "task_submissions": [
+                    {
+                        "task_id": "string",
+                        "impact_description": "string",
+                        "leader_id": "string"
+                    }
+                ]
+            }
+        }
+    
+    Response:
+        HTTP 200:
+            {
+                "success": true,
+                "data": {
+                    "submission_id": "string",
+                    "submitted_at": "string",
+                    "tasks_submitted": int,
+                    "tasks_not_submitted": int
+                },
+                "message": "Impact feedback submitted successfully"
+            }
+    
+    Error:
+        HTTP 400: {"error": "User email is required"}
+        HTTP 500: {"error": "Failed to submit impact"} | {"error": "Something went wrong.", "details": "<error_message>"}
+    """
     logging.info('Python HTTP trigger function processed a request for Impact Tracker Update.')
 
     try:

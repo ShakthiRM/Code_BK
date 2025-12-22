@@ -27,6 +27,29 @@ from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_fi
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 
+"""
+Chat Utilities Module
+======================
+This module provides comprehensive utilities for RAG-based chat operations and multi-audience messaging.
+
+Key functionalities:
+- RAG (Retrieval Augmented Generation) query execution with retry logic
+- Multi-audience parallel query processing
+- Follow-up question generation
+- Similarities/differences analysis between audience responses
+- Brand guidelines application to responses
+- Conversation history management
+- Response formatting (Markdown to HTML)
+- Unified message generation for multi-audience requests
+
+Dependencies:
+- Azure OpenAI for LLM and embeddings
+- LlamaIndex for vector store and RAG pipeline
+- Azure AI Search for vector similarity search
+- Jinja2 for prompt templating
+- Pydantic for structured output validation
+"""
+
 credential = DefaultAzureCredential(require_envvar=True)
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
 
@@ -44,7 +67,16 @@ default_static_prompt= "{'title':'Unified Message','Question':'Create a single o
 unified_message_prompt=json.loads(os.getenv("FOLLOWUP_STATIC_PROMPT_MULTI_AUDIENCE",default_static_prompt).replace("'",'"')),
 
 def update_followups(followup_questions, is_multi_audience):
+    """
+    Update follow-up questions list based on audience type.
 
+    Args:
+        followup_questions (list): List of follow-up question dictionaries.
+        is_multi_audience (bool): Whether the request involves multiple audiences.
+
+    Returns:
+        list: Updated follow-up questions with unified message prompt prepended for multi-audience.
+    """
     final_follow_ups = followup_questions
     
     if is_multi_audience:
@@ -54,7 +86,18 @@ def update_followups(followup_questions, is_multi_audience):
 
 # Pydantic models for structured output
 class SimilaritiesDifferencesResponse(BaseModel):
-    """Structured response for similarities and differences analysis between two audience responses."""
+    """
+    Pydantic model for structured LLM output in multi-audience comparison analysis.
+
+    Used with Azure OpenAI's structured output feature to parse comparison
+    results into validated fields. Ensures consistent JSON schema for
+    similarities/differences extraction between two audience responses.
+
+    Attributes:
+        similarities: List of up to 5 key similarities between responses.
+        differences: List of up to 5 key differences between responses.
+        combined_summary: HTML table comparing results side-by-side.
+    """
     
     similarities: List[str] = Field(
         description="List of key similarities between the two audience responses (max 5 items)",
@@ -71,7 +114,19 @@ class SimilaritiesDifferencesResponse(BaseModel):
 logger = logging.getLogger(__name__)
 
 def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, image_id=None):
+    """
+    Build conversation history from SQL database for a chat session.
 
+    Args:
+        chat_session_id (str): Unique identifier for the chat session.
+        user_email (str): Email of the user.
+        task_type (str): Type of task (e.g., "Blog Review & Refine", "Image").
+        blog_id (str, optional): Blog ID for blog-related tasks. Defaults to None.
+        image_id (str, optional): Image ID for image-related tasks. Defaults to None.
+
+    Returns:
+        list: List of chat history dictionaries with inputs and outputs.
+    """
     connection = get_sql_connection()
     cursor = connection.cursor()
 
@@ -154,7 +209,16 @@ ERROR_CODE_MAP = {
 
 def generate_prompt_title_llm(query: str, response_text: str, model_selected: str, audience_row_key: str):
     """
-    Generates a short (max 5 words) title for the conversation using your LLM wrapper.
+    Generate a short conversation title using LLM.
+
+    Args:
+        query (str): User query text.
+        response_text (str): Assistant response text.
+        model_selected (str): Selected model name (unused, kept for compatibility).
+        audience_row_key (str): Audience row key (unused, kept for compatibility).
+
+    Returns:
+        str: Generated title (max 5 words) or "Untitled" on failure.
     """
     # Use existing function to get LLM instance
     llm, _ = get_llm_chat_instance(maxTokens=100)
@@ -185,6 +249,15 @@ def generate_prompt_title_llm(query: str, response_text: str, model_selected: st
         return "Untitled"
 
 def get_status_code(e: Exception) -> int:
+    """
+    Extract HTTP status code from an exception.
+
+    Args:
+        e (Exception): The exception to extract status code from.
+
+    Returns:
+        int: HTTP status code (defaults to 500 if not determinable).
+    """
     # Direct attribute from exception (preferred)
     code = getattr(e, "status_code", None)
     if code:
@@ -204,6 +277,16 @@ def get_status_code(e: Exception) -> int:
     return 500
 
 def append_blog_content_to_query(query, blog_id):
+    """
+    Append blog content from blob storage to a query string.
+
+    Args:
+        query (str): Original query string.
+        blog_id (str): Unique identifier for the blog.
+
+    Returns:
+        str: Query with blog content appended, or original query if not found.
+    """
     container_name = "ama-blog-content"
     folder_name = blog_id
     file_name_final = "final_context.json"
@@ -223,6 +306,16 @@ def append_blog_content_to_query(query, blog_id):
 
 
 def append_image_content_to_query(query, image_ids):
+    """
+    Append image content from blob storage to a query string.
+
+    Args:
+        query (str): Original query string.
+        image_ids (list): List of image IDs to fetch content from.
+
+    Returns:
+        str: Query with all image contents appended.
+    """
     logging.info("Appending image contents to the query...")
     container_name = "ama-image-content"
 
@@ -252,18 +345,45 @@ def append_image_content_to_query(query, image_ids):
     return query
 
 def num_tokens_from_string(string: str, encoding_name: str = "cl100k_base") -> int:
+    """
+    Count the number of tokens in a string using tiktoken.
+
+    Args:
+        string (str): Text to count tokens for.
+        encoding_name (str, optional): Tiktoken encoding name. Defaults to "cl100k_base".
+
+    Returns:
+        int: Number of tokens in the string.
+    """
     encoding = tiktoken.get_encoding(encoding_name)
     num_tokens = len(encoding.encode(string))
     return num_tokens
 
 
 def format_turn(speaker: str, message: str) -> str:
+    """
+    Format a single conversation turn with speaker label.
+
+    Args:
+        speaker (str): Speaker identifier (e.g., "user", "assistant").
+        message (str): The message content.
+
+    Returns:
+        str: Formatted turn string.
+    """
     return f"{speaker}:\n{message}\n"
 
 
 def format_conversation(history: list) -> str:
-    
+    """
+    Format conversation history into a string, trimmed to token limits.
 
+    Args:
+        history (list): List of history items with inputs and outputs.
+
+    Returns:
+        tuple: (full_result, trimmed_result) - Full and trimmed conversation strings.
+    """
     result = ""
     conversation_history = []
 
@@ -312,6 +432,15 @@ def format_conversation(history: list) -> str:
 
 
 def clean_markdown(input: str) -> str:
+    """
+    Clean and fix markdown code block formatting.
+
+    Args:
+        input (str): Raw markdown string with potential formatting issues.
+
+    Returns:
+        str: Cleaned markdown with properly closed code blocks.
+    """
     start = 0
     inBlock = False
     result = ""
@@ -338,13 +467,31 @@ def clean_markdown(input: str) -> str:
 
 
 def format_reply(reply: str) -> str:
+    """
+    Format and clean an LLM reply for display.
+
+    Args:
+        reply (str): Raw reply text from LLM.
+
+    Returns:
+        str: Cleaned and formatted reply string.
+    """
     reply = clean_markdown(reply)
     reply = reply.replace("|\n\n|", "|\n|").strip('assistant:').strip()
     return reply
 
 
 def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
-    
+    """
+    Convert markdown text to styled HTML with CSS classes.
+
+    Args:
+        text (str): Markdown text to convert.
+        markdown_formatting (bool, optional): Whether to apply markdown conversion. Defaults to True.
+
+    Returns:
+        str: HTML string with bot-response CSS classes applied.
+    """
     if markdown_formatting: 
         output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
     else:
@@ -422,7 +569,16 @@ def apply_comparison_table_classes(html: str) -> str:
 
 
 def _inject_class(tag: str, class_name: str) -> str:
-    """Inject clean CSS class and remove all inline styles and existing classes from tag."""
+    """
+    Inject a CSS class into an HTML tag, removing existing styles and classes.
+
+    Args:
+        tag (str): HTML tag string to modify.
+        class_name (str): CSS class name to inject.
+
+    Returns:
+        str: Modified tag with clean CSS class applied.
+    """
     if not tag or not isinstance(tag, str):
         return tag
     
@@ -448,6 +604,16 @@ def _inject_class(tag: str, class_name: str) -> str:
 
 
 def get_table_entities(query, params=None):
+    """
+    Execute a SQL query and return results as list of dictionaries.
+
+    Args:
+        query (str): SQL query to execute.
+        params (list, optional): Query parameters. Defaults to None.
+
+    Returns:
+        list: List of dictionaries with column names as keys.
+    """
     connection = get_sql_connection()
     cursor = connection.cursor()
     cursor.execute(query, params or [])
@@ -462,6 +628,17 @@ def get_table_entities(query, params=None):
 
 
 def getIfExists(doc, fieldName, notExistValue):
+    """
+    Safely get a field value from a dictionary with a fallback default.
+
+    Args:
+        doc (dict): Dictionary to extract value from.
+        fieldName (str): Key to look up.
+        notExistValue: Default value if key doesn't exist or is None.
+
+    Returns:
+        Value from dictionary or notExistValue if not found.
+    """
     try:
         if fieldName in doc and doc[fieldName] is not None:
             return doc[fieldName]
@@ -472,6 +649,19 @@ def getIfExists(doc, fieldName, notExistValue):
 
 
 def get_persona_details(persona_row_key):
+    """
+    Retrieve persona configuration details from the database.
+
+    Args:
+        persona_row_key (str): Unique row key for the persona.
+
+    Returns:
+        tuple: (entity, index_name, metadata_column, odata_filter, audience_name, 
+                frontend_description, backend_description)
+
+    Raises:
+        ValueError: If persona with given row key is not found.
+    """
     query = f"SELECT * FROM {PersonaListGet} WHERE RowKey = ?"
     result = get_table_entities(query, [persona_row_key])
 
@@ -504,14 +694,17 @@ def get_persona_details(persona_row_key):
         raise ValueError(f"Persona with RowKey {persona_row_key} not found.")
 
 
-# def get_backend_summary(curr_persona_entity):
-#     backend_summary = getIfExists(curr_persona_entity, 'BackendSummary', None)
-
-#     if backend_summary:
-#         return f"\n## Backend Summary:\n{backend_summary}"
-#     return ""
 
 def get_backend_summary(curr_persona_entity):
+    """
+    Extract backend summary description from persona entity.
+
+    Args:
+        curr_persona_entity (dict): Persona entity dictionary.
+
+    Returns:
+        str: Backend summary description or empty string.
+    """
     audience_description_backend_1 = getIfExists(curr_persona_entity, 'Summary_Backend', "")
     # audience_description_backend_2 = getIfExists(curr_persona_entity, 'Summary_Backend_2', "")
     # audience_description_backend_3 = getIfExists(curr_persona_entity, 'Summary_Backend_3', "")
@@ -520,6 +713,19 @@ def get_backend_summary(curr_persona_entity):
     return audience_description_backend
 
 def initialize_prompt_simplify(audience_name, conversation, audience_description_frontend, audience_description_backend, prompt_version=0):
+    """
+    Initialize QA prompt template with audience-specific context.
+
+    Args:
+        audience_name (str): Name of the target audience.
+        conversation (str): Formatted conversation history.
+        audience_description_frontend (str): Frontend description of audience.
+        audience_description_backend (str): Backend description of audience.
+        prompt_version (int, optional): Prompt template version. Defaults to 0.
+
+    Returns:
+        PromptTemplate: Rendered prompt template for RAG queries.
+    """
     logging.info(f"Using prompt version - {prompt_version}")
 
     template_map = {
@@ -542,8 +748,19 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
 
 
 def marketingMessageRetriever(vector_store_index_curr, qa_prompt, topK, output_cls=None, pop_filter=None):
- 
+    """
+    Create a RAG query engine for marketing message retrieval.
 
+    Args:
+        vector_store_index_curr: LlamaIndex vector store index.
+        qa_prompt: QA prompt template.
+        topK (int): Number of top results to retrieve.
+        output_cls (class, optional): Pydantic output class for structured output.
+        pop_filter: OData filter for vector store queries.
+
+    Returns:
+        RetrieverQueryEngine: Configured query engine for RAG.
+    """
     retriever_qf = vector_store_index_curr.as_retriever(
 
         similarity_top_k=topK,
@@ -620,6 +837,22 @@ async def _execute_query_with_retry_with_history(
     topK: int = 5,
     task:str = "response"
     ):
+    """
+    Execute query with retry logic and collect metrics history.
+
+    Args:
+        index_name (str): Name of the vector store index.
+        metadata_string_column (str): Column name for metadata filtering.
+        query (str): User query to execute.
+        iteration (int): Current iteration number.
+        qa_prompt: QA prompt template.
+        persona_odata_filter: OData filter for persona.
+        topK (int, optional): Number of top results. Defaults to 5.
+        task (str, optional): Task type. Defaults to "response".
+
+    Returns:
+        tuple: (response_text, metrics_list) or (None, metrics_list) on failure.
+    """
     # 1. Create the empty list to collect history
     metrics = [] 
 
@@ -652,7 +885,15 @@ async def _execute_query_with_retry_with_history(
         return None, metrics
 
 def log_attempt_count(retry_state: RetryCallState):
-    """Logs the final number of attempts when the function succeeds or fails."""
+    """
+    Log the final number of retry attempts after function execution.
+
+    Args:
+        retry_state (RetryCallState): Tenacity retry state object.
+
+    Returns:
+        None
+    """
     # retry_state.attempt_number is 1-indexed (1, 2, 3...)
     # The number of *retries* is always attempt_number - 1
     retries = retry_state.attempt_number - 1
@@ -682,10 +923,29 @@ async def _execute_query_with_retry(
     metrics: list = []
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    Execute a single query with automatic retry using tenacity.
+    Execute a RAG query with automatic retry logic using tenacity.
+
+    Performs end-to-end query execution including vector store initialization,
+    LLM/embedding setup, and response generation. Automatically retries up to
+    3 times with exponential backoff on failure.
+
+    Args:
+        index_name (str): Name of the Azure AI Search index.
+        metadata_string_column (str): Column name for metadata string filtering.
+        query (str): User query to execute against the RAG pipeline.
+        iteration (int): Current iteration number for logging.
+        qa_prompt: LlamaIndex PromptTemplate for question-answering.
+        persona_odata_filter: OData filter string for persona-based filtering.
+        topK (int, optional): Number of top results to retrieve. Defaults to 5.
+        task (str, optional): Task type for model selection. Defaults to "response".
+        metrics (list, optional): List to collect metrics from each attempt.
 
     Returns:
-        Tuple of (response_text, metrics_dict)
+        Tuple[str, Dict[str, Any]]: (response_text, metrics_list) containing
+            the generated response and collected metrics from all attempts.
+
+    Raises:
+        Exception: Re-raises any exception after all retry attempts exhausted.
     """
     start_time = time.time()
     error_details = ""
@@ -786,8 +1046,18 @@ async def _run_parallel_queries(
     """
     Run multiple query iterations in parallel and collect all metrics.
 
+    Args:
+        index_name (str): Name of the vector store index.
+        metadata_string_column (str): Column name for metadata filtering.
+        query (str): User query to execute.
+        no_of_iterations (int): Number of parallel iterations.
+        qa_prompt: QA prompt template.
+        persona_odata_filter: OData filter for persona.
+        topK (int, optional): Number of top results. Defaults to 5.
+        task (str, optional): Task type. Defaults to "response".
+
     Returns:
-        Tuple of (responses_list, metrics_list, error_message)
+        tuple: (responses_list, metrics_list, error_message)
     """
     responses = []
     all_metrics = []
@@ -842,6 +1112,15 @@ async def _run_parallel_queries(
 
 
 def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
+    """
+    Apply brand guidelines refinement to a response using LLM.
+
+    Args:
+        response_text (str): Original response text to refine.
+
+    Returns:
+        tuple: (refined_text, metrics_dict) - Refined response and processing metrics.
+    """
     start_time = time.time()
 
     try:
@@ -906,15 +1185,33 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
 
 
 def replace_em_dashes(text, replacement=', '):
-    """Replace em dashes and similar characters with specified replacement"""
-    # # Matches em dash, en dash, and double hyphens with optional surrounding spaces
-    # pattern = r'\s*[—–]\s*|\s*--\s*'
-    # return re.sub(pattern, replacement, text)
+    """
+    Replace em dashes with a specified replacement character.
 
+    Args:
+        text (str): Text containing em dashes.
+        replacement (str, optional): Replacement string. Defaults to ', '.
+
+    Returns:
+        str: Text with em dashes replaced.
+    """
     return text.replace("—", replacement)
 
 def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response") -> dict:
+    """
+    Execute RAG-based marketing message generation with parallel iterations.
 
+    Args:
+        audience_row_key (str): Persona row key for audience targeting.
+        query (str): User query to process.
+        conversation (str): Formatted conversation history.
+        no_of_iterations (int): Number of parallel iterations to run.
+        prompt_version (int, optional): Prompt version to use. Defaults to 0.
+        task (str, optional): Task type ("response" or "follow_up"). Defaults to "response".
+
+    Returns:
+        dict: Response containing reply, metrics, and logs.
+    """
     from utils.utils_openai import topK
 
     if task=="follow_up":
@@ -1077,6 +1374,18 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
 
 def extract_and_validate_parameters(req):
+    """
+    Extract and validate request parameters for chat API.
+
+    Args:
+        req: HTTP request object or dictionary with parameters.
+
+    Returns:
+        dict: Validated parameters dictionary.
+
+    Raises:
+        ValueError: If required fields are missing or invalid.
+    """
     try:
         activity_req = req.get_json()
         activity = activity_req.get("parameters", {})
@@ -1135,6 +1444,17 @@ def extract_and_validate_parameters(req):
 
 
 def prepare_query(query, task_type, params):
+    """
+    Prepare query by appending critical instructions and content based on task type.
+
+    Args:
+        query (str): Original user query.
+        task_type (str): Type of task (e.g., "Blog Review & Refine", "Image").
+        params (dict): Request parameters including blog_id or image_id.
+
+    Returns:
+        str: Enhanced query with appended content and instructions.
+    """
     task_critical_instructions = get_task_critical_instructions(task_type)
     if task_critical_instructions:
         query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
@@ -1159,7 +1479,20 @@ def prepare_query(query, task_type, params):
 
 
 def generate_followup_questions(query, audiences_list, formatted_responses, task_type, conversation, prompt_version):
+    """
+    Generate follow-up questions based on query and response.
 
+    Args:
+        query (str): Original user query.
+        audiences_list (list): List of audience dictionaries.
+        formatted_responses (list): List of formatted response dictionaries.
+        task_type (str): Type of task being performed.
+        conversation (str): Conversation history.
+        prompt_version (int): Prompt version to use.
+
+    Returns:
+        tuple: (generated_title, followup_questions, llm_logs)
+    """
     ## Parsing first audience and response for followup
     first_audience = audiences_list[0]
     first_response = formatted_responses[0]
@@ -1304,6 +1637,17 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
 
 
 def parse_followup_response(response_text, task_type, audiences_list):
+    """
+    Parse LLM response to extract title and follow-up questions.
+
+    Args:
+        response_text (str): Raw response text from LLM.
+        task_type (str): Type of task for fallback title generation.
+        audiences_list (list): List of audience dictionaries for title formatting.
+
+    Returns:
+        tuple: (generated_title, followup_questions) - Title and list of up to 3 questions.
+    """
     generated_title = ""
     followup_questions = []
     audience_names_formatted = " and ".join([audience['audience_selected'] for audience in audiences_list])

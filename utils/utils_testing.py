@@ -3,6 +3,21 @@ import uuid
 from copy import deepcopy
 import numpy as np
 
+"""
+Testing Utilities Module
+=========================
+This module provides utilities for load testing and performance benchmarking.
+
+Key functionalities:
+- Test payload generation with unique session IDs
+- Latency metrics calculation (min, max, avg, percentiles)
+- Logging configuration for parallel test execution
+
+Dependencies:
+- NumPy for statistical calculations
+- UUID for unique test identifiers
+"""
+
 TESTING_KEYS = ["test_num", "status","status_percentage","latency","llm_logs"]
 
 # ---------- LOGGING ----------
@@ -14,7 +29,19 @@ logging.basicConfig(
 
 # ---------- HELPERS ----------
 def make_payload(base_payload: dict):
-    """Clone the base payload and inject unique session IDs."""
+    """
+    Create a test payload with unique session identifiers.
+
+    Clones the base payload and injects unique UUIDs for
+    chat_session_id and row_key to ensure test isolation.
+
+    Args:
+        base_payload (dict): Template payload to clone.
+            Should contain a 'parameters' dict.
+
+    Returns:
+        dict: New payload with unique session IDs prefixed with 'test-parallel-'.
+    """
     payload = deepcopy(base_payload)
     params = payload.get("parameters", {})
     params["chat_session_id"] = "test-parallel-" + str(uuid.uuid4())
@@ -25,7 +52,22 @@ def make_payload(base_payload: dict):
 
 
 def calculate_latency_metrics(results):
+    """
+    Calculate latency statistics from test results.
 
+    Computes summary statistics (min, max, average) and percentiles
+    (P25, P50, P75, P95, P99) from latency measurements.
+
+    Args:
+        results (list): List of result dicts, each containing a 'latency' key
+            with numeric latency value in seconds.
+
+    Returns:
+        dict: Statistics dictionary with 'summary' and 'percentiles' keys,
+            or None if results is empty/falsy.
+            - summary: min, average, max latency values
+            - percentiles: P25, P50, P75, P95, P99 values
+    """
     if results:
         # 1. Extract latencies into a NumPy array
         latencies = np.array([r["latency"] for r in results])
