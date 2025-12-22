@@ -60,7 +60,7 @@ tasks_config = {
 }
 
 topK= int(os.getenv("topK", 5))
-Ocp_Apim_Subscription_Key=os.getenv("Ocp_Apim_Subscription_Key")
+Ocp_Apim_Subscription_Key=os.getenv("Ocp_Apim_Subscription_Key", "")
 
 def get_task_config(task: str = 'response'):
     """
