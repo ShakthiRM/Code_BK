@@ -1,12 +1,13 @@
 import os
 import logging
+import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from jinja2 import Environment, FileSystemLoader
 from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
 from utils.utils_db import get_impact_tracker_tasks, db_schema
-
+from tests.test_data import HEALTH_CHECK_EMAIL_RECIPIENTS
 """
 Utils Email Module
 ==================
@@ -60,6 +61,7 @@ def process_impact_tracker_emails(unique_users=None):
                   failed_sends, skipped_no_tasks, recipient lists, timestamp
                 * message (str): Summary message
     """
+    start_time = time.time()
     
     email_results = {
         "success": [],
@@ -113,6 +115,14 @@ def process_impact_tracker_emails(unique_users=None):
         },
         "message": f"Email sending completed. {len(email_results['success'])} successful, {len(email_results['failed'])} failed."
     }
+
+    # Send summary email to core app team
+    try:
+        elapsed_time = time.time() - start_time
+        send_impact_tracker_summary_email(HEALTH_CHECK_EMAIL_RECIPIENTS, response_data, elapsed_time)
+        logging.info("Impact tracker summary email sent to core app team.")
+    except Exception as e:
+        logging.error(f"Failed to send impact tracker summary email to core team: {e}")
 
     success = len(email_results["failed"]) == 0
     return success, response_data
@@ -250,12 +260,15 @@ def send_impact_tracker_email(user_email, task_data=None):
     # Load and render the Jinja template
     template = jinja_env.get_template('impact_email.jinja')
 
+    # Determine APP_URL based on environment
+    app_url = 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/' if db_schema and db_schema.lower() == 'staging' else 'https://ama.microsoft.com/'
+
     # Prepare template context
     template_context = {
         'user_name': 'AMA User',
         'tasks': task_data if task_data else [],
         'task_count': len(task_data) if task_data else 0,
-        'APP_URL': 'https://ama.microsoft.com/'  # This should be configured based on environment
+        'APP_URL': app_url
     }
 
     html_content = template.render(template_context)
@@ -276,6 +289,111 @@ def send_impact_tracker_email(user_email, task_data=None):
     result = poller.result()
 
     return result
+
+
+def send_impact_tracker_summary_email(recipients, email_results, elapsed_time=None):
+    """
+    Send impact tracker email summary to core app team.
+
+    Args:
+        recipients: List of email addresses to send summary to
+        email_results: Dictionary containing the email sending results
+        elapsed_time: Time taken in seconds to send all emails
+
+    Returns:
+        dict: Status of email send operation
+    """
+    logging.info(f"Sending impact tracker summary email to {len(recipients)} recipient(s).")
+
+    try:
+        client = EmailClient(
+            endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
+            credential=DefaultAzureCredential(require_envvar=True)
+        )
+
+        # Convert timestamp to PST for display
+        now_pst = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
+        timestamp_pst = now_pst.strftime("%Y-%m-%d %H:%M:%S PST")
+
+        data = email_results.get("data", {})
+        total_users = data.get("total_users", 0)
+        successful_sends = data.get("successful_sends", 0)
+        failed_sends = data.get("failed_sends", 0)
+        skipped_no_tasks = data.get("skipped_no_tasks", 0)
+        successful_recipients = data.get("successful_recipients", [])
+        failed_recipients = data.get("failed_recipients", [])
+
+        # Determine status icon
+        if failed_sends == 0:
+            status_icon = "✅"
+            status_text = "SUCCESS"
+        elif successful_sends > 0:
+            status_icon = "⚠︝"
+            status_text = "PARTIAL SUCCESS"
+        else:
+            status_icon = "❌"
+            status_text = "FAILED"
+
+        # Load and render the Jinja template
+        template = jinja_env.get_template('impact_intercept_status_email.jinja')
+
+        # Format elapsed time
+        elapsed_time_str = f"{elapsed_time / 60:.2f} minutes" if elapsed_time is not None else "N/A"
+
+        template_context = {
+            'status_icon': status_icon,
+            'status_text': status_text,
+            'timestamp_pst': timestamp_pst,
+            'total_users': total_users,
+            'successful_sends': successful_sends,
+            'failed_sends': failed_sends,
+            'skipped_no_tasks': skipped_no_tasks,
+            'successful_recipients': successful_recipients,
+            'failed_recipients': failed_recipients,
+            'elapsed_time': elapsed_time_str
+        }
+
+        html_content = template.render(template_context)
+
+        # Add db_schema to subject if it exists
+        schema_prefix = ""
+        if db_schema and db_schema.strip():
+            schema_prefix = f"[{db_schema}] "
+
+        subject = f"{status_icon} {schema_prefix}Impact Tracker Email Summary - {status_text} - {timestamp_pst}"
+
+        # Prepare recipients list
+        recipient_list = [{"address": email} for email in recipients]
+
+        message = {
+            "senderAddress": "notifications@mail.ama.microsoft.com",
+            "recipients": {
+                "to": recipient_list
+            },
+            "content": {
+                "subject": subject,
+                "html": html_content
+            },
+        }
+
+        poller = client.begin_send(message)
+        result = poller.result()
+
+        logging.info(f"Impact tracker summary email sent successfully. Status: {result['status']}")
+
+        return {
+            "status": "success",
+            "message": f"Impact tracker summary email sent to {len(recipients)} recipient(s).",
+            "email_status": result['status']
+        }
+
+    except Exception as ex:
+        logging.error(f"Failed to send impact tracker summary email: {str(ex)}")
+        return {
+            "status": "error",
+            "message": "Failed to send impact tracker summary email.",
+            "details": str(ex)
+        }
 
 
 def send_health_check_email(recipients, health_results):
@@ -358,7 +476,7 @@ def send_health_check_email(recipients, health_results):
         if overall_status == "healthy":
             status_icon = "✅"
         elif overall_status == "slow":
-            status_icon = "⚠️"
+            status_icon = "⚠︝"
         else:
             status_icon = "❌"
 
