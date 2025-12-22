@@ -20,8 +20,6 @@ variables:
     value: 'gai-audience-assistant-azfunc'
   - name: imageTag
     value: "$(Build.SourceBranchName)-v$(Build.BuildId)"
-  - name: Codeql.Cadence
-    value: 0
   - name: Codeql.PublishDatabaseLog
     value: true
   - name: Codeql.PublishDatabase

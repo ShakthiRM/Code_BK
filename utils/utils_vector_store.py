@@ -18,7 +18,7 @@ from llama_index.core import get_response_synthesizer
 from llama_index.core.response_synthesizers.type import ResponseMode
 import logging
 from utils.utils_connections import get_sql_connection
-import os
+from azure.search.documents.models import VectorizedQuery
 from azure.identity import DefaultAzureCredential
 credential = DefaultAzureCredential(require_envvar=True)
 
@@ -215,7 +215,16 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
         Returns:
             None: This implementation uses text-only search without vectors.
         """
-        return None
+
+        vector_query = VectorizedQuery(
+                    vector=self._query.query_embedding,
+                    k_nearest_neighbors=5,
+                    fields="opentextVector",
+                    kind="vector",
+                    exhaustive=True
+                )
+        return [vector_query]
+
 
     def _limit_search_terms(self, full_text_query):
         """
@@ -266,9 +275,10 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
         """
         search_query = self._limit_search_terms(search_query)
 
+            ## Hybrid Search - Full Text + Vector query
         results = self._search_client.search(
             search_text=search_query,
-            vector_queries=vectors,
+            vector_queries=self._create_query_vector(), #remove to make it full text only
             top=self._query.similarity_top_k,
             select=self._select_fields,
             filter=self._odata_filter,
