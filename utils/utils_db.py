@@ -7,6 +7,45 @@ from utils.utils_openai import get_task_config
 import json
 from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
 
+"""
+Utils Database Module
+=====================
+
+This module provides database operations for the AI Messaging Assistant.
+
+Overview:
+    - Manages CRUD operations for chat responses in Azure SQL Database
+    - Handles prompt history and session management
+    - Supports impact tracker functionality for usage metrics
+    - Provides standardized response builders for API outputs
+
+Functions:
+    - get_persona_details: Retrieve persona configuration from database
+    - get_impact_tracker_tasks: Get user's impact tracker tasks
+    - get_ama_usage: Get AMA usage summary statistics
+    - get_impact_leadership: Get leadership leaderboard data
+    - get_unique_ama_users: Get unique AMA users for mailing
+    - get_table_entities: Execute SQL query and return results as dicts
+    - update_response_failed: Update response status to failed
+    - insert_initial_response: Insert initial WIP response record
+    - update_ama_response: Update response with results and followups
+    - update_followup_error: Update database on followup generation failure
+    - update_followup_questions: Update followup questions separately
+    - upsert_prompt_title: Insert or update prompt history title
+    - update_impact_tracker: Submit impact tracker entries
+    - snooze_impact_tracker: Snooze impact form for user
+    - _build_response_output: Build standardized API response
+    - _build_new_response_output: Build multi-audience response output
+    - get_prompt_history: Get full chat history for a session
+    - get_share_session_history: Get shared session history
+    - get_task_critical_instructions: Get critical instructions for task type
+
+Dependencies:
+    - utils_connections: SQL connection management
+    - utils_openai: Task configuration
+    - utils_disclaimer: Responsible AI disclaimers
+"""
+
 db_schema = os.getenv("ama_db_schema", "staging")
 
 GAI_Responses= os.getenv("GAI_Responses", "GAI_Responses")
@@ -18,6 +57,15 @@ ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMap
 
 
 def get_persona_details(persona_row_key):
+    """
+    Retrieve persona configuration details from the database.
+
+    Args:
+        persona_row_key (str): Unique row key for the persona.
+
+    Returns:
+        dict: Persona entity dictionary, or None if not found.
+    """
     query = f"SELECT * FROM {PersonaListGet} WHERE RowKey = ?"
     result = get_table_entities(query, [persona_row_key])
 
@@ -28,7 +76,15 @@ def get_persona_details(persona_row_key):
     
 
 def get_impact_tracker_tasks(user_email):
-    
+    """
+    Get impact tracker tasks for a specific user.
+
+    Args:
+        user_email (str): Email address of the user.
+
+    Returns:
+        list: List of task dictionaries for the user.
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -54,6 +110,18 @@ def get_impact_tracker_tasks(user_email):
 
 
 def get_ama_usage():
+    """
+    Get AMA usage summary statistics.
+
+    Args:
+        None
+
+    Returns:
+        list: List of usage summary dictionaries with datetime values as ISO strings.
+
+    Raises:
+        Exception: If database query fails.
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -94,7 +162,15 @@ def get_ama_usage():
 
 
 def get_impact_leadership():
-    
+    """
+    Get AMA leadership leaderboard data.
+
+    Args:
+        None
+
+    Returns:
+        list: List of leader dictionaries with ranking data.
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -119,11 +195,19 @@ def get_impact_leadership():
 
 
 def get_unique_ama_users():
-          
+    """
+    Get list of unique AMA users for email notifications.
+
+    Args:
+        None
+
+    Returns:
+        list: List of user dictionaries with email information.
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
     
-    query = "EXEC {db_schema}.[GetAMAUsersForMail]" 
+    query = f"EXEC {db_schema}.[GetAMAUsersForMail]" 
 
     cursor.execute(query)
     rows = cursor.fetchall()
@@ -135,6 +219,16 @@ def get_unique_ama_users():
     return data
 
 def get_table_entities(query, params=None):
+    """
+    Execute a SQL query and return results as list of dictionaries.
+
+    Args:
+        query (str): SQL query to execute.
+        params (list, optional): Query parameters. Defaults to None.
+
+    Returns:
+        list: List of dictionaries with column names as keys.
+    """
     connection = get_sql_connection()
     cursor = connection.cursor()
     cursor.execute(query, params or [])
@@ -149,7 +243,20 @@ def get_table_entities(query, params=None):
 
 
 def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
-    
+    """
+    Update a response record to FAILED status in the database.
+
+    Args:
+        response_unformatted (str): Unformatted error response text.
+        retriever_type (str): Type of retriever used.
+        aoai_endpoint (str): Azure OpenAI endpoint URL.
+        llm_error (str): Error message from LLM.
+        no_of_iterations (int): Number of iterations attempted.
+        row_key (str): Database row key identifier.
+
+    Returns:
+        None
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -183,7 +290,17 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
     conn.close()
 
 def insert_initial_response(task_type, params, trimmed_conversation):
+    """
+    Insert initial WIP response record into the database.
 
+    Args:
+        task_type (str): Type of task (e.g., "Blog Review & Refine", "Image").
+        params (dict): Request parameters including audiences, user info, query.
+        trimmed_conversation (str): Trimmed conversation history.
+
+    Returns:
+        None
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -233,7 +350,19 @@ def insert_initial_response(task_type, params, trimmed_conversation):
     conn.close()
 
 def update_ama_response(row_key, chat_session_id, user_email, results, status_flag=None):
+    """
+    Update response record with results, followups, and status.
 
+    Args:
+        row_key (str): Database row key identifier.
+        chat_session_id (str): Chat session identifier.
+        user_email (str): User email for title table.
+        results (dict): Results containing reply, followups, metrics.
+        status_flag (int, optional): 0=FAILED, 1=DONE. Defaults to None.
+
+    Returns:
+        None
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -475,6 +604,19 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
 
 
 def upsert_prompt_title(cursor, conn, chat_session_id, user_email, title):
+    """
+    Insert or update prompt history title for a chat session.
+
+    Args:
+        cursor: Database cursor object.
+        conn: Database connection object.
+        chat_session_id (str): Chat session identifier.
+        user_email (str): User email address.
+        title (str): Generated title for the prompt.
+
+    Returns:
+        None
+    """
     upsert_query = f"""
         MERGE {PromptHistoryTitle} AS target
         USING (SELECT ? AS ChatSessionID) AS source
@@ -500,7 +642,19 @@ def upsert_prompt_title(cursor, conn, chat_session_id, user_email, title):
 
 
 def update_impact_tracker(user_email, task_submissions):
-    
+    """
+    Submit impact tracker entries for a user.
+
+    Args:
+        user_email (str): User email address.
+        task_submissions (list): List of task submission dictionaries.
+
+    Returns:
+        tuple: (submission_results dict, inserted_uuid, impact_updated_on datetime)
+
+    Raises:
+        Exception: If database operation fails.
+    """
     submission_results = {
         "success": [],
         "failed": []
@@ -691,6 +845,19 @@ def _build_new_response_output(
 
 
 def get_prompt_history(user_email, chat_session_id):
+    """
+    Get full chat history for a user's session.
+
+    Args:
+        user_email (str): User email address.
+        chat_session_id (str): Chat session identifier.
+
+    Returns:
+        dict: Structured output with task_type, tasks, audiences, chat_history.
+
+    Raises:
+        ValueError: If no history found for the session.
+    """
     conn = get_sql_connection()
     cursor = conn.cursor()
 
@@ -859,6 +1026,19 @@ def get_prompt_history(user_email, chat_session_id):
 
 
 def get_share_session_history(share_session_id, audience_row_key):
+    """
+    Get chat history for a shared session.
+
+    Args:
+        share_session_id (str): Shared session identifier.
+        audience_row_key (str): Audience row key for filtering.
+
+    Returns:
+        dict: Structured output with task_type, tasks, audiences, chat_history.
+
+    Raises:
+        ValueError: If no history found for the share session.
+    """
     import json
     conn = get_sql_connection()
     cursor = conn.cursor()
@@ -1026,6 +1206,15 @@ def get_share_session_history(share_session_id, audience_row_key):
 
 
 def get_task_critical_instructions(task_type):
+    """
+    Get critical instructions for a specific task type.
+
+    Args:
+        task_type (str): Type of task to get instructions for.
+
+    Returns:
+        str: Critical instructions text, or empty string if not found.
+    """
     logging.info(f"Fetching task_critical_instructions for task_type: {task_type}")
 
     try:
