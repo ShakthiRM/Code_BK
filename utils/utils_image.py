@@ -35,17 +35,61 @@ client = AzureOpenAI(
 
 #-------------------------------------------------------
 
+"""
+Image Processing Utilities Module
+==================================
+This module provides utilities for image processing and analysis using Azure GPT-4 Vision.
+
+Key functionalities:
+- Image analysis using Azure OpenAI GPT-4 Vision model
+- Blob storage operations for images (download, upload)
+- SQL database operations for tracking image processing status
+- Structured extraction of image content (headings, CTAs, colors, themes)
+- Asynchronous image processing pipeline
+
+Dependencies:
+- Azure Blob Storage for image storage
+- Azure OpenAI for GPT-4 Vision analysis
+- Azure SQL Database for status tracking
+"""
 
 
 # Create the BlobServiceClient object
 blob_service_client = BlobServiceClient(account_url, credential=credential)
 
 def get_curr_time():
+    """
+    Get the current UTC timestamp.
+
+    Returns:
+        datetime: Current datetime object in UTC timezone.
+    """
     # Return timezone-aware datetime in UTC
     return datetime.now(timezone.utc)
 
 # ---------- Update SQL table ----------
 def update_sql_table_image(partition_key, image_id, status, account_url, container_name, user_email, file_name, file_type, file_content,file_link, error_message=None):
+    """
+    Insert or update an image record in the SQL ImageContent table.
+
+    Uses MERGE (upsert) to either update existing record or insert new one.
+
+    Args:
+        partition_key (str): Partition key for the record.
+        image_id (str): Unique identifier for the image.
+        status (str): Current processing status.
+        account_url (str): Azure storage account URL.
+        container_name (str): Blob container name.
+        user_email (str): Email of the user who uploaded the image.
+        file_name (str): Name of the uploaded file.
+        file_type (str): Type/extension of the file.
+        file_content (str): Content or description of the file.
+        file_link (str): Link to the file in blob storage.
+        error_message (str, optional): Error message if processing failed.
+
+    Returns:
+        None
+    """
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -80,7 +124,21 @@ def update_sql_table_image(partition_key, image_id, status, account_url, contain
 
 
 #--------Download contect from blob-----------------
-def download_blob(blob_service_client: BlobServiceClient, container_name: str, image_path: str) -> bytes:
+def download_blob(blob_service_client: BlobServiceClient, container_name: str, image_path: str):
+    """
+    Download an image blob from Azure Blob Storage.
+
+    Args:
+        blob_service_client (BlobServiceClient): Azure Blob Service client instance.
+        container_name (str): Name of the container holding the blob.
+        image_path (str): Path to the image blob within the container.
+
+    Returns:
+        bytes: Raw binary data of the downloaded image.
+
+    Raises:
+        Exception: If download fails due to network or access issues.
+    """
     try:
         blob_client = blob_service_client.get_blob_client(container=container_name, blob=image_path)
         data = blob_client.download_blob().readall()
@@ -92,6 +150,18 @@ def download_blob(blob_service_client: BlobServiceClient, container_name: str, i
 
 
 def upload_blob_data_image(blob_service_client: BlobServiceClient, container_name: str, blob_name: str, data):
+    """
+    Upload image data to Azure Blob Storage.
+
+    Args:
+        blob_service_client (BlobServiceClient): Azure Blob Service client instance.
+        container_name (str): Name of the target container.
+        blob_name (str): Name/path for the blob in the container.
+        data: Binary data to upload (bytes or file-like object).
+
+    Returns:
+        None: Blob is uploaded with overwrite enabled.
+    """
     blob_client = blob_service_client.get_blob_client(container=container_name, blob=blob_name)
     
     # Upload the blob data - default blob type is BlockBlob
@@ -99,7 +169,18 @@ def upload_blob_data_image(blob_service_client: BlobServiceClient, container_nam
 
 
 def save_to_file_image(data, folder_name, file_name, file_format="json"):
-    """Save data to JSON file"""
+    """
+    Save image analysis data to blob storage as a JSON file.
+
+    Args:
+        data: Data to save (typically dict with image analysis results).
+        folder_name (str): Folder/prefix path in blob storage.
+        file_name (str): Name of the file (without extension).
+        file_format (str, optional): Output format. Defaults to "json".
+
+    Returns:
+        bool: True if save succeeded, False otherwise.
+    """
     try:
         if file_format == "json":
             data_output = bytes(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -112,9 +193,19 @@ def save_to_file_image(data, folder_name, file_name, file_format="json"):
     
 
 def update_table_status_image(partition_key, image_id, status, **kwargs):
-    f"""
-    Updates or inserts a record in the Azure SQL {ImageContent} table.
-    Equivalent to the old Azure Table Storage upsert.
+    """
+    Update or insert an image processing status record in the ImageContent SQL table.
+
+    Uses MERGE (upsert) to either update existing record or insert new one.
+
+    Args:
+        partition_key (str): Partition key for the record (typically user/tenant identifier).
+        image_id (str): Unique identifier for the image.
+        status (str): Current processing status (e.g., 'Processing', 'Completed', 'Failed').
+        **kwargs: Additional columns to update/insert (e.g., file_content, error_message).
+
+    Returns:
+        bool: True if upsert succeeded, False otherwise.
     """
     try:
         conn = get_sql_connection()
@@ -169,43 +260,20 @@ def update_table_status_image(partition_key, image_id, status, **kwargs):
 #------------------------------------------------------------------------
 
 
-
-
-
-# def json_to_free_text(data, indent=0):
-#     if isinstance(data, str):
-#         try:
-#             data = json.loads(data)
-#         except json.JSONDecodeError:
-#             return data  # Return raw string if not valid JSON
-
-#     text_lines = []
-#     if isinstance(data, dict):
-#         for key, value in data.items():
-#             if isinstance(value, (dict, list)):
-#                 text_lines.append(" " * indent + f"{key.capitalize()}:")
-#                 text_lines.append(json_to_free_text(value, indent + 4))
-#             else:
-#                 text_lines.append(" " * indent + f"{key.capitalize()}: {value}")
-
-#     elif isinstance(data, list):
-#         for i, item in enumerate(data, start=1):
-#             if isinstance(item, dict):
-#                 flat_parts = [f"{k.capitalize()}: {v}" for k, v in item.items()]
-#                 text_lines.append(" " * indent + f"- " + ", ".join(flat_parts))
-#             elif isinstance(item, list):
-#                 text_lines.append(json_to_free_text(item, indent))
-#             else:
-#                 text_lines.append(" " * indent + f"- {item}")
-
-#     else:
-#         text_lines.append(" " * indent + str(data))
-
-#     return "\n".join(text_lines)
-
 def json_to_structured_text(data: bytes) -> str:
+    """
+    Convert JSON image analysis data to human-readable structured text.
 
+    Parses the JSON response from image analysis and formats it into
+    a readable text format with sections for heading, sub-headings,
+    CTA buttons, colors, theme, style, and summary.
 
+    Args:
+        data (bytes): Raw JSON data as bytes containing image analysis results.
+
+    Returns:
+        str: Formatted text representation of the image analysis.
+    """
     text = data.decode("utf-8")
 
     parsed = json.loads(text)
@@ -268,6 +336,23 @@ def json_to_structured_text(data: bytes) -> str:
     return "\n".join(parts)
 
 def analyze_image(data_url: str, extension: str, folder_name: str):
+    """
+    Analyze an image using Azure OpenAI GPT-4 Vision model.
+
+    Extracts structured information including headings, sub-headings,
+    CTA buttons, product placement, theme, colors, style, and overall summary.
+
+    Args:
+        data_url (str): Base64 data URL of the image (format: data:image/[ext];base64,...).
+        extension (str): File extension of the image (.jpg, .jpeg, .png).
+        folder_name (str): Folder name used as image_id for saving results.
+
+    Returns:
+        dict: Result dictionary containing:
+            - status (str): 'Success' or 'Error'
+            - image_id (str): The folder_name/image identifier
+            - message (str, optional): Error message if status is 'Error'
+    """
     try:
         logging.info("Analysing image...")
 
@@ -337,8 +422,6 @@ def analyze_image(data_url: str, extension: str, folder_name: str):
         """
         )
 
-
-
         response = client.chat.completions.create(
             model=AZURE_OPENAI_DEPLOYMENT,
             messages=[
@@ -374,7 +457,20 @@ def analyze_image(data_url: str, extension: str, folder_name: str):
 
 
 def find_image_files(container_name, image_id):
-    """Find image files in blob storage for given image_id"""
+    """
+    Find all image files in blob storage for a given image_id prefix.
+
+    Searches for .jpg, .jpeg, and .png files within the specified
+    image_id folder/prefix in the container.
+
+    Args:
+        container_name (str): Name of the blob container to search.
+        image_id (str): Image identifier used as folder prefix.
+
+    Returns:
+        list: List of image filenames found (without path prefix).
+              Returns empty list if no images found or on error.
+    """
     try:
         container_client = blob_service_client.get_container_client(container_name)
         blobs = container_client.list_blobs(name_starts_with=f"{image_id}/")
@@ -393,7 +489,26 @@ def find_image_files(container_name, image_id):
         return []
 
 async def process_single_image_async(image_id, user_email, container_name, partition_key, file_type):
-    """Process a single image asynchronously"""    
+    """
+    Process a single image asynchronously through the analysis pipeline.
+
+    Downloads the image, analyzes it using GPT-4 Vision, and updates
+    the SQL database with processing status throughout the workflow.
+
+    Args:
+        image_id (str): Unique identifier for the image to process.
+        user_email (str): Email of the user who uploaded the image.
+        container_name (str): Blob container where the image is stored.
+        partition_key (str): Partition key for SQL table operations.
+        file_type (str): Type of file being processed (e.g., 'image').
+
+    Returns:
+        dict: Processing result with status and image_id.
+
+    Raises:
+        ValueError: If image_id or user_email are invalid or no image files found.
+        Exception: If processing fails (status updated to 'Failed' in DB).
+    """
     try:
         # Validate inputs
         if not image_id or not isinstance(image_id, str):
@@ -445,6 +560,22 @@ async def process_single_image_async(image_id, user_email, container_name, parti
         raise
 
 def image_status_update(file_type, file_name, image_id, partition_key):
+    """
+    Process an image file and update its status in the database.
+
+    Downloads the image, converts to base64, analyzes with GPT-4 Vision,
+    and updates SQL table with final status (Completed/Failed).
+
+    Args:
+        file_type (str): Type of content ('image' for image processing).
+        file_name (str): Name of the image file in blob storage.
+        image_id (str): Unique identifier for the image.
+        partition_key (str): Partition key for SQL table operations.
+
+    Returns:
+        dict: Result dictionary with 'status' ('Success' or 'Error')
+              and 'image_id' or 'message' for errors.
+    """
     try:
         update_table_status_image(partition_key, image_id, "Processing")
         logging.info(f"Processing image: {file_name}")

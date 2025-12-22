@@ -18,7 +18,197 @@ from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
 from utils.utils_email import send_email
 
+"""
+Promptflow Orchestration Module
+===============================
+
+This module provides the core orchestration logic for the AMA (AI Messaging Assistant) prompt flow.
+
+Overview:
+    - Orchestrates end-to-end query processing for marketing content generation
+    - Supports single-audience, multi-audience, and unified message modes
+    - Manages asynchronous parallel execution across multiple target audiences
+    - Handles database persistence, email notifications, and comprehensive logging
+
+Key Workflows:
+    1. Single-Audience Mode: Generate content for one target audience
+    2. Multi-Audience Mode: Generate separate tailored content for 2+ audiences in parallel
+    3. Unified Message Mode: Create one message effective across multiple audiences
+
+Functions:
+    - promptflow_local: Main orchestration function for query processing
+
+Dependencies:
+    - utils_chat: Query preparation, RAG execution, follow-up generation
+    - utils_db: Database operations for response persistence
+    - utils_email: Email notification dispatch
+    - utils_testing: Test payload transformations
+"""
+
 def promptflow_local(test_num:int, req):
+    """Execute the main prompt flow logic for processing user queries with single or multi-audience support.
+
+    **Business Overview:**
+
+    This is the core orchestration function for the marketing content generation system. It handles
+    user requests to create tailored messaging for different target audiences (e.g., executives, 
+    technical teams, general public). The system can generate separate messages for each audience or
+    create a unified message that works across multiple audiences.
+
+    **Technical Overview:**
+
+    This function orchestrates the complete end-to-end workflow for query processing, including:
+
+    1. HTTP request parsing and parameter validation
+    2. Single-audience, multi-audience, or unified message mode detection
+    3. Asynchronous parallel query execution across selected audiences
+    4. LLM-powered response generation with brand guideline compliance
+    5. Follow-up question generation for continued user engagement
+    6. Comparative analysis generation (for multi-audience scenarios)
+    7. Database persistence of all interactions and metadata
+    8. Background email notification dispatch to users
+
+    **Workflow Modes:**
+
+    1. **Single-Audience Mode**: Generates content for one target audience
+    2. **Multi-Audience Mode**: Generates separate, tailored content for 2+ audiences in parallel
+    3. **Unified Message Mode**: Creates one message that effectively addresses multiple audiences
+
+    Args:
+        **test_num**: Optional test identifier for automated testing and thread tracking.
+
+            When provided (not None), the function operates in test mode:
+
+            - Enables test-specific payload transformations
+            - Sets custom thread naming for debugging (e.g., "Worker-1")
+            - Disables email notifications
+            - Includes test_num in response output
+
+            Pass None for production/normal operation.
+        
+        **req**: HTTP request object from Azure Functions or Flask framework.
+
+            Expected to contain JSON payload with the following required fields:
+
+            - 'query' (str): The user's content generation request
+            - 'user_email' (str): Requester's email for notifications
+            - 'user_name' (str): Requester's display name
+            - 'task_type' (str): Type of content task (e.g., 'marketing_message')
+            - 'audiences_list' (List[Dict]): Target audience configurations, each with:
+
+              * 'audience_selected' (str): Audience name (e.g., 'Executives')
+              * 'audience_row_key' (str): Database identifier for audience
+              * 'audience_id' (str): Unique audience identifier
+
+            - 'chat_session_id' (str): Session identifier for conversation continuity
+            - 'row_key' (str): Database row identifier for this response
+            - 'no_of_iterations' (int): Number of refinement iterations (typically 1-3)
+            - 'prompt_version' (str): Version of the prompt template to use
+            - 'is_unified_message' (int): Flag for unified message mode (0 or 1)
+
+            **Optional fields**:
+
+            - 'blog_id' (str): Associated blog post identifier
+            - 'image_id' (str): Associated image identifier
+
+    Returns:
+        A tuple containing two elements:
+        
+        1. **Response Dictionary** (Dict[str, Any]) with the following structure:
+
+           - 'responses': List[Dict] - Array of audience-specific responses, each containing:
+
+                * 'audience_row_key': Database identifier for the audience
+                * 'audience_id': Unique audience identifier
+                * 'audience_selected': Human-readable audience name
+                * 'reply': HTML-formatted response content for display
+                * 'reply_unformatted': Plain text response content
+                * 'llm_url': Azure OpenAI endpoint used for generation
+                * 'llm_error_message': Any error messages from LLM calls
+                * 'status': Success/failure status for this audience
+
+           - 'followup_questions': List[Dict] - Suggested next questions (typically 3), each with:
+
+                * 'title': Brief question title/summary
+                * 'Question': Full text of the suggested question
+
+           - 'similarities_differences': str - Comparative analysis text (multi-audience only)
+                Explains how responses differ across audiences and what's shared
+
+           - 'row_key': str - Database identifier for tracking this response
+
+           - 'chat_session_id': str - Session identifier for conversation continuity
+
+           - 'status': List[str] - Status for each audience response
+
+           - 'status_percentage': float - Success rate (0.0 to 1.0)
+
+           - 'latency': float - Total processing time in seconds
+
+           - 'test_num': Optional[int] - Test identifier (if provided in input)
+
+           - 'llm_logs': Dict - Comprehensive execution metrics including:
+
+                * 'type': 'single_audience' or 'multi_audience'
+                * 'query_type': 'unified_message' or 'not unified'
+                * 'audiences': Per-audience detailed metrics (latency, retries, endpoints used)
+                * 'followup_generation': Metrics for follow-up question generation
+                * 'similarities_differences': Metrics for comparison generation
+                * 'unified_metrics': Metrics for unified message generation (if applicable)
+
+        2. **HTTP Status Code** (int):
+
+            - 200: Successful processing (even if some audiences had errors)
+            - 500: Critical failure with exception
+
+    Raises:
+        Exception: 
+            - All exceptions are caught internally and returned as error responses with status code 500.
+            - The function does not raise exceptions to callers.
+            - Errors are logged and included in the response structure for client handling.
+
+    Example:
+        **Basic Single-Audience Request:**
+
+        >>> mock_request = {
+        ...     'query': 'Create marketing content for new product launch',
+        ...     'user_email': 'marketer@company.com',
+        ...     'user_name': 'Jane Smith',
+        ...     'task_type': 'marketing_message',
+        ...     'audiences_list': [{
+        ...         'audience_selected': 'General Public',
+        ...         'audience_row_key': 'aud_001',
+        ...         'audience_id': 'general_public'
+        ...     }],
+        ...     'chat_session_id': 'session_123',
+        ...     'row_key': 'row_456',
+        ...     'no_of_iterations': 2,
+        ...     'prompt_version': 'v1',
+        ...     'is_unified_message': 0
+        ... }
+        >>> output, status = promptflow_local(test_num=None, req=mock_request)
+        >>> print(f"Status: {status}, Latency: {output['latency']}s")
+        Status: 200, Latency: 3.45s
+        
+        **Multi-Audience Request:**
+
+        >>> mock_request['audiences_list'] = [
+        ...     {'audience_selected': 'Executives', 'audience_row_key': 'aud_exec', 'audience_id': 'exec'},
+        ...     {'audience_selected': 'Engineers', 'audience_row_key': 'aud_eng', 'audience_id': 'eng'}
+        ... ]
+        >>> output, status = promptflow_local(test_num=None, req=mock_request)
+        >>> print(f"Generated {len(output['responses'])} audience-specific responses")
+        Generated 2 audience-specific responses
+    
+    Note:
+
+        - This function manages its own asyncio event loop for concurrent operations
+        - Database updates occur at multiple stages: initial insert, final update, and error states
+        - Email notifications are sent asynchronously in background threads (production mode only)
+        - All LLM interactions include comprehensive retry logic and error handling
+        - Response generation time scales with number of audiences and iterations requested
+        - The function is thread-safe and can handle concurrent requests via thread pools
+    """
 
     comprehensive_llm_logs = {}
     results = {

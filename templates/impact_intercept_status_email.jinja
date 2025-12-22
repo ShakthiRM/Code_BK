@@ -1,0 +1,45 @@
+<html>
+<body style="font-family: Arial, sans-serif; padding: 20px;">
+    <h2>{{ status_icon }} Impact Tracker Email Summary - {{ status_text }}</h2>
+    <p><strong>Timestamp:</strong> {{ timestamp_pst }}</p>
+    <p><strong>Time Taken:</strong> {{ elapsed_time }}</p>
+    
+    <h3>Summary</h3>
+    <table style="border-collapse: collapse; width: 50%;">
+        <tr style="background-color: #f2f2f2;">
+            <td style="border: 1px solid #ddd; padding: 8px;"><strong>Total Users</strong></td>
+            <td style="border: 1px solid #ddd; padding: 8px;">{{ total_users }}</td>
+        </tr>
+        <tr>
+            <td style="border: 1px solid #ddd; padding: 8px;"><strong>Successful Sends</strong></td>
+            <td style="border: 1px solid #ddd; padding: 8px; color: green;">{{ successful_sends }}</td>
+        </tr>
+        <tr style="background-color: #f2f2f2;">
+            <td style="border: 1px solid #ddd; padding: 8px;"><strong>Failed Sends</strong></td>
+            <td style="border: 1px solid #ddd; padding: 8px; color: {{ 'red' if failed_sends > 0 else 'green' }};">{{ failed_sends }}</td>
+        </tr>
+        <tr>
+            <td style="border: 1px solid #ddd; padding: 8px;"><strong>Skipped (No Tasks)</strong></td>
+            <td style="border: 1px solid #ddd; padding: 8px;">{{ skipped_no_tasks }}</td>
+        </tr>
+    </table>
+
+    {% if successful_recipients %}
+    <h3>Successful Recipients</h3>
+    <ul>
+        {% for email in successful_recipients %}
+        <li>{{ email }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if failed_recipients %}
+    <h3 style="color: red;">Failed Recipients</h3>
+    <ul>
+        {% for item in failed_recipients %}
+        <li><strong>{{ item.email | default('Unknown') }}</strong>: {{ item.reason | default('Unknown error') }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</body>
+</html>
