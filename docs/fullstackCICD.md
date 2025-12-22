@@ -11,6 +11,7 @@ This Azure DevOps pipeline automates the build, test, and deployment of a fullst
 | Section                                                   | Description                                    |
 | --------------------------------------------------------- | ---------------------------------------------- |
 | [Prerequisites](#prerequisites)                           | Azure resources and configuration requirements |
+| [Azure Artifacts Setup](#azure-artifacts-setup)           | Detailed feed configuration and authentication |
 | [Pipeline Architecture Flow](#pipeline-architecture-flow) | Visual flowchart of the complete CI/CD process |
 | [Pipeline Stages](#pipeline-stages)                       | Detailed breakdown of all pipeline stages      |
 | [Security & Compliance](#security-&-compliance)           | 1ES templates and security scanning tools      |
@@ -53,6 +54,171 @@ Create `fullstack-app-pipeline-vars` with:
 
 - **npm feed**: `AMA_fullstack_frontend`
 - **PyPI feed**: `AMA_fullstack_backend`
+
+---
+
+## Azure Artifacts Setup
+
+Azure Artifacts hosts private packages (npm & PyPI) with upstream proxying to public registries. This improves build reliability, caches dependencies, and enables access control.
+
+### **Feed Architecture**
+
+| Feed Name                | Type | Purpose                                | Upstream Source |
+| ------------------------ | ---- | -------------------------------------- | --------------- |
+| `AMA_fullstack_frontend` | npm  | Frontend React/TypeScript dependencies | npmjs.org       |
+| `AMA_fullstack_backend`  | PyPI | Backend Django/Python dependencies     | PyPI.org        |
+
+---
+
+### **Step 1: Create Feeds**
+
+1. Navigate to **Azure DevOps** → **Artifacts** → **Create Feed**
+2. Configure each feed:
+   - **Name**: `AMA_fullstack_frontend` (npm) or `AMA_fullstack_backend` (PyPI)
+   - **Scope**: Project
+   - **Upstream sources**: Check "Include packages from common public sources"
+3. Verify upstream sources in **Feed Settings** → **Upstream Sources** tab
+
+---
+
+### **Step 2: Configure Permissions**
+
+#### **Feed Roles**
+
+| Role                                        | Permissions                 | Assigned To                  |
+| ------------------------------------------- | --------------------------- | ---------------------------- |
+| **Feed Owner**                              | Full control, manage access | Admins, DevOps leads         |
+| **Feed Publisher (Contributor)**            | Publish, promote packages   | CI/CD pipelines, maintainers |
+| **Feed and Upstream Reader (Collaborator)** | Save packages from upstream | Advanced users               |
+| **Feed Reader**                             | Read and download only      | All developers               |
+
+#### **Grant Permissions**
+
+1. Navigate to **Artifacts** → Select feed → **⚙️ Settings** → **Permissions**
+2. Click **"Add users/groups"**
+3. Assign roles:
+   - **Feed Owner**: Project administrators
+   - **Feed Publisher (Contributor)**: `[Project] Build Service` (required for pipelines)
+   - **Feed Reader**: Development team
+4. Save and repeat for both feeds
+
+![Azure Artifacts Feed Permissions](./images/azure-artifacts-feed-permissions.png)
+
+**Critical**: Ensure Build Service has **Feed Publisher (Contributor)** role for pipeline authentication.
+
+---
+
+### **Step 3: Local Development Setup**
+
+#### **Prerequisites**
+
+Authenticate with Azure first:
+
+```bash
+az login
+az account set --subscription "{SUBSCRIPTION_ID}"
+```
+
+#### **Frontend (npm) Setup**
+
+1. **Generate Personal Access Token (PAT)**:
+
+   - Azure DevOps → Profile → **Personal Access Tokens** → **+ New Token**
+   - Scopes: **Packaging** → **Read** (or **Read & write** for publishing)
+   - Copy token immediately
+
+2. **Configure Authentication**:
+
+   The `.npmrc` file can be committed to Git. For local authentication, use:
+
+   ```bash
+   cd frontend
+   vsts-npm-auth -config .npmrc
+   ```
+
+   This enables npm to use the `.npmrc` file for downloading packages.
+
+   **Alternative**: Create `npmrc.user` with PAT credentials for local authentication (contains sensitive credentials - **DO NOT COMMIT**).
+
+3. **Test**:
+   ```bash
+   npm install
+   ```
+
+**Git Security**:
+
+- ✅ Commit: `.npmrc` (feed configuration only)
+- ❌ Never commit: `npmrc.user` (contains PAT credentials)
+
+---
+
+#### **Backend (PyPI) Setup**
+
+1. **Generate PAT** (same as above, ensure **Packaging** → **Read** scope)
+
+2. **Configure `pip.conf`** (local only - **DO NOT COMMIT**):
+
+   Set environment variable:
+
+   ```bash
+   export AZURE_ARTIFACTS_PAT="<YOUR_PAT>"
+   echo 'export AZURE_ARTIFACTS_PAT="<YOUR_PAT>"' >> ~/.bashrc
+   source ~/.bashrc
+   ```
+
+   Create `backend/pip.conf` with:
+
+   ```properties
+   [global]
+   index-url=https://build:${AZURE_ARTIFACTS_PAT}@pkgs.dev.azure.com/<ORG>/<PROJECT_ID>/_packaging/<FEED_NAME>/pypi/simple/
+   ```
+
+3. **Test**:
+   ```bash
+   cd backend
+   pip install -r requirements.txt
+   ```
+
+**Git Security**:
+
+- ❌ Never commit: `pip.conf` (contains credentials)
+- ✅ Add to `.gitignore`: `backend/pip.conf`
+
+---
+
+### **Step 4: Pipeline Authentication**
+
+Pipelines use `System.AccessToken` (automatic, no PAT needed):
+
+**npm**:
+
+```yaml
+- task: npmAuthenticate@0
+  inputs:
+    workingFile: "frontend/.npmrc"
+```
+
+**PyPI**:
+
+```yaml
+- task: PipAuthenticate@1
+  inputs:
+    artifactFeeds: "{PROJECT_ID}/{FEED_NAME}"
+```
+
+For Docker builds, credentials are passed via BuildKit secrets (never stored in image layers).
+
+---
+
+### **Troubleshooting**
+
+| Issue                   | Solution                                                     |
+| ----------------------- | ------------------------------------------------------------ |
+| **401 Unauthorized**    | Regenerate PAT or verify Feed Reader permissions             |
+| **Feed Not Found**      | Verify feed name, project ID, and organization in URLs       |
+| **vsts-npm-auth fails** | Run `az login` first, ensure PAT has Packaging scope         |
+| **Package Not Found**   | Add upstream source (npmjs.org/PyPI.org) in feed settings    |
+| **Docker build fails**  | Ensure `pip.conf` is created in pipeline before Docker build |
 
 ---
 

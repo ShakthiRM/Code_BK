@@ -225,6 +225,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
                 )
         return [vector_query]
 
+
     def _limit_search_terms(self, full_text_query):
         """
         Limit search terms to stay under Azure Search clause limit.
@@ -276,12 +277,12 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
 
             ## Hybrid Search - Full Text + Vector query
         results = self._search_client.search(
-                    search_text=search_query,
-                    vector_queries=self._create_query_vector(), #remove to make it full text only
-                    top=self._query.similarity_top_k,
-                    select=self._select_fields,
-                    filter=self._odata_filter,
-                )
+            search_text=search_query,
+            vector_queries=self._create_query_vector(), #remove to make it full text only
+            top=self._query.similarity_top_k,
+            select=self._select_fields,
+            filter=self._odata_filter,
+        )
 
         id_result = []
         node_result = []

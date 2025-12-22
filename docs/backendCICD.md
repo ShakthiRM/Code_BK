@@ -11,6 +11,7 @@ This Azure DevOps pipeline automates the build, test, and deployment of a **Pyth
 | Section                                                     | Description                                    |
 | ----------------------------------------------------------- | ---------------------------------------------- |
 | [Prerequisites](#prerequisites)                             | Azure resources and configuration requirements |
+| [Azure Artifacts Setup](#azure-artifacts-setup)             | Detailed feed configuration and authentication |
 | [Pipeline Architecture Flow](#pipeline-architecture-flow)   | Visual flowchart of the complete CI/CD process |
 | [Pipeline Stages](#pipeline-stages)                         | Detailed breakdown of all pipeline stages      |
 | [Security & Compliance](#security-&-compliance)             | 1ES templates and security scanning tools      |
@@ -55,6 +56,158 @@ Create `ama-pipeline-vars` with:
 - Azure subscription connection: `CMR CAP Sandbox`
 - Permissions: Contributor role on resource group
 - Container registry: Push/pull permissions to ACR
+
+---
+
+## Azure Artifacts Setup
+
+Azure Artifacts hosts private Python packages with upstream proxying to public PyPI registry. This improves build reliability, caches dependencies, and enables access control for your Azure Functions application.
+
+### **Feed Architecture**
+
+| Feed Name           | Type | Purpose                                     | Upstream Source |
+| ------------------- | ---- | ------------------------------------------- | --------------- |
+| `AMA_PublicPackage` | PyPI | Backend Azure Functions Python dependencies | PyPI.org        |
+
+---
+
+### **Step 1: Create Feed**
+
+1. Navigate to **Azure DevOps** → **Artifacts** → **Create Feed**
+2. Configure the feed:
+   - **Name**: `AMA_PublicPackage`
+   - **Scope**: Project (AI Apps and Data Science)
+   - **Upstream sources**: Check "Include packages from common public sources"
+3. Verify upstream sources in **Feed Settings** → **Upstream Sources** tab
+
+---
+
+### **Step 2: Configure Permissions**
+
+#### **Feed Roles**
+
+| Role                                        | Permissions                 | Assigned To                  |
+| ------------------------------------------- | --------------------------- | ---------------------------- |
+| **Feed Owner**                              | Full control, manage access | Admins, DevOps leads         |
+| **Feed Publisher (Contributor)**            | Publish, promote packages   | CI/CD pipelines, maintainers |
+| **Feed and Upstream Reader (Collaborator)** | Save packages from upstream | Advanced users               |
+| **Feed Reader**                             | Read and download only      | All developers               |
+
+#### **Grant Permissions**
+
+1. Navigate to **Artifacts** → Select feed → **⚙️ Settings** → **Permissions**
+2. Click **"Add users/groups"**
+3. Assign roles:
+   - **Feed Owner**: Project administrators
+   - **Feed Publisher (Contributor)**: `[Project] Build Service` (required for pipelines)
+   - **Feed Reader**: Development team
+4. Save permissions
+
+![Azure Artifacts Feed Permissions](./images/azure-artifacts-feed-permissions-backend.png)
+
+**Critical**: Ensure Build Service has **Feed Publisher (Contributor)** role for pipeline authentication.
+
+---
+
+### **Step 3: Local Development Setup**
+
+#### **Prerequisites**
+
+Authenticate with Azure first:
+
+```bash
+az login
+az account set --subscription "{SUBSCRIPTION_ID}"
+```
+
+#### **Backend (PyPI) Setup**
+
+1. **Generate Personal Access Token (PAT)**:
+
+   - Azure DevOps → Profile → **Personal Access Tokens** → **+ New Token**
+   - Scopes: **Packaging** → **Read** (or **Read & write** for publishing)
+   - Copy token immediately
+
+2. **Configure `pip.conf`** (local only - **DO NOT COMMIT**):
+
+   Set environment variable:
+
+   ```bash
+   export AZURE_ARTIFACTS_PAT="<YOUR_PAT>"
+   echo 'export AZURE_ARTIFACTS_PAT="<YOUR_PAT>"' >> ~/.bashrc
+   source ~/.bashrc
+   ```
+
+   Create `pip.conf` in your project root or `~/.config/pip/pip.conf` with:
+
+   ```ini
+   [global]
+   index-url = https://pkgs.dev.azure.com/<organization>/<projectId>/_packaging/AMA_PublicPackage/pypi/simple/
+   ```
+
+   For authentication, use:
+
+   ```bash
+   pip config set global.index-url https://<PAT>@pkgs.dev.azure.com/<organization>/<projectId>/_packaging/AMA_PublicPackage/pypi/simple/
+   ```
+
+3. **Test**:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+**Git Security**:
+
+- ❌ Never commit: `pip.conf` (contains credentials)
+- ✅ Add to `.gitignore`: `pip.conf`
+
+---
+
+### **Step 4: Pipeline Authentication**
+
+Pipelines use `System.AccessToken` (automatic, no PAT needed):
+
+**PyPI**:
+
+```yaml
+- task: PipAuthenticate@1
+  inputs:
+    artifactFeeds: "AI Apps and Data Science/AMA_PublicPackage"
+    onlyAddExtraIndex: false
+```
+
+For Docker builds, credentials are passed via BuildKit secrets (never stored in image layers):
+
+```yaml
+- task: 1ES.BuildContainerImage@1
+  inputs:
+    buildArguments: >-
+      --secret id=pip_index_url,env=PIP_INDEX_URL
+      --secret id=uv_index_cap_username,env=UV_INDEX_CAP_USERNAME
+      --secret id=uv_index_cap_password,env=UV_INDEX_CAP_PASSWORD
+      --build-arg PIP_EXTRA_INDEX_URL=$(artifactsFeedPypi)
+```
+
+**Dockerfile Usage**:
+
+```dockerfile
+RUN --mount=type=secret,id=pip_index_url,required=true \
+    --mount=type=secret,id=uv_index_cap_username,required=true \
+    --mount=type=secret,id=uv_index_cap_password,required=true \
+    pip3 install -r requirements.txt
+```
+
+---
+
+### **Troubleshooting**
+
+| Issue                   | Solution                                                     |
+| ----------------------- | ------------------------------------------------------------ |
+| **401 Unauthorized**    | Regenerate PAT or verify Feed Reader permissions             |
+| **Feed Not Found**      | Verify feed name, project ID, and organization in URLs       |
+| **Package Not Found**   | Add upstream source (PyPI.org) in feed settings              |
+| **Docker build fails**  | Ensure BuildKit secrets are properly configured in pipeline  |
+| **pip install timeout** | Check network connectivity and upstream source configuration |
 
 ---
 
