@@ -24,10 +24,7 @@ class RetrieverType(str, Enum):
     SIMPLE = "simple"                    # Current default - VectorStoreIndex retriever
     MULTI_STEP = "multi_step"            # Multi-step query decomposition
     QUERY_FUSION = "query_fusion"        # Query fusion with multiple retrieval strategies
-    # Future retrievers can be added here:
-    # RECURSIVE = "recursive"
-    # ROUTER = "router"
-    # AUTO_MERGING = "auto_merging"
+
 
 
 # Default configuration for each retriever type
@@ -44,6 +41,7 @@ RETRIEVER_CONFIGS = {
     RetrieverType.QUERY_FUSION: {
         "topK_multiplier": 1,  # Can use different topK
         "num_queries": 4,      # Number of alternative queries to generate
+        "rerank_top_n": 50,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
     },
 }
@@ -56,19 +54,7 @@ def get_simple_retriever(
     output_cls=None,
     pop_filter: Optional[str] = None
 ) -> RetrieverQueryEngine:
-    """
-    Create a simple vector store retriever (current default implementation).
-    
-    Args:
-        vector_store_index: LlamaIndex VectorStoreIndex
-        qa_prompt: QA prompt template
-        topK: Number of top results to retrieve
-        output_cls: Optional output class for structured output
-        pop_filter: Optional OData filter for persona filtering
-    
-    Returns:
-        RetrieverQueryEngine configured for simple retrieval
-    """
+
     retriever = vector_store_index.as_retriever(
         similarity_top_k=topK,
         vector_store_kwargs={"pop_filter": pop_filter}
@@ -101,24 +87,7 @@ def get_multi_step_retriever(
     pop_filter: Optional[str] = None,
     num_steps: int = 3
 ) -> MultiStepQueryEngine:
-    """
-    Create a multi-step query decomposition retriever.
     
-    This retriever breaks down complex queries into simpler sub-queries,
-    retrieves information for each, and synthesizes a comprehensive response.
-    
-    Args:
-        vector_store_index: LlamaIndex VectorStoreIndex
-        qa_prompt: QA prompt template
-        topK: Number of top results to retrieve
-        llm: Language model instance for query decomposition
-        output_cls: Optional output class for structured output
-        pop_filter: Optional OData filter for persona filtering
-        num_steps: Number of decomposition steps (default: 3)
-    
-    Returns:
-        MultiStepQueryEngine configured for multi-step retrieval
-    """
     # Create base retriever
     retriever = vector_store_index.as_retriever(
         similarity_top_k=topK,
@@ -173,142 +142,292 @@ def get_query_fusion_retriever(
     llm,
     output_cls=None,
     pop_filter: Optional[str] = None,
-    num_queries: int = 4
+    num_queries: int = 4,
+    rerank_top_n: int = 50  # Configurable: chunks to keep after LLMRerank
 ) -> RetrieverQueryEngine:
+    """
+    Create a Query Fusion retriever with JTBD-based semantic summarization.
     
+    ARCHITECTURE NOTES:
+    -------------------
+    QueryFusionRetriever with a single vector retriever is INTENTIONAL here.
+    The value comes from generating multiple query variants (rephrased questions)
+    and merging results via Reciprocal Rank Fusion (RRF).
+    
+    This is different from multi-retriever fusion (vector + BM25) which would 
+    require additional infrastructure (keyword index). The current approach:
+    - Generates num_queries alternative phrasings of the user query
+    - Each variant retrieves from the same vector store
+    - RRF merges results, boosting chunks that appear across multiple variants
+    
+    For true hybrid search (vector + keyword), consider:
+    - Adding BM25 retriever if keyword matching is critical
+    - Using Azure AI Search's built-in hybrid mode
+    - Adding graph retriever for relationship-based queries
+    
+    Pipeline:
+        1. Generate num_queries query variants via LLM
+        2. Each variant retrieves retrieval_topK chunks from vector store
+        3. RRF merges and ranks results from all variants
+        4. LLMRerank filters to topK most relevant chunks
+        5. JTBD Summarizer distills chunks into 12 framework elements
+        6. Final synthesis generates response from JTBD-structured summary
+    
+    Args:
+        vector_store_index: LlamaIndex VectorStoreIndex
+        qa_prompt: QA prompt template (must contain {context_str} and {query_str})
+        topK: Base topK (used for fallback in JTBD summarizer)
+        llm: Language model instance
+        output_cls: Optional output class for structured output
+        pop_filter: Optional OData filter for persona filtering
+        num_queries: Number of alternative queries to generate (default: 4)
+        rerank_top_n: Number of chunks to keep after LLMRerank (default: 25)
+    
+    Returns:
+        RetrieverQueryEngine configured with JTBD summarization pipeline
+    """
+    # Import dependencies at function level to avoid circular imports
+    from llama_index.core.postprocessor.types import BaseNodePostprocessor
+    from llama_index.core.schema import NodeWithScore, TextNode, QueryBundle
+    from typing import List, Any, Optional as TypingOptional
+    from pydantic import Field, PrivateAttr
+    
+    # --- Stage 1: High-recall retrieval ---
+    # Retrieve more chunks initially to ensure good recall before filtering
+    # RRF benefits from having more candidates to merge across query variants
     retrieval_topK = min(topK * 10, 50)
     
-    retriever = vector_store_index.as_retriever(
+    base_retriever = vector_store_index.as_retriever(
         similarity_top_k=retrieval_topK,
         vector_store_kwargs={"pop_filter": pop_filter}
     )
-    
-    logger.info(f"Query Fusion: Retrieving {retrieval_topK} chunks initially")
-    logger.info(f"Query Fusion: Will rerank to {topK} chunks using LLM + JTBD framework")
+    logger.info(f"Query Fusion: Base retriever configured for {retrieval_topK} chunks per query variant")
 
-    # STEP 2: Create JTBD-aware response synthesizer with enhanced prompt
-    jtbd_enhanced_prompt = PromptTemplate(
-        f"""{qa_prompt.template if hasattr(qa_prompt, 'template') else str(qa_prompt)}
-
-When analyzing the retrieved context, organize and prioritize information based on these 12 customer-centric dimensions:
-
-1. **Job to Be Done (JTBD)**: What progress is the user trying to make?
-   - Look for: Goals, objectives, desired transformations
-
-2. **Desired Outcomes**: How do they define success?
-   - Look for: Success metrics, achievement indicators, end states
-
-3. **Pains (Struggles)**: Current frustrations and challenges
-   - Look for: Problems, obstacles, friction points
-
-4. **Gains (Value Drivers)**: Benefits and value sought
-   - Look for: Improvements, advantages, positive outcomes
-
-5. **Constraints**: Limitations and requirements
-   - Look for: Technical limits, compliance needs, resource boundaries
-
-6. **Pulls (Attractors)**: What draws them to solutions
-   - Look for: Appealing features, compelling capabilities
-
-7. **Anxieties (Fears)**: Concerns that need addressing
-   - Look for: Risks, security issues, potential downsides
-
-8. **Habits (Inertia)**: Current behaviors and workflows
-   - Look for: Existing processes, established patterns
-
-9. **Triggers**: What initiates action
-   - Look for: Catalysts, timing factors, decision points
-
-10. **Ecosystem Context**: Environmental factors
-    - Look for: Integration needs, compatibility requirements
-
-11. **Switching Costs**: Barriers to change
-    - Look for: Migration effort, learning curves, transition challenges
-
-12. **Selection Criteria**: Decision-making factors
-    - Look for: Evaluation points, comparison criteria, requirements
-
-IMPORTANT: From the retrieved chunks, focus on the most relevant information that addresses these 12 dimensions. 
-Synthesize a comprehensive response that covers multiple perspectives while maintaining clarity and actionability."""
-    )
-
-    response_synthesizer = get_response_synthesizer(
-        text_qa_template=jtbd_enhanced_prompt,
-        response_mode=ResponseMode.COMPACT,
-        output_cls=output_cls
-    )
-
-    # STEP 3: Create Query Fusion retriever (broad, diverse recall via RRF)
+    # --- Stage 2: Query Fusion with RRF ---
+    # NOTE: Using single retriever with multiple query variants is a valid pattern.
+    # The diversity comes from LLM-generated query rephrases, not multiple retriever types.
+    # RRF will boost chunks that appear across multiple query variants.
     query_fusion_retriever = QueryFusionRetriever(
-        retrievers=[retriever],
+        retrievers=[base_retriever],
         llm=llm,
-        similarity_top_k=retrieval_topK,
-        num_queries=num_queries,
-        mode="reciprocal_rerank",
+        similarity_top_k=retrieval_topK,  # High recall per variant
+        num_queries=num_queries,          # Number of query variants to generate
+        mode="reciprocal_rerank",         # RRF merges results from all variants
         use_async=False,
         verbose=False
     )
+    logger.info(f"Query Fusion: Will generate {num_queries} query variants, RRF merge results")
 
-    # STEP 4: Create LLM-based reranker for semantic JTBD filtering
-    # This uses the LLM to evaluate semantic relevance to JTBD dimensions
-    jtbd_reranker_prompt = PromptTemplate(
-        """Given the user query and the candidate text, evaluate the relevance of the text to the user's 
-actual needs as expressed through these 12 JTBD (Jobs-To-Be-Done) dimensions:
-
-1. Job/Progress - Is this helping them make progress toward their goal?
-2. Outcomes - Does this clarify success metrics or desired results?
-3. Pains - Does this address current frustrations or obstacles?
-4. Gains - Does this offer valuable improvements or benefits?
-5. Constraints - Does this help navigate limitations or requirements?
-6. Pulls - Does this highlight compelling or appealing aspects?
-7. Anxieties - Does this address concerns or risks?
-8. Habits - Does this relate to current workflows or behaviors?
-9. Triggers - Does this identify catalysts for action or decision points?
-10. Ecosystem - Does this address integration or compatibility needs?
-11. Switching Costs - Does this help reduce migration effort or barriers?
-12. Criteria - Does this inform decision-making or evaluation?
-
-Query: {query_str}
-Text: {node_text}
-
-Rate the text's relevance to the user's JTBD (0-10 scale):
-- 0-2: Irrelevant to JTBD
-- 3-4: Marginally relevant
-- 5-6: Somewhat relevant (addresses 1-2 JTBD dimensions)
-- 7-8: Relevant (addresses 3-4 JTBD dimensions clearly)
-- 9-10: Highly relevant (addresses multiple JTBD dimensions clearly)
-
-Score (0-10):"""
-    )
-
-    jtbd_reranker = LLMRerank(
+    # --- Stage 3: LLMRerank (filter before summarization) ---
+    # Reranking MUST happen before summarization to ensure quality
+    # NOTE: rerank_top_n controls how many chunks go into JTBD summarization
+    # Higher values = more comprehensive summary but higher LLM cost
+    reranker = LLMRerank(
         llm=llm,
-        choice_batch_size=5,  # Rerank in batches to control token usage
-        top_n=topK,  # Keep only top-K after reranking
-        prompt=jtbd_reranker_prompt,  # ✅ CRITICAL: Ensures JTBD rubric is used for evaluation
+        top_n=rerank_top_n,
     )
+    logger.info(f"LLMRerank: Will filter fused results to top {rerank_top_n} chunks")
 
-    logger.info(f"Using LLMRerank for JTBD-aware post-processing")
-    logger.info(f"  - Reranker evaluates semantic relevance to 12 JTBD dimensions")
-    logger.info(f"  - LLMRerank behavior: Orders and filters, does not produce absolute numeric scores")
+    # --- Stage 4: JTBD Summarizer NodePostProcessor ---
+    # ==========================================================================
+    # MAINTAINER WARNING:
+    # This postprocessor intentionally performs a FULL LLM-based semantic
+    # compression step (JTBD distillation). This is NOT a lightweight filter.
+    # 
+    # The design choice to return a single summary node is intentional:
+    # - Raw chunks often have redundancy and lack structure
+    # - JTBD summary provides structured, customer-centric context
+    # - Final synthesizer works better with organized information
+    #
+    # TRADEOFF: This may affect structured output (output_cls) compatibility.
+    # If output_cls requires multiple diverse chunks, consider:
+    # - Skipping JTBD summarization for structured output requests
+    # - Returning multiple JTBD-annotated chunks instead of single summary
+    # ==========================================================================
+    
+    class JTBDSummarizerPostProcessor(BaseNodePostprocessor):
+        """
+        Summarizes retrieved chunks into 12 JTBD framework elements using LLM.
+        
+        This is a heavy postprocessor that performs semantic compression.
+        The output is a single node containing structured JTBD analysis.
+        """
+        
+        # Pydantic v2: Use Field for serializable attributes, PrivateAttr for non-serializable
+        topK_fallback: int = Field(default=5, description="Fallback number of chunks on error")
+        
+        # Non-serializable LLM must use PrivateAttr
+        _llm: Any = PrivateAttr()
+        
+        def __init__(self, llm: Any, topK_fallback: int = 5, **kwargs):
+            # Pass Pydantic fields to super().__init__
+            super().__init__(topK_fallback=topK_fallback, **kwargs)
+            # Set private attributes after super().__init__
+            self._llm = llm
+        
+        def _postprocess_nodes(
+            self, 
+            nodes: List[NodeWithScore], 
+            query_bundle: TypingOptional[QueryBundle] = None
+        ) -> List[NodeWithScore]:
+            if not nodes:
+                logger.warning("JTBD Summarizer received empty nodes list")
+                return nodes
+            
+            logger.info(f"JTBD Summarizer processing {len(nodes)} nodes")
+            
+            # Combine all chunk texts for summarization
+            all_chunks_text = "\n\n---CHUNK---\n\n".join([
+                node.node.get_content() if hasattr(node.node, 'get_content') else str(node.node)
+                for node in nodes
+            ])
+            
+            # query_bundle is ALWAYS provided by RetrieverQueryEngine during retrieval
+            # Fallback message only for edge cases (direct postprocessor calls)
+            query_str = query_bundle.query_str if query_bundle else "User query not available"
+            
+            logger.info(f"JTBD Summarizer - Query: {query_str[:100]}..." if len(query_str) > 100 else f"JTBD Summarizer - Query: {query_str}")
+            
+            # JTBD summarization prompt
+            jtbd_summarization_prompt = f"""You are analyzing retrieved information chunks to extract insights aligned with 12 Jobs-To-Be-Done (JTBD) framework elements.
 
-    # STEP 5: Create standard query engine with node_postprocessors (correct pattern)
-    # This follows LlamaIndex's intended architecture
+USER QUERY: {query_str}
+
+RETRIEVED CHUNKS:
+{all_chunks_text}
+
+Analyze the above chunks and extract relevant information for each JTBD element. For each element, provide specific insights from the chunks (not generic statements). If no relevant information exists for an element, mark it as 'Not evident in retrieved content.'
+
+SUMMARIZE INTO THESE 12 JTBD ELEMENTS:
+
+1. **Job to Be Done (JTBD)**: What progress is the user trying to make?
+   Extract: Goals, objectives, desired transformations mentioned in chunks
+
+2. **Desired Outcomes**: How do they define success?
+   Extract: Success metrics, achievement indicators, end states
+
+3. **Pains (Struggles)**: Current frustrations and challenges
+   Extract: Problems, obstacles, friction points
+
+4. **Gains (Value Drivers)**: Benefits and value sought
+   Extract: Improvements, advantages, positive outcomes
+
+5. **Constraints**: Limitations and requirements
+   Extract: Technical limits, compliance needs, resource boundaries
+
+6. **Pulls (Attractors)**: What draws them to solutions
+   Extract: Appealing features, compelling capabilities
+
+7. **Anxieties (Fears)**: Concerns that need addressing
+   Extract: Risks, security issues, potential downsides
+
+8. **Habits (Inertia)**: Current behaviors and workflows
+   Extract: Existing processes, established patterns
+
+9. **Triggers**: What initiates action
+   Extract: Catalysts, timing factors, decision points
+
+10. **Ecosystem Context**: Environmental factors
+    Extract: Integration needs, compatibility requirements
+
+11. **Switching Costs**: Barriers to change
+    Extract: Migration effort, learning curves, transition challenges
+
+12. **Selection Criteria**: Decision-making factors
+    Extract: Evaluation points, comparison criteria, requirements
+
+Provide a structured summary with specific evidence from the chunks for each element."""
+
+            try:
+                logger.info("JTBD Summarizer: Calling LLM for summarization...")
+                jtbd_summary = self._llm.complete(jtbd_summarization_prompt)
+                jtbd_summary_text = str(jtbd_summary)
+                logger.info(
+                    f"✅ JTBD Summarization completed - converted {len(nodes)} "
+                    f"reranked chunks into structured JTBD analysis"
+                )
+                
+                # Return single summary node for final synthesis
+                summary_node = TextNode(
+                    text=jtbd_summary_text,
+                    metadata={
+                        "source": "jtbd_summary",
+                        "num_chunks_summarized": len(nodes),
+                        "query": query_str
+                    }
+                )
+                return [NodeWithScore(node=summary_node, score=1.0)]
+                
+            except Exception as e:
+                logger.error(f"JTBD summarization failed: {e}", exc_info=True)
+                logger.warning(f"Falling back to top {self.topK_fallback} reranked chunks")
+                return nodes[:self.topK_fallback]  # Already reranked, so these are best
+
+    # --- Stage 5: Response Synthesis with JTBD-aware prompt ---
+    # FIX: Properly inject JTBD instructions without breaking template placeholders
+    original_template = qa_prompt.template if hasattr(qa_prompt, 'template') else str(qa_prompt)
+    
+    # Validate template has required placeholders
+    if '{context_str}' not in original_template:
+        logger.warning("QA prompt missing {context_str} placeholder - JTBD injection may not work correctly")
+        # Use original template as-is with appended instructions
+        enhanced_template = original_template + """
+
+IMPORTANT: The context provided is structured according to 12 JTBD framework elements.
+Use this analysis to provide a comprehensive, customer-centric response."""
+    else:
+        # Inject JTBD instructions BEFORE context_str to prime the model
+        jtbd_instruction = """
+CONTEXT STRUCTURE NOTE:
+The following context is organized according to 12 Jobs-To-Be-Done (JTBD) framework elements:
+- Job to Be Done, Desired Outcomes, Pains, Gains, Constraints
+- Pulls, Anxieties, Habits, Triggers, Ecosystem, Switching Costs, Selection Criteria
+
+Use this structured analysis to provide a customer-centric response that addresses 
+the user's actual needs, not just their stated question.
+
+"""
+        enhanced_template = original_template.replace(
+            '{context_str}',
+            f'{jtbd_instruction}{{context_str}}'
+        )
+    
+    jtbd_aware_synthesis_prompt = PromptTemplate(enhanced_template)
+    
+    response_synthesizer = get_response_synthesizer(
+        text_qa_template=jtbd_aware_synthesis_prompt,
+        response_mode=ResponseMode.COMPACT,
+        output_cls=output_cls
+    )
+    
+    # Create JTBD summarizer instance
+    jtbd_summarizer = JTBDSummarizerPostProcessor(
+        llm=llm,
+        topK_fallback=topK
+    )
+    
+    # --- Assemble Query Engine ---
+    # Postprocessors run in order: reranker filters, then JTBD summarizes
     query_engine = RetrieverQueryEngine.from_args(
         retriever=query_fusion_retriever,
         response_synthesizer=response_synthesizer,
-        node_postprocessors=[jtbd_reranker],  # ✅ Correct extension point
+        node_postprocessors=[
+            reranker,         # FIRST: Filter to top-K relevant chunks
+            jtbd_summarizer   # THEN: Summarize into JTBD structure
+        ],
         output_cls=output_cls,
         verbose=False
     )
-
-    logger.info(f"✅ Created CORRECTED QUERY_FUSION retriever:")
-    logger.info(f"  - Architecture: QueryFusionRetriever (RRF) → LLMRerank (JTBD semantic filter) → ResponseSynthesizer (JTBD-aware)")
-    logger.info(f"  - Initial retrieval (RRF fusion): {retrieval_topK} chunks")
-    logger.info(f"  - After JTBD-aware LLM reranking: {topK} chunks")
-    logger.info(f"  - Num alternative queries for RRF: {num_queries}")
-    logger.info(f"  - JTBD filtering: LLM-based semantic evaluation (12 dimensions)")
-    logger.info(f"  - LLMRerank scores: Relative ordering, not absolute numeric scale")
+    
+    # Log the complete pipeline
+    logger.info(f"✅ Created QUERY_FUSION retriever with JTBD summarization:")
+    logger.info(f"  Pipeline: QueryFusion(RRF) → LLMRerank → JTBD Summary → Synthesis")
+    logger.info(f"  Stage 1: Generate {num_queries} query variants via LLM")
+    logger.info(f"  Stage 2: Each variant retrieves {retrieval_topK} chunks")
+    logger.info(f"  Stage 3: RRF merges results from all variants")
+    logger.info(f"  Stage 4: LLMRerank filters to top {rerank_top_n} chunks")
+    logger.info(f"  Stage 5: JTBD Summarizer distills into 12 framework elements")
+    logger.info(f"  Stage 6: Synthesis generates customer-centric response")
     
     return query_engine
 
@@ -376,6 +495,7 @@ def get_retriever(
             raise ValueError("LLM instance is required for QUERY_FUSION retriever")
         
         num_queries = kwargs.get("num_queries", config.get("num_queries", 4))
+        rerank_top_n = kwargs.get("rerank_top_n", config.get("rerank_top_n", 25))
         return get_query_fusion_retriever(
             vector_store_index=vector_store_index,
             qa_prompt=qa_prompt,
@@ -383,7 +503,8 @@ def get_retriever(
             llm=llm,
             output_cls=output_cls,
             pop_filter=pop_filter,
-            num_queries=num_queries
+            num_queries=num_queries,
+            rerank_top_n=rerank_top_n
         )
     
     else:
