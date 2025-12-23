@@ -41,7 +41,7 @@ RETRIEVER_CONFIGS = {
     RetrieverType.QUERY_FUSION: {
         "topK_multiplier": 1,  # Can use different topK
         "num_queries": 4,      # Number of alternative queries to generate
-        "rerank_top_n": 50,    # Number of chunks after LLMRerank (before JTBD summarization)
+        "rerank_top_n": 100,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
     },
 }
@@ -143,7 +143,7 @@ def get_query_fusion_retriever(
     output_cls=None,
     pop_filter: Optional[str] = None,
     num_queries: int = 4,
-    rerank_top_n: int = 50  # Configurable: chunks to keep after LLMRerank
+    rerank_top_n: int = 100  # Configurable: chunks to keep after LLMRerank
 ) -> RetrieverQueryEngine:
     """
     Create a Query Fusion retriever with JTBD-based semantic summarization.
@@ -154,16 +154,7 @@ def get_query_fusion_retriever(
     The value comes from generating multiple query variants (rephrased questions)
     and merging results via Reciprocal Rank Fusion (RRF).
     
-    This is different from multi-retriever fusion (vector + BM25) which would 
-    require additional infrastructure (keyword index). The current approach:
-    - Generates num_queries alternative phrasings of the user query
-    - Each variant retrieves from the same vector store
-    - RRF merges results, boosting chunks that appear across multiple variants
-    
-    For true hybrid search (vector + keyword), consider:
-    - Adding BM25 retriever if keyword matching is critical
-    - Using Azure AI Search's built-in hybrid mode
-    - Adding graph retriever for relationship-based queries
+
     
     Pipeline:
         1. Generate num_queries query variants via LLM
@@ -180,8 +171,8 @@ def get_query_fusion_retriever(
         llm: Language model instance
         output_cls: Optional output class for structured output
         pop_filter: Optional OData filter for persona filtering
-        num_queries: Number of alternative queries to generate (default: 4)
-        rerank_top_n: Number of chunks to keep after LLMRerank (default: 25)
+        num_queries: Number of alternative queries to generate
+        rerank_top_n: Number of chunks to keep after LLMRerank
     
     Returns:
         RetrieverQueryEngine configured with JTBD summarization pipeline
@@ -195,7 +186,7 @@ def get_query_fusion_retriever(
     # --- Stage 1: High-recall retrieval ---
     # Retrieve more chunks initially to ensure good recall before filtering
     # RRF benefits from having more candidates to merge across query variants
-    retrieval_topK = min(topK * 10, 50)
+    retrieval_topK = min(topK * 15, 300)
     
     base_retriever = vector_store_index.as_retriever(
         similarity_top_k=retrieval_topK,
@@ -392,6 +383,23 @@ the user's actual needs, not just their stated question.
             f'{jtbd_instruction}{{context_str}}'
         )
     
+    # ADD: Append instruction to include audience insights summary at the end
+    audience_insights_instruction = """
+
+---
+IMPORTANT FORMATTING INSTRUCTION:
+After completing your main response (tables, analysis, recommendations, etc.), 
+add a final section with a horizontal rule (---) titled "**Audience Insights Used**" that provides:
+
+1. **Key motivations**: 2-3 bullet points on what drives this audience
+2. **Primary pain points**: 2-3 bullet points on their main challenges  
+3. **Value drivers**: 2-3 bullet points on what benefits matter most to them
+
+This brief summary (4-6 sentences total) helps the user understand what audience 
+context and JTBD insights shaped the recommendations above.
+"""
+    enhanced_template = enhanced_template + audience_insights_instruction
+    
     jtbd_aware_synthesis_prompt = PromptTemplate(enhanced_template)
     
     response_synthesizer = get_response_synthesizer(
@@ -495,7 +503,7 @@ def get_retriever(
             raise ValueError("LLM instance is required for QUERY_FUSION retriever")
         
         num_queries = kwargs.get("num_queries", config.get("num_queries", 4))
-        rerank_top_n = kwargs.get("rerank_top_n", config.get("rerank_top_n", 25))
+        rerank_top_n = kwargs.get("rerank_top_n", config.get("rerank_top_n", 100))
         return get_query_fusion_retriever(
             vector_store_index=vector_store_index,
             qa_prompt=qa_prompt,
