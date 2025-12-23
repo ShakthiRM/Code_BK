@@ -50,7 +50,7 @@ MULTIMODAL_CONTAINER="ama-blog-content"
 # DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 # account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
 
-app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
+app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
 #SQL TABLES
 OverallFeedback = os.getenv("OverallFeedback", "OverallFeedback")
@@ -90,7 +90,7 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
         )
     
 @app.function_name(name="FetchPrompts")
-@app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves and groups available prompt tiles with role-based access control.
@@ -219,7 +219,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
 
     
 @app.function_name(name="get_audience_details")
-@app.route(route="get_audience_details", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="get_audience_details", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves and groups audience/persona data with hierarchical organization and role-based access control.
@@ -384,7 +384,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="prompthistory")
-@app.route(route="prompthistory", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="prompthistory", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves conversation history for specific chat sessions.
@@ -493,7 +493,7 @@ def prompthistory(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 @app.function_name(name="OverallFeedback")
-@app.route(route="OverallFeedback", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="OverallFeedback", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
     """
     Stores user session feedback and ratings in the database.
@@ -589,7 +589,7 @@ def overall_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="FeedbackUpdate")
-@app.route(route="FeedbackUpdate", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="FeedbackUpdate", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
     """
     Updates like/dislike feedback for AI responses with toggle and multi-audience support.
@@ -757,7 +757,7 @@ def update_feedback_sql(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 @app.function_name(name="MyTask")
-@app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)   
+@app.route(route="MyTask", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)   
 def MyTask(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves a list of user's chat session tasks with titles and audience information.
@@ -837,7 +837,7 @@ def MyTask(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 @app.function_name(name="share_session_id_mapping")
-@app.route(route="share_session_id_mapping", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)   
+@app.route(route="share_session_id_mapping", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)   
 def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
     """
     Creates a mapping between share session ID and chat session for enabling conversation sharing.
@@ -957,7 +957,7 @@ def share_session_id_mapping(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="share_session_history")
-@app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="share_session_history", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def share_session_history(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves shared conversation history for a given share session ID.
@@ -1102,7 +1102,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 @app.function_name(name="generate_followup")
-@app.route(route="generate_followup", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="generate_followup", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def generate_followup_endpoint(req: func.HttpRequest) -> func.HttpResponse:
     """
     Generates follow-up questions for an existing AI response on-demand.
@@ -1283,7 +1283,7 @@ def generate_followup_endpoint(req: func.HttpRequest) -> func.HttpResponse:
         )
 
 @app.function_name(name="Blog")
-@app.route(route="blog", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="blog", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def blog(req: func.HttpRequest) -> func.HttpResponse:
     try:
         # 1. Parse multipart form data
@@ -1405,7 +1405,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
     
 
 @app.function_name(name="BlogMyFiles")
-@app.route(route="BlogMyFiles", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="BlogMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def blogcontenthistory(req: func.HttpRequest) -> func.HttpResponse:
     logging.info("Python HTTP trigger function processed a request for Blog Content History.")
 
@@ -1486,7 +1486,7 @@ def blogcontenthistory(req: func.HttpRequest) -> func.HttpResponse:
         logging.info("SQL connection and cursor closed for Blog Content History function.")
 
 @app.function_name(name="BlogPreviewFiles")
-@app.route(route="BlogPreviewFiles", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="BlogPreviewFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
     logging.info("Python HTTP trigger function processed a request for Blog Content History.")
 
@@ -1598,7 +1598,7 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 
 #------------------ Upload Images----------------------
 @app.function_name(name="UploadImages")
-@app.route(route="upload", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="upload", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def upload_images(req: func.HttpRequest) -> func.HttpResponse:
     try:
         form_data = req.form
@@ -1679,7 +1679,7 @@ def upload_images(req: func.HttpRequest) -> func.HttpResponse:
 #---------------------Image Processing -------------------------
 
 @app.function_name(name="ProcessImages")
-@app.route(route="process", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="process", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 async def process_images(req: func.HttpRequest) -> func.HttpResponse:
     try:
         # Enhanced request body parsing with error handling
@@ -1869,7 +1869,7 @@ async def process_images(req: func.HttpRequest) -> func.HttpResponse:
 
 #--------Image Content History and Preview Files-----------------
 @app.function_name(name="ImageMyFiles")
-@app.route(route="ImageMyFiles", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="ImageMyFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def imageMyFiles(req: func.HttpRequest) -> func.HttpResponse:
     logging.info("Python HTTP trigger function processed a request for Image Content History.")
 
@@ -1951,7 +1951,7 @@ def imageMyFiles(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="ImagePreviewFiles")
-@app.route(route="ImagePreviewFiles", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="ImagePreviewFiles", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
     logging.info("Python HTTP trigger function processed a request for Blog Content History.")
 
@@ -2065,7 +2065,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 ## Health Check APIs
 
 @app.function_name(name="health_check_critical")
-@app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
 def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
     """ 
     Health check endpoint for critical functions: promptflow and generate_followup.
@@ -2136,7 +2136,7 @@ def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
 ## Impact Tracker APIs
 
 @app.function_name(name="impacttracker_tasks")
-@app.route(route="impacttracker/tasks", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="impacttracker/tasks", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves impact tracker tasks for a specific user.
@@ -2213,7 +2213,7 @@ def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
         
        
 @app.function_name(name="impacttracker_leaders")
-@app.route(route="impacttracker/leadership", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="impacttracker/leadership", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
     """
     Retrieves the list of leadership contacts for impact tracker submissions.
@@ -2274,7 +2274,7 @@ def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="impacttracker_update")
-@app.route(route="impacttracker/update", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="impacttracker/update", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
     """
     Submits impact tracker feedback and task submissions for a user.
@@ -2376,7 +2376,7 @@ def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="impacttracker_snooze")
-@app.route(route="impacttracker/snooze", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="impacttracker/snooze", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
     logging.info('Python HTTP trigger function processed a request for Impact Tracker Snooze.')
 
@@ -2455,7 +2455,7 @@ def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
 
 
 @app.function_name(name="impacttracker_mail")
-@app.route(route="impacttracker/mail", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="impacttracker/mail", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
     try:
         
