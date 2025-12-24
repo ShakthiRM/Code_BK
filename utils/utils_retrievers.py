@@ -8,13 +8,14 @@ from enum import Enum
 from typing import Optional, Dict, Any, Tuple
 
 from llama_index.core import VectorStoreIndex, Settings
-from llama_index.core.query_engine import RetrieverQueryEngine, MultiStepQueryEngine
+from llama_index.core.query_engine import RetrieverQueryEngine, MultiStepQueryEngine, SubQuestionQueryEngine
 from llama_index.core.response_synthesizers import get_response_synthesizer, ResponseMode
 from llama_index.core.indices.query.query_transform.base import StepDecomposeQueryTransform
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.retrievers import QueryFusionRetriever
 from llama_index.core.postprocessor import LLMRerank
 from llama_index.core.llms import LLM
+from llama_index.core.tools import QueryEngineTool, ToolMetadata
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class RetrieverType(str, Enum):
     SIMPLE = "simple"                    # Current default - VectorStoreIndex retriever
     MULTI_STEP = "multi_step"            # Multi-step query decomposition
     QUERY_FUSION = "query_fusion"        # Query fusion with multiple retrieval strategies
+    SUB_QUESTION = "sub_question"        # Sub-question decomposition for complex queries
 
 
 
@@ -43,6 +45,11 @@ RETRIEVER_CONFIGS = {
         "num_queries": 4,      # Number of alternative queries to generate
         "rerank_top_n": 100,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
+    },
+    RetrieverType.SUB_QUESTION: {
+        "topK_multiplier": 1,  # Uses base topK for each sub-question
+        "verbose": True,       # Show sub-questions and intermediate answers
+        "description": "Sub-question decomposition for complex multi-part queries"
     },
 }
 
@@ -439,6 +446,137 @@ context and JTBD insights shaped the recommendations above.
     
     return query_engine
 
+
+def get_sub_question_retriever(
+    vector_store_index: VectorStoreIndex,
+    qa_prompt: PromptTemplate,
+    topK: int,
+    llm,
+    output_cls=None,
+    pop_filter: Optional[str] = None,
+    verbose: bool = True,
+    topK_multiplier: int = 15
+) -> SubQuestionQueryEngine:
+    """
+    Create a Sub-Question Query Engine that breaks complex queries into sub-questions.
+    
+    The sub-question approach:
+    1. Decomposes the user's complex query into multiple simpler sub-questions
+    2. Answers each sub-question independently using the base retriever
+    3. Synthesizes all sub-answers into a comprehensive final response
+    
+    This is particularly effective for:
+    - Multi-part questions (e.g., "Compare X and Y")
+    - Questions requiring information from different sources
+    - Complex analytical queries that benefit from divide-and-conquer
+    
+    Args:
+        vector_store_index: LlamaIndex VectorStoreIndex
+        qa_prompt: QA prompt template
+        topK: Base number of top results for each sub-question retrieval
+        llm: Language model instance for sub-question generation and synthesis
+        output_cls: Optional output class for structured output
+        pop_filter: Optional OData filter for persona filtering
+        verbose: Whether to display sub-questions and intermediate answers
+        topK_multiplier: Multiplier for topK to retrieve more contextual chunks (default: 10)
+    
+    Returns:
+        SubQuestionQueryEngine configured for complex query decomposition
+    """
+    # Import dependencies for chunk logging postprocessor
+    from llama_index.core.postprocessor.types import BaseNodePostprocessor
+    from llama_index.core.schema import NodeWithScore, QueryBundle
+    from typing import List, Optional as TypingOptional
+    from pydantic import Field
+    
+    # Calculate expanded topK for more contextual knowledge
+    expanded_topK = topK * topK_multiplier
+    logger.info(f"SUB_QUESTION: Expanding topK from {topK} to {expanded_topK} (multiplier: {topK_multiplier})")
+    
+    # --- Chunk Logging PostProcessor ---
+    class ChunkLoggingPostProcessor(BaseNodePostprocessor):
+        """
+        Logs the first 100 characters of each retrieved chunk for debugging and visibility.
+        """
+        log_chars: int = Field(default=100, description="Number of characters to log per chunk")
+        
+        def __init__(self, log_chars: int = 100, **kwargs):
+            super().__init__(log_chars=log_chars, **kwargs)
+        
+        def _postprocess_nodes(
+            self, 
+            nodes: List[NodeWithScore], 
+            query_bundle: TypingOptional[QueryBundle] = None
+        ) -> List[NodeWithScore]:
+            query_str = query_bundle.query_str if query_bundle else "Unknown query"
+            logger.info(f"📦 SUB_QUESTION Retrieved {len(nodes)} chunks for query: {query_str[:100]}...")
+            logger.info("=" * 80)
+            
+            for i, node in enumerate(nodes):
+                # Get chunk content
+                content = node.node.get_content() if hasattr(node.node, 'get_content') else str(node.node)
+                # Get first 100 chars, replace newlines for cleaner logging
+                preview = content[:self.log_chars].replace('\n', ' ').replace('\r', '')
+                score = node.score if node.score is not None else "N/A"
+                
+                # Log chunk info
+                logger.info(f"  Chunk {i+1}/{len(nodes)} [score: {score:.4f}]: {preview}...")
+            
+            logger.info("=" * 80)
+            return nodes  # Pass through unchanged
+    
+    # Create chunk logging postprocessor
+    chunk_logger = ChunkLoggingPostProcessor(log_chars=100)
+    
+    # Create base retriever with expanded topK
+    retriever = vector_store_index.as_retriever(
+        similarity_top_k=expanded_topK,
+        vector_store_kwargs={"pop_filter": pop_filter}
+    )
+
+    # Create response synthesizer for base query engine
+    base_response_synthesizer = get_response_synthesizer(
+        text_qa_template=qa_prompt,
+        response_mode=ResponseMode.TREE_SUMMARIZE,
+        output_cls=output_cls
+    )
+
+    # Create base query engine with chunk logging
+    base_query_engine = RetrieverQueryEngine.from_args(
+        retriever=retriever,
+        response_synthesizer=base_response_synthesizer,
+        node_postprocessors=[chunk_logger],  # Log chunks before synthesis
+        output_cls=output_cls,
+        verbose=False
+    )
+
+    # Wrap query engine as a tool for sub-question engine
+    query_engine_tool = QueryEngineTool(
+        query_engine=base_query_engine,
+        metadata=ToolMetadata(
+            name="vector_search_tool",
+            description=(
+                "Useful for answering specific questions about marketing messages, "
+                "audience insights, customer needs, and communication strategies. "
+                "Use this tool for each sub-question that requires retrieving relevant information."
+            ),
+        ),
+    )
+
+    # Create sub-question query engine
+    query_engine = SubQuestionQueryEngine.from_defaults(
+        query_engine_tools=[query_engine_tool],
+        llm=llm,
+        verbose=verbose,
+        use_async=False,  # Synchronous execution for simplicity
+    )
+
+    logger.info(f"✅ Created SUB_QUESTION retriever with expanded_topK={expanded_topK}, verbose={verbose}")
+    logger.info(f"  Pipeline: Query → LLM generates sub-questions → Retrieve {expanded_topK} chunks per sub-question → Log chunks → Answer each → Synthesize")
+    
+    return query_engine
+
+
 def get_retriever(
     retriever_type: RetrieverType,
     vector_store_index: VectorStoreIndex,
@@ -513,6 +651,21 @@ def get_retriever(
             pop_filter=pop_filter,
             num_queries=num_queries,
             rerank_top_n=rerank_top_n
+        )
+    
+    elif retriever_type == RetrieverType.SUB_QUESTION:
+        if llm is None:
+            raise ValueError("LLM instance is required for SUB_QUESTION retriever")
+        
+        verbose = kwargs.get("verbose", config.get("verbose", True))
+        return get_sub_question_retriever(
+            vector_store_index=vector_store_index,
+            qa_prompt=qa_prompt,
+            topK=topK_adjusted,
+            llm=llm,
+            output_cls=output_cls,
+            pop_filter=pop_filter,
+            verbose=verbose
         )
     
     else:
