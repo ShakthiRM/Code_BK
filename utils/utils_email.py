@@ -4,8 +4,8 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from jinja2 import Environment, FileSystemLoader
-from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
+from utils.utils_credential_cache import get_cached_credential
 from utils.utils_db import get_impact_tracker_tasks, db_schema
 from tests.test_data import HEALTH_CHECK_EMAIL_RECIPIENTS
 """
@@ -153,7 +153,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
 
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential(require_envvar=True)
+            credential=get_cached_credential()
         )
 
         now_pacific = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
@@ -254,7 +254,7 @@ def send_impact_tracker_email(user_email, task_data=None,custom_db_schema=None):
 
     client = EmailClient(
         endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-        credential=DefaultAzureCredential(require_envvar=True)
+        credential=get_cached_credential()
     )
 
     # Load and render the Jinja template
@@ -311,7 +311,7 @@ def send_impact_tracker_summary_email(recipients, email_results, elapsed_time=No
     try:
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential(require_envvar=True)
+            credential=get_cached_credential()
         )
 
         # Convert timestamp to PST for display
@@ -422,7 +422,7 @@ def send_health_check_email(recipients, health_results):
     try:
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential(require_envvar=True)
+            credential=get_cached_credential()
         )
 
         # Calculate next check time (1 hour from now)
