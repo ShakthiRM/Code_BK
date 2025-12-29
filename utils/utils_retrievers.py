@@ -4,9 +4,11 @@ Supports multiple retriever types for RAG pipeline testing and production.
 """
 
 import logging
+import os
 from enum import Enum
 from typing import Optional, Dict, Any, Tuple
 
+from jinja2 import Environment, FileSystemLoader
 from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.query_engine import RetrieverQueryEngine, MultiStepQueryEngine, SubQuestionQueryEngine
 from llama_index.core.response_synthesizers import get_response_synthesizer, ResponseMode
@@ -18,6 +20,10 @@ from llama_index.core.llms import LLM
 from llama_index.core.tools import QueryEngineTool, ToolMetadata
 
 logger = logging.getLogger(__name__)
+
+# Initialize Jinja2 environment for template loading
+_TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'templates')
+_jinja_env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR))
 
 
 class RetrieverType(str, Enum):
@@ -43,7 +49,7 @@ RETRIEVER_CONFIGS = {
     RetrieverType.QUERY_FUSION: {
         "topK_multiplier": 1,  # Can use different topK
         "num_queries": 4,      # Number of alternative queries to generate
-        "rerank_top_n": 100,    # Number of chunks after LLMRerank (before JTBD summarization)
+        "rerank_top_n": 30,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
     },
     RetrieverType.SUB_QUESTION: {
@@ -227,22 +233,6 @@ def get_query_fusion_retriever(
     logger.info(f"LLMRerank: Will filter fused results to top {rerank_top_n} chunks")
 
     # --- Stage 4: JTBD Summarizer NodePostProcessor ---
-    # ==========================================================================
-    # MAINTAINER WARNING:
-    # This postprocessor intentionally performs a FULL LLM-based semantic
-    # compression step (JTBD distillation). This is NOT a lightweight filter.
-    # 
-    # The design choice to return a single summary node is intentional:
-    # - Raw chunks often have redundancy and lack structure
-    # - JTBD summary provides structured, customer-centric context
-    # - Final synthesizer works better with organized information
-    #
-    # TRADEOFF: This may affect structured output (output_cls) compatibility.
-    # If output_cls requires multiple diverse chunks, consider:
-    # - Skipping JTBD summarization for structured output requests
-    # - Returning multiple JTBD-annotated chunks instead of single summary
-    # ==========================================================================
-    
     class JTBDSummarizerPostProcessor(BaseNodePostprocessor):
         """
         Summarizes retrieved chunks into 12 JTBD framework elements using LLM.
@@ -286,63 +276,21 @@ def get_query_fusion_retriever(
             
             logger.info(f"JTBD Summarizer - Query: {query_str[:100]}..." if len(query_str) > 100 else f"JTBD Summarizer - Query: {query_str}")
             
-            # JTBD summarization prompt
-            jtbd_summarization_prompt = f"""You are analyzing retrieved information chunks to extract insights aligned with 12 Jobs-To-Be-Done (JTBD) framework elements.
-
-USER QUERY: {query_str}
-
-RETRIEVED CHUNKS:
-{all_chunks_text}
-
-Analyze the above chunks and extract relevant information for each JTBD element. For each element, provide specific insights from the chunks (not generic statements). If no relevant information exists for an element, mark it as 'Not evident in retrieved content.'
-
-SUMMARIZE INTO THESE 12 JTBD ELEMENTS:
-
-1. **Job to Be Done (JTBD)**: What progress is the user trying to make?
-   Extract: Goals, objectives, desired transformations mentioned in chunks
-
-2. **Desired Outcomes**: How do they define success?
-   Extract: Success metrics, achievement indicators, end states
-
-3. **Pains (Struggles)**: Current frustrations and challenges
-   Extract: Problems, obstacles, friction points
-
-4. **Gains (Value Drivers)**: Benefits and value sought
-   Extract: Improvements, advantages, positive outcomes
-
-5. **Constraints**: Limitations and requirements
-   Extract: Technical limits, compliance needs, resource boundaries
-
-6. **Pulls (Attractors)**: What draws them to solutions
-   Extract: Appealing features, compelling capabilities
-
-7. **Anxieties (Fears)**: Concerns that need addressing
-   Extract: Risks, security issues, potential downsides
-
-8. **Habits (Inertia)**: Current behaviors and workflows
-   Extract: Existing processes, established patterns
-
-9. **Triggers**: What initiates action
-   Extract: Catalysts, timing factors, decision points
-
-10. **Ecosystem Context**: Environmental factors
-    Extract: Integration needs, compatibility requirements
-
-11. **Switching Costs**: Barriers to change
-    Extract: Migration effort, learning curves, transition challenges
-
-12. **Selection Criteria**: Decision-making factors
-    Extract: Evaluation points, comparison criteria, requirements
-
-Provide a structured summary with specific evidence from the chunks for each element."""
+            # Load JTBD summarization prompt from Jinja template
+            # Task type detection is now handled by the LLM within the template
+            jtbd_template = _jinja_env.get_template('jtbd_summarizer_prompt.jinja')
+            jtbd_summarization_prompt = jtbd_template.render(
+                query_str=query_str,
+                all_chunks_text=all_chunks_text
+            )
 
             try:
                 logger.info("JTBD Summarizer: Calling LLM for summarization...")
                 jtbd_summary = self._llm.complete(jtbd_summarization_prompt)
                 jtbd_summary_text = str(jtbd_summary)
                 logger.info(
-                    f"✅ JTBD Summarization completed - converted {len(nodes)} "
-                    f"reranked chunks into structured JTBD analysis"
+                    f"JTBD Summarization completed - converted {len(nodes)} "
+                    f"reranked chunks into 5 task-relevant categories with citable quotes"
                 )
                 
                 # Return single summary node for final synthesis
@@ -361,56 +309,13 @@ Provide a structured summary with specific evidence from the chunks for each ele
                 logger.warning(f"Falling back to top {self.topK_fallback} reranked chunks")
                 return nodes[:self.topK_fallback]  # Already reranked, so these are best
 
-    # --- Stage 5: Response Synthesis with JTBD-aware prompt ---
-    # FIX: Properly inject JTBD instructions without breaking template placeholders
-    original_template = qa_prompt.template if hasattr(qa_prompt, 'template') else str(qa_prompt)
-    
-    # Validate template has required placeholders
-    if '{context_str}' not in original_template:
-        logger.warning("QA prompt missing {context_str} placeholder - JTBD injection may not work correctly")
-        # Use original template as-is with appended instructions
-        enhanced_template = original_template + """
-
-IMPORTANT: The context provided is structured according to 12 JTBD framework elements.
-Use this analysis to provide a comprehensive, customer-centric response."""
-    else:
-        # Inject JTBD instructions BEFORE context_str to prime the model
-        jtbd_instruction = """
-CONTEXT STRUCTURE NOTE:
-The following context is organized according to 12 Jobs-To-Be-Done (JTBD) framework elements:
-- Job to Be Done, Desired Outcomes, Pains, Gains, Constraints
-- Pulls, Anxieties, Habits, Triggers, Ecosystem, Switching Costs, Selection Criteria
-
-Use this structured analysis to provide a customer-centric response that addresses 
-the user's actual needs, not just their stated question.
-
-"""
-        enhanced_template = original_template.replace(
-            '{context_str}',
-            f'{jtbd_instruction}{{context_str}}'
-        )
-    
-    # ADD: Append instruction to include audience insights summary at the end
-    audience_insights_instruction = """
-
----
-IMPORTANT FORMATTING INSTRUCTION:
-After completing your main response (tables, analysis, recommendations, etc.), 
-add a final section with a horizontal rule (---) titled "**Audience Insights Used**" that provides:
-
-1. **Key motivations**: 2-3 bullet points on what drives this audience
-2. **Primary pain points**: 2-3 bullet points on their main challenges  
-3. **Value drivers**: 2-3 bullet points on what benefits matter most to them
-
-This brief summary (4-6 sentences total) helps the user understand what audience 
-context and JTBD insights shaped the recommendations above.
-"""
-    enhanced_template = enhanced_template + audience_insights_instruction
-    
-    jtbd_aware_synthesis_prompt = PromptTemplate(enhanced_template)
+    # --- Stage 5: Response Synthesis ---
+    # The qa_prompt template (e.g., qa_prompt_v2.jinja) already contains comprehensive
+    # instructions for using JTBD context. The JTBD summary itself has clear section
+    # headers. No need to inject additional instructions here.
     
     response_synthesizer = get_response_synthesizer(
-        text_qa_template=jtbd_aware_synthesis_prompt,
+        text_qa_template=qa_prompt,
         response_mode=ResponseMode.COMPACT,
         output_cls=output_cls
     )
@@ -436,13 +341,13 @@ context and JTBD insights shaped the recommendations above.
     
     # Log the complete pipeline
     logger.info(f"✅ Created QUERY_FUSION retriever with JTBD summarization:")
-    logger.info(f"  Pipeline: QueryFusion(RRF) → LLMRerank → JTBD Summary → Synthesis")
+    logger.info(f"  Pipeline: QueryFusion(RRF) → LLMRerank → JTBD Summary (5 categories) → Synthesis")
     logger.info(f"  Stage 1: Generate {num_queries} query variants via LLM")
     logger.info(f"  Stage 2: Each variant retrieves {retrieval_topK} chunks")
     logger.info(f"  Stage 3: RRF merges results from all variants")
     logger.info(f"  Stage 4: LLMRerank filters to top {rerank_top_n} chunks")
-    logger.info(f"  Stage 5: JTBD Summarizer distills into 12 framework elements")
-    logger.info(f"  Stage 6: Synthesis generates customer-centric response")
+    logger.info(f"  Stage 5: JTBD Summarizer distills into 5 task-relevant categories + citable quotes")
+    logger.info(f"  Stage 6: Synthesis generates response with inline citations")
     
     return query_engine
 
@@ -509,7 +414,7 @@ def get_sub_question_retriever(
             query_bundle: TypingOptional[QueryBundle] = None
         ) -> List[NodeWithScore]:
             query_str = query_bundle.query_str if query_bundle else "Unknown query"
-            logger.info(f"📦 SUB_QUESTION Retrieved {len(nodes)} chunks for query: {query_str[:100]}...")
+            logger.info(f"SUB_QUESTION Retrieved {len(nodes)} chunks for query: {query_str[:100]}...")
             logger.info("=" * 80)
             
             for i, node in enumerate(nodes):
@@ -571,8 +476,8 @@ def get_sub_question_retriever(
         use_async=False,  # Synchronous execution for simplicity
     )
 
-    logger.info(f"✅ Created SUB_QUESTION retriever with expanded_topK={expanded_topK}, verbose={verbose}")
-    logger.info(f"  Pipeline: Query → LLM generates sub-questions → Retrieve {expanded_topK} chunks per sub-question → Log chunks → Answer each → Synthesize")
+    logger.info(f"Created SUB_QUESTION retriever with expanded_topK={expanded_topK}, verbose={verbose}")
+    logger.info(f" Pipeline: Query → LLM generates sub-questions → Retrieve {expanded_topK} chunks per sub-question → Log chunks → Answer each → Synthesize")
     
     return query_engine
 

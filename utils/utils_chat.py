@@ -27,6 +27,16 @@ from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_fi
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
 from utils.utils_retrievers import get_retriever, get_retriever_type_from_string, RetrieverType
+from utils.utils_tracing import save_trace_to_json
+
+from llama_index.core.callbacks import (
+    CallbackManager,
+    LlamaDebugHandler,
+    CBEventType,
+    )
+
+llama_debug = LlamaDebugHandler(print_trace_on_end=True)
+
 
 """
 Chat Utilities Module
@@ -731,10 +741,11 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
 
     template_map = {
         0: 'qa_prompt_v0.jinja',
-        1: 'qa_prompt_v1.jinja'
+        1: 'qa_prompt_v1.jinja',
+        2: 'qa_prompt_v2.jinja'
     }
 
-    template_name = template_map.get(prompt_version, 'qa_prompt_v0.jinja')
+    template_name = template_map.get(prompt_version, 'qa_prompt_v1.jinja')
     template = jinja_env.get_template(template_name)
 
     qa_prompt_tmpl = template.render(
@@ -977,7 +988,7 @@ async def _execute_query_with_retry(
     # Attach token counter to Settings for tracking
     Settings.llm = llm
     Settings.embed_model = embed_model
-    Settings.callback_manager = CallbackManager([token_counter])
+    Settings.callback_manager = CallbackManager([token_counter,llama_debug])
 
     # Initialize vector store
     vector_store_curr = get_ai_search_vector_store(
@@ -1783,6 +1794,9 @@ async def run_multi_audience_queries(
     Returns:
         Tuple of (list of response dicts, error_message)
     """
+
+    llama_debug.flush_event_logs()
+
     if len(audiences_list) > 2:
         raise ValueError(f"Expected maximum 2 audiences, got {len(audiences_list)}")
 
@@ -1886,6 +1900,10 @@ async def run_multi_audience_queries(
                 error_message += f"Audience {i+1} query had partial errors. "
 
     logging.info(f"Multi-audience queries completed. Errors: {error_message or 'None'}")
+    
+   
+    trace_file = save_trace_to_json(llama_debug, output_dir="traces", filename_prefix="my_trace")
+    
     return processed_results, error_message
 
 
