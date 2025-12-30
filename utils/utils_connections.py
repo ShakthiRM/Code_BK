@@ -4,9 +4,48 @@ import struct
 import logging
 import pyodbc
 
+"""
+Utils Connections Module
+========================
+
+This module provides database connection utilities for Azure SQL/Fabric SQL Database.
+
+Overview:
+    - Establishes secure connections to Azure SQL Database using Azure AD authentication
+    - Uses DefaultAzureCredential for managed identity or environment-based authentication
+    - Implements token-based authentication with ODBC driver
+
+Functions:
+    - get_sql_connection: Creates and returns an authenticated SQL database connection
+
+Dependencies:
+    - Azure Identity SDK for credential management
+    - PyODBC for database connectivity
+    - ODBC Driver 18 for SQL Server
+"""
+
 
 def get_sql_connection():
-    """Get actual SQL connection to Fabric SQL Database using AccessToken method."""
+    """
+    Create an authenticated connection to Azure SQL/Fabric SQL Database.
+
+    Uses Azure AD token-based authentication with DefaultAzureCredential
+    and ODBC Driver 18 for secure database connectivity.
+
+    Args:
+        None
+
+    Returns:
+        pyodbc.Connection: Active database connection object.
+
+    Raises:
+        ValueError: If SQL_SERVER or SQL_DATABASE environment variables are missing.
+        Exception: If connection fails after trying all token scopes.
+
+    Environment Variables:
+        SQL_SERVER: Azure SQL server hostname.
+        SQL_DATABASE: Target database name.
+    """
     try:
         # Connection details - no hardcoded fallbacks for security
         server = os.environ.get("SQL_SERVER")

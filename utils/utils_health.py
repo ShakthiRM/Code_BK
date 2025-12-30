@@ -1,8 +1,33 @@
 """
+Health Check Utilities Module
+==============================
+This module provides comprehensive health monitoring utilities for the AMA application.
+
 Health check utilities for testing critical functions.
 
 This module contains the core health check logic used by both the API endpoint
 and the timer trigger.
+
+Key functionalities:
+- Database connectivity testing
+- Azure OpenAI LLM and Embedding instance health checks
+- End-to-end RAG pipeline (Promptflow) testing with parallel runs
+- Follow-up question generation testing
+- AMA usage statistics collection and analysis
+- Automated health check email notifications
+
+Health Check Categories:
+- Database: Azure SQL connectivity verification
+- OpenAI LLM: Chat completion model availability across instances
+- OpenAI Embedding: Embedding model availability across instances
+- Promptflow: Full RAG pipeline with 5 parallel test runs
+- Generate Followup: Follow-up question generation validation
+
+Dependencies:
+- Azure SQL Database for connectivity tests
+- Azure OpenAI for LLM/embedding tests
+- Azure Communication Services for email notifications
+- ThreadPoolExecutor for parallel test execution
 """
 
 import logging
@@ -325,6 +350,22 @@ def run_all_health_checks(trigger="manual"):
 
         # Define function to run a single promptflow test
         def run_single_promptflow(run_idx):
+            """
+            Execute a single promptflow test run for health check validation.
+
+            Args:
+                run_idx (int): Index of the current test run (0-4).
+
+            Returns:
+                dict: Result dictionary containing:
+                    - success (bool): Whether the run completed successfully
+                    - latency (float): Execution time in seconds
+                    - word_count (int): Number of words in response
+                    - char_count (int): Number of characters in response
+                    - endpoint (str): Azure OpenAI endpoint used
+                    - llm_logs (dict): Parsed LLM metrics and logs
+                    - error (str or None): Error message if failed
+            """
             run_start = time.time()
             try:
                 res_llm_response = run_marketingMessagesRAGSimple(
