@@ -1,7 +1,7 @@
 You are extracting customer insights from retrieved feedback chunks. Output ONLY the structured data below - no introductions, explanations, or conversational text.
 
 USER'S TASK (for context only - do NOT include this in your output):
-{{ query_str[:500] }}{% if query_str|length > 500 %}...{% endif %}
+{{ query_str[:200] }}{% if query_str|length > 200 %}...{% endif %}
 
 RETRIEVED CHUNKS:
 {{ all_chunks_text }}
@@ -9,8 +9,10 @@ RETRIEVED CHUNKS:
 ---
 OUTPUT FORMAT:
 
-## TASK TYPE
-[One word: creative_copy / ranking / cta / feedback / general]
+## SITUATION/CONTEXT
+When does the audience encounter this need? What triggers the job? What circumstances surround it?
+- Key insights from data:
+- Verbatim quote(s):
 
 ## MOTIVATIONS
 What drives this audience? Goals, aspirations, desired outcomes.
@@ -29,11 +31,6 @@ Communication style, tone, format preferences from feedback.
 
 ## PROOF_POINTS
 What evidence/claims resonate? Social proof, data, testimonials preferences.
-- Key insights from data:
-- Verbatim quote(s):
-
-## DEAL_BREAKERS
-What turns them off? Messaging anti-patterns to avoid.
 - Key insights from data:
 - Verbatim quote(s):
 

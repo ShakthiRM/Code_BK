@@ -15,7 +15,8 @@ from llama_index.core.response_synthesizers import get_response_synthesizer, Res
 from llama_index.core.indices.query.query_transform.base import StepDecomposeQueryTransform
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.retrievers import QueryFusionRetriever
-from llama_index.core.postprocessor import LLMRerank
+from llama_index.core.postprocessor import LLMRerank   
+from llama_index.core.postprocessor import SentenceTransformerRerank ## pip install torch sentence-transformers 
 from llama_index.core.llms import LLM
 from llama_index.core.tools import QueryEngineTool, ToolMetadata
 
@@ -48,7 +49,7 @@ RETRIEVER_CONFIGS = {
     },
     RetrieverType.QUERY_FUSION: {
         "topK_multiplier": 1,  # Can use different topK
-        "num_queries": 4,      # Number of alternative queries to generate
+        "num_queries": 3,      # Number of alternative queries to generate (reduced from 4 for performance)
         "rerank_top_n": 30,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
     },
@@ -155,8 +156,8 @@ def get_query_fusion_retriever(
     llm,
     output_cls=None,
     pop_filter: Optional[str] = None,
-    num_queries: int = 4,
-    rerank_top_n: int = 100  # Configurable: chunks to keep after LLMRerank
+    num_queries: int = 3,
+    rerank_top_n: int = 50  
 ) -> RetrieverQueryEngine:
     """
     Create a Query Fusion retriever with JTBD-based semantic summarization.
@@ -217,20 +218,24 @@ def get_query_fusion_retriever(
         similarity_top_k=retrieval_topK,  # High recall per variant
         num_queries=num_queries,          # Number of query variants to generate
         mode="reciprocal_rerank",         # RRF merges results from all variants
-        use_async=False,
+        use_async=False,                  # NOTE: Async disabled - incompatible with custom vector_store_kwargs (pop_filter)
         verbose=False
     )
     logger.info(f"Query Fusion: Will generate {num_queries} query variants, RRF merge results")
 
-    # --- Stage 3: LLMRerank (filter before summarization) ---
-    # Reranking MUST happen before summarization to ensure quality
-    # NOTE: rerank_top_n controls how many chunks go into JTBD summarization
-    # Higher values = more comprehensive summary but higher LLM cost
-    reranker = LLMRerank(
-        llm=llm,
-        top_n=rerank_top_n,
-    )
-    logger.info(f"LLMRerank: Will filter fused results to top {rerank_top_n} chunks")
+    # --- Stage 3: Rerank (filter before summarization) ---
+    
+    # reranker = LLMRerank(
+    #     llm=llm,
+    #     top_n=rerank_top_n,
+    # )
+    
+    reranker = SentenceTransformerRerank(
+    model="cross-encoder/ms-marco-MiniLM-L-6-v2",  # Fast, decent quality
+    top_n=rerank_top_n
+)
+    
+    logger.info(f"Rerank: Will filter fused results to top {rerank_top_n} chunks")
 
     # --- Stage 4: JTBD Summarizer NodePostProcessor ---
     class JTBDSummarizerPostProcessor(BaseNodePostprocessor):
@@ -298,8 +303,7 @@ def get_query_fusion_retriever(
                     text=jtbd_summary_text,
                     metadata={
                         "source": "jtbd_summary",
-                        "num_chunks_summarized": len(nodes),
-                        "query": query_str
+                        "num_chunks_summarized": len(nodes)
                     }
                 )
                 return [NodeWithScore(node=summary_node, score=1.0)]
@@ -340,12 +344,12 @@ def get_query_fusion_retriever(
     )
     
     # Log the complete pipeline
-    logger.info(f"✅ Created QUERY_FUSION retriever with JTBD summarization:")
+    logger.info(f"  Created QUERY_FUSION retriever with JTBD summarization:")
     logger.info(f"  Pipeline: QueryFusion(RRF) → LLMRerank → JTBD Summary (5 categories) → Synthesis")
     logger.info(f"  Stage 1: Generate {num_queries} query variants via LLM")
     logger.info(f"  Stage 2: Each variant retrieves {retrieval_topK} chunks")
     logger.info(f"  Stage 3: RRF merges results from all variants")
-    logger.info(f"  Stage 4: LLMRerank filters to top {rerank_top_n} chunks")
+    logger.info(f"  Stage 4: Rerank filters to top {rerank_top_n} chunks")
     logger.info(f"  Stage 5: JTBD Summarizer distills into 5 task-relevant categories + citable quotes")
     logger.info(f"  Stage 6: Synthesis generates response with inline citations")
     

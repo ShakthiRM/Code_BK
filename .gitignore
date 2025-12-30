@@ -141,3 +141,5 @@ __azurite_db*__.json
 
 traces/
 response_comparison_app.py
+*.pdf
+temp_*
