@@ -26,6 +26,17 @@ from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
+from utils.utils_retrievers import get_retriever, get_retriever_type_from_string, RetrieverType
+from utils.utils_tracing import save_trace_to_json
+
+from llama_index.core.callbacks import (
+    CallbackManager,
+    LlamaDebugHandler,
+    CBEventType,
+    )
+
+llama_debug = LlamaDebugHandler(print_trace_on_end=True)
+
 
 """
 Chat Utilities Module
@@ -58,7 +69,7 @@ AzOAIConn_ncus = json.loads(os.getenv("AOAI_Conn_ncus", "{}"))
 AzOAIConn_dms = json.loads(os.getenv("AOAI_Conn_dms", "{}"))
 GAI_Responses = os.getenv("GAI_Responses", "GAI_Responses")
 PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
-
+DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 
 
@@ -730,10 +741,11 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
 
     template_map = {
         0: 'qa_prompt_v0.jinja',
-        1: 'qa_prompt_v1.jinja'
+        1: 'qa_prompt_v1.jinja',
+        2: 'qa_prompt_v2.jinja'
     }
 
-    template_name = template_map.get(prompt_version, 'qa_prompt_v0.jinja')
+    template_name = template_map.get(prompt_version, 'qa_prompt_v1.jinja')
     template = jinja_env.get_template(template_name)
 
     qa_prompt_tmpl = template.render(
@@ -747,39 +759,50 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
     return qa_prompt
 
 
-def marketingMessageRetriever(vector_store_index_curr, qa_prompt, topK, output_cls=None, pop_filter=None):
+def marketingMessageRetriever(
+    vector_store_index_curr, 
+    qa_prompt, 
+    topK, 
+    output_cls=None, 
+    pop_filter=None,
+    retriever_type: str = None,
+    llm=None
+):
     """
-    Create a RAG query engine for marketing message retrieval.
-
+    Create a query engine with the specified retriever type.
+    
     Args:
-        vector_store_index_curr: LlamaIndex vector store index.
-        qa_prompt: QA prompt template.
-        topK (int): Number of top results to retrieve.
-        output_cls (class, optional): Pydantic output class for structured output.
-        pop_filter: OData filter for vector store queries.
-
+        vector_store_index_curr: VectorStoreIndex instance
+        qa_prompt: QA prompt template
+        topK: Number of top results to retrieve
+        output_cls: Optional output class
+        pop_filter: OData filter for persona
+        retriever_type: Type of retriever ("simple", "multi_step", etc.)
+        llm: LLM instance (required for some retriever types like multi_step)
+    
     Returns:
-        RetrieverQueryEngine: Configured query engine for RAG.
+        Query engine configured with specified retriever
     """
-    retriever_qf = vector_store_index_curr.as_retriever(
-
-        similarity_top_k=topK,
-        vector_store_kwargs={"pop_filter": pop_filter}
+    # Use default if not specified
+    if retriever_type is None:
+        retriever_type = DEFAULT_RETRIEVER
+    
+    # Convert string to enum
+    retriever_enum = get_retriever_type_from_string(retriever_type)
+    
+    logging.info(f"Creating query engine with retriever type: {retriever_enum.value}")
+    
+    # Use factory to create retriever
+    query_engine = get_retriever(
+        retriever_type=retriever_enum,
+        vector_store_index=vector_store_index_curr,
+        qa_prompt=qa_prompt,
+        topK=topK,
+        llm=llm,
+        output_cls=output_cls,
+        pop_filter=pop_filter
     )
-
-    response_synthesizer = get_response_synthesizer(
-        text_qa_template=qa_prompt,
-        response_mode=ResponseMode.COMPACT,
-        output_cls=output_cls
-    )
-
-    from llama_index.core.query_engine import RetrieverQueryEngine
-    query_engine = RetrieverQueryEngine.from_args(
-        retriever=retriever_qf,
-        response_synthesizer=response_synthesizer,
-        output_cls=output_cls, verbose= True
-    )
-
+    
     return query_engine
 
 
@@ -835,8 +858,9 @@ async def _execute_query_with_retry_with_history(
     qa_prompt,
     persona_odata_filter,
     topK: int = 5,
-    task:str = "response"
-    ):
+    task: str = "response",
+    retriever_type: str = None  # NEW PARAMETER
+):
     """
     Execute query with retry logic and collect metrics history.
 
@@ -859,15 +883,16 @@ async def _execute_query_with_retry_with_history(
     try:
         # 2. Pass the list object to the decorated function
         response_text, final_metrics = await _execute_query_with_retry(
-            index_name = index_name,
-            metadata_string_column = metadata_string_column,
+            index_name=index_name,
+            metadata_string_column=metadata_string_column,
             query=query,
             iteration=iteration,
             qa_prompt=qa_prompt,
             persona_odata_filter=persona_odata_filter,
             topK=topK,
             task=task,
-            metrics=metrics
+            metrics=metrics,
+            retriever_type=retriever_type  # NEW PARAMETER
         )
         
         # Success logic: history_list will be empty
@@ -919,8 +944,9 @@ async def _execute_query_with_retry(
     qa_prompt,
     persona_odata_filter,
     topK: int = 5,
-    task:str = "response",
-    metrics: list = []
+    task: str = "response",
+    metrics: list = [],
+    retriever_type: str = None  # NEW PARAMETER
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Execute a RAG query with automatic retry logic using tenacity.
@@ -962,7 +988,7 @@ async def _execute_query_with_retry(
     # Attach token counter to Settings for tracking
     Settings.llm = llm
     Settings.embed_model = embed_model
-    Settings.callback_manager = CallbackManager([token_counter])
+    Settings.callback_manager = CallbackManager([token_counter,llama_debug])
 
     # Initialize vector store
     vector_store_curr = get_ai_search_vector_store(
@@ -972,12 +998,14 @@ async def _execute_query_with_retry(
     )
     vector_store_index_curr = VectorStoreIndex.from_vector_store(vector_store=vector_store_curr)
 
-    # Create query engine
+    # Create query engine with specified retriever type
     query_engine = marketingMessageRetriever(
         vector_store_index_curr=vector_store_index_curr,
         qa_prompt=qa_prompt,
         topK=topK,
-        pop_filter=persona_odata_filter
+        pop_filter=persona_odata_filter,
+        retriever_type=retriever_type,  # NEW PARAMETER
+        llm=llm  # Pass LLM for multi-step retriever
     )
 
     logging.info(f"Iteration {iteration}: Starting query execution")
@@ -1041,7 +1069,8 @@ async def _run_parallel_queries(
     qa_prompt,
     persona_odata_filter,
     topK: int = 5,
-    task: str="response"
+    task: str = "response",
+    retriever_type: str = None  # NEW PARAMETER
 ) -> Tuple[List[str], List[Dict[str, Any]], str]:
     """
     Run multiple query iterations in parallel and collect all metrics.
@@ -1066,14 +1095,15 @@ async def _run_parallel_queries(
     # Create tasks for parallel execution
     tasks = [
         _execute_query_with_retry_with_history(
-            index_name = index_name,
-            metadata_string_column = metadata_string_column,
+            index_name=index_name,
+            metadata_string_column=metadata_string_column,
             query=query,
             iteration=i,
             qa_prompt=qa_prompt,
             persona_odata_filter=persona_odata_filter,
             topK=topK,
-            task=task
+            task=task,
+            retriever_type=retriever_type  # NEW PARAMETER
         )
         for i in range(no_of_iterations)
     ]
@@ -1197,7 +1227,8 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response") -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = None) -> dict:
+
     """
     Execute RAG-based marketing message generation with parallel iterations.
 
@@ -1212,6 +1243,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     Returns:
         dict: Response containing reply, metrics, and logs.
     """
+
     from utils.utils_openai import topK
 
     if task=="follow_up":
@@ -1222,7 +1254,12 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     all_metrics = []
     overall_start_time = time.time()
 
+    # Use default retriever if not specified
+    if retriever_type is None:
+        retriever_type = DEFAULT_RETRIEVER
+    
     logging.info(f"Task: {task}")
+    logging.info(f"Retriever Type: {retriever_type}")  # NEW LOG
     logging.info(f"Vector Store TopK: {topK}")
 
     # Apply nest_asyncio to handle nested event loops (Azure Functions environment)
@@ -1257,14 +1294,15 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             loop = asyncio.get_event_loop()
             qe_responses, all_metrics, error_message = loop.run_until_complete(
                 _run_parallel_queries(
-                    index_name = index_name,
-                    metadata_string_column = metadata_string_column,
+                    index_name=index_name,
+                    metadata_string_column=metadata_string_column,
                     query=query,
                     no_of_iterations=no_of_iterations,
                     qa_prompt=qa_prompt,
                     persona_odata_filter=persona_odata_filter,
                     topK=topK,
-                    task=task
+                    task=task,
+                    retriever_type=retriever_type  # NEW PARAMETER
                 )
             )
 
@@ -1437,7 +1475,8 @@ def extract_and_validate_parameters(req):
         'rag_index': activity.get("rag_index", "97"),
         'question_type': activity.get("question_type", "Non-Iterative"),
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),
-        'is_unified_message':activity.get("is_unified_message", 0)
+        'is_unified_message': activity.get("is_unified_message", 0),
+        'retriever_type': activity.get("retriever_type", DEFAULT_RETRIEVER)  # NEW PARAMETER
     }
 
     return params
@@ -1661,7 +1700,7 @@ def parse_followup_response(response_text, task_type, audiences_list):
             generated_title = title_match.group(1).strip()
             logging.info(f"[parse_followup_response] ✅ Extracted Prompt Title: '{generated_title}'")
         else:
-            logging.warning("[parse_followup_response] ⚠️ Prompt title not found in GPT response.")
+            logging.warning("[parse_followup_response] ⚠︝ Prompt title not found in GPT response.")
             generated_title = f"{task_type} - {audience_names_formatted}"
     except Exception as e:
         logging.error(f"[parse_followup_response] Error extracting prompt title: {e}")
@@ -1692,7 +1731,7 @@ def parse_followup_response(response_text, task_type, audiences_list):
 
     # Fallback defaults
     if not followup_questions:
-        logging.warning("[parse_followup_response] ⚠️ No valid follow-ups extracted. Using fallback defaults.")
+        logging.warning("[parse_followup_response] ⚠︝ No valid follow-ups extracted. Using fallback defaults.")
         followup_questions = [
             {
                 "title": "Refine for Audience",
@@ -1739,7 +1778,8 @@ async def run_multi_audience_queries(
     query: str,
     conversation: str,
     no_of_iterations: int,
-    prompt_version: int
+    prompt_version: int,
+    retriever_type: str = None  # NEW PARAMETER
 ) -> Tuple[List[dict], str]:
     """
     Run parallel queries for multiple audiences (1 or 2).
@@ -1754,6 +1794,9 @@ async def run_multi_audience_queries(
     Returns:
         Tuple of (list of response dicts, error_message)
     """
+
+    llama_debug.flush_event_logs()
+
     if len(audiences_list) > 2:
         raise ValueError(f"Expected maximum 2 audiences, got {len(audiences_list)}")
 
@@ -1778,7 +1821,8 @@ async def run_multi_audience_queries(
                     query=query,
                     conversation=conversation,
                     no_of_iterations=no_of_iterations,
-                    prompt_version=prompt_version
+                    prompt_version=prompt_version,
+                    retriever_type=retriever_type  # NEW PARAMETER
                 )
             )
             
@@ -1856,6 +1900,10 @@ async def run_multi_audience_queries(
                 error_message += f"Audience {i+1} query had partial errors. "
 
     logging.info(f"Multi-audience queries completed. Errors: {error_message or 'None'}")
+    
+   
+    trace_file = save_trace_to_json(llama_debug, output_dir="traces", filename_prefix="my_trace")
+    
     return processed_results, error_message
 
 

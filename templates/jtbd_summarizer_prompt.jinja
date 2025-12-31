@@ -1,0 +1,56 @@
+You are extracting customer insights from retrieved feedback chunks. Output ONLY the structured data below - no introductions, explanations, or conversational text.
+
+USER'S TASK (for context only - do NOT include this in your output):
+{{ query_str[:200] }}{% if query_str|length > 200 %}...{% endif %}
+
+RETRIEVED CHUNKS:
+{{ all_chunks_text }}
+
+---
+OUTPUT FORMAT:
+
+## SITUATION/CONTEXT
+When does the audience encounter this need? What triggers the job? What circumstances surround it?
+- Key insights from data:
+- Verbatim quote(s):
+
+## MOTIVATIONS
+What drives this audience? Goals, aspirations, desired outcomes.
+- Key insights from data:
+- Verbatim quote(s):
+
+## PAIN_POINTS
+Current frustrations, challenges, unmet needs.
+- Key insights from data:
+- Verbatim quote(s):
+
+## PREFERENCES
+Communication style, tone, format preferences from feedback.
+- Key insights from data:
+- Verbatim quote(s):
+
+## PROOF_POINTS
+What evidence/claims resonate? Social proof, data, testimonials preferences.
+- Key insights from data:
+- Verbatim quote(s):
+
+## CITABLE QUOTES
+List 5-10 of the most impactful, specific verbatim quotes from the chunks:
+- "[Exact quote]" - Context: [brief context]
+
+If chunks lack specific quotes, note: "Limited specific quotes available."
+
+## CUSTOMER LANGUAGE
+**Power words**: [comma-separated individual words customers frequently use - e.g., admin, overwhelmed, ROI, focus, impact]
+**Pain themes**: [generalized pain point themes, not verbatim phrases - e.g., time wasted on repetitive tasks, too many disconnected tools]
+**Outcome themes**: [generalized desired outcomes - e.g., more time for strategic work, faster decisions]
+**Words to avoid**: [jargon/buzzwords NOT found in customer language]
+
+---
+RULES:
+- Output ONLY the structured format above
+- NO introductions ("Certainly!", "Here is...")
+- NO conclusions ("Let me know if...")
+- NO echoing the user's instructions back
+- Quotes must be VERBATIM from chunks
+- If data is missing for a category, write "Not evident in data"
