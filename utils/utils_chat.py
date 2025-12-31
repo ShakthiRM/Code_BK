@@ -70,6 +70,7 @@ AzOAIConn_dms = json.loads(os.getenv("AOAI_Conn_dms", "{}"))
 GAI_Responses = os.getenv("GAI_Responses", "GAI_Responses")
 PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
 DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
+DEFAULT_PROMPT_VERSION = os.getenv("DEFAULT_PROMPT_VERSION", "1")
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 
 
@@ -1468,7 +1469,7 @@ def extract_and_validate_parameters(req):
         'task_type': activity["task_type"],
         'feedback': activity.get("feedback", ""),
         'tasks': activity["tasks"],
-        'prompt_version': int(activity.get("prompt_version", 1)),
+        'prompt_version': DEFAULT_PROMPT_VERSION,
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
         'model_selected': activity.get("model_selected", model_selected),
@@ -1476,7 +1477,7 @@ def extract_and_validate_parameters(req):
         'question_type': activity.get("question_type", "Non-Iterative"),
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),
         'is_unified_message': activity.get("is_unified_message", 0),
-        'retriever_type': activity.get("retriever_type", DEFAULT_RETRIEVER)  # NEW PARAMETER
+        'retriever_type': DEFAULT_RETRIEVER, # NEW PARAMETER
     }
 
     return params

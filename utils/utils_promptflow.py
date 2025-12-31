@@ -231,7 +231,6 @@ def promptflow_local(test_num:int, req):
         threading.current_thread().name = f"Worker-{test_num}"
     start_time_promptflow = time.time()
 
-    retriever_type = "MarketingMessageSimplify"
     logging.info('Python HTTP trigger function processed a request.')
 
     try:
@@ -434,7 +433,7 @@ def promptflow_local(test_num:int, req):
         # Run queries for all audiences (single or multi)
         logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
 
-        results['retriever_type'] = params.get('retriever_type', DEFAULT_RETRIEVER)
+        results['retriever_type'] = DEFAULT_RETRIEVER
         # Run queries in parallel (works for both single and multi-audience)
         processed_results, error_message = loop.run_until_complete(
             run_multi_audience_queries(
@@ -443,7 +442,7 @@ def promptflow_local(test_num:int, req):
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
-                retriever_type=params.get('retriever_type', DEFAULT_RETRIEVER)  # NEW PARAMETER
+                retriever_type=DEFAULT_RETRIEVER, # NEW PARAMETER
             )
         )
 
