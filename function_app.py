@@ -20,13 +20,13 @@ from azure.storage.blob import (
     BlobSasPermissions
 )
 
-from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, DefaultAzureCredential, BlobServiceClient
-from utils.utils_image import  process_single_image_async,update_sql_table_image
-from utils.utils_creds import request_user_delegation_key
+from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, BlobServiceClient
+from utils.utils_chat import generate_followup_questions
 from utils.utils_connections import get_sql_connection
+from utils.utils_credential_cache import get_cached_credential, request_user_delegation_key
 from utils.utils_db import get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
 from utils.utils_email import process_impact_tracker_emails
-from utils.utils_chat import generate_followup_questions
+from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
 
@@ -1534,7 +1534,7 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             try:
                 blob_service_client = BlobServiceClient(
                     account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential(require_envvar=True)
+                    credential=get_cached_credential()
                 )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
                 expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
@@ -1624,8 +1624,7 @@ def upload_images(req: func.HttpRequest) -> func.HttpResponse:
         container_name = "ama-image-content"
         partition_key = "img785-89ac-51d0-a16e-187530"
 
-
-        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential(require_envvar=True))
+        blob_service_client = BlobServiceClient(account_url, credential=get_cached_credential())
         results = []
 
         for idx, uploaded_image in enumerate(uploaded_images):
@@ -2001,7 +2000,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             try:
                 blob_service_client = BlobServiceClient(
                     account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential(require_envvar=True)
+                    credential=get_cached_credential()
                 )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
                 expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)

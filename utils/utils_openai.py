@@ -1,11 +1,11 @@
-
-
 import json
 
 from sqlalchemy import true
-from utils.utils_creds import token_provider
+from utils.utils_credential_cache import get_cached_token_provider
 import random
 import os
+import threading
+from typing import Dict, Tuple, Optional
 # Initialize Azure OpenAI Service client with Entra ID authentication
 from llama_index.llms.azure_openai import AzureOpenAI
 from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding
@@ -18,9 +18,9 @@ Azure OpenAI Utilities Module
 This module provides utilities for interacting with Azure OpenAI services.
 
 Key functionalities:
-- LLM chat instance creation with LlamaIndex AzureOpenAI
-- Embedding model instance creation for vector operations
-- Structured LLM calls with Pydantic response parsing
+- LLM chat instance creation with LlamaIndex AzureOpenAI (with client pooling)
+- Embedding model instance creation for vector operations (with client pooling)
+- Structured LLM calls with Pydantic response parsing (with client pooling)
 - Task-based model configuration (response, follow-up, similarity, etc.)
 - Load balancing across multiple Azure OpenAI endpoints
 
@@ -28,6 +28,10 @@ Dependencies:
 - Azure OpenAI Service with Entra ID authentication
 - LlamaIndex for LLM and embedding abstractions
 - Pydantic for structured output validation
+
+Performance optimizations:
+- Thread-safe client pooling to reduce initialization overhead
+- Clients are cached and reused based on configuration
 """
 
 max_history_length = 5000
@@ -62,6 +66,56 @@ tasks_config = {
 topK= int(os.getenv("topK", 5))
 Ocp_Apim_Subscription_Key=os.getenv("Ocp_Apim_Subscription_Key", "")
 
+# Client pooling infrastructure
+_llm_client_pool: Dict[str, Tuple[AzureOpenAI, str, str]] = {}
+_embed_client_pool: Dict[str, Tuple[AzureOpenAIEmbedding, str, str]] = {}
+_structured_client_pool: Dict[str, Tuple[NativeAzureOpenAI, str, str]] = {}
+_pool_lock = threading.Lock()
+
+def _get_llm_cache_key(endpoint: str, deployment: str, model: str, max_tokens: int, timeout: int) -> str:
+    """
+    Generate cache key for LLM client pooling.
+    
+    Args:
+        endpoint: Azure OpenAI endpoint URL
+        deployment: Model deployment name
+        model: Model name
+        max_tokens: Maximum tokens for response
+        timeout: Request timeout in seconds
+    
+    Returns:
+        str: Cache key for client lookup
+    """
+    return f"llm:{endpoint}:{deployment}:{model}:{max_tokens}:{timeout}"
+
+def _get_embed_cache_key(endpoint: str, deployment: str, model: str) -> str:
+    """
+    Generate cache key for embedding client pooling.
+    
+    Args:
+        endpoint: Azure OpenAI endpoint URL
+        deployment: Model deployment name
+        model: Model name
+    
+    Returns:
+        str: Cache key for client lookup
+    """
+    return f"embed:{endpoint}:{deployment}:{model}"
+
+def _get_structured_cache_key(endpoint: str, deployment: str, timeout: int) -> str:
+    """
+    Generate cache key for structured LLM client pooling.
+    
+    Args:
+        endpoint: Azure OpenAI endpoint URL
+        deployment: Model deployment name
+        timeout: Request timeout in seconds
+    
+    Returns:
+        str: Cache key for client lookup
+    """
+    return f"structured:{endpoint}:{deployment}:{timeout}"
+
 def get_task_config(task: str = 'response'):
     """
     Get model configuration for a specific task type.
@@ -79,10 +133,11 @@ def get_task_config(task: str = 'response'):
 
 def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response"):
     """
-    Create a LlamaIndex AzureOpenAI LLM chat instance.
+    Create or retrieve a cached LlamaIndex AzureOpenAI LLM chat instance.
 
     Randomly selects an Azure OpenAI endpoint for load balancing,
-    or uses a specific instance if provided.
+    or uses a specific instance if provided. Clients are cached and reused
+    for improved performance.
 
     Args:
         selected_instance (int, optional): Specific endpoint index to use.
@@ -93,7 +148,7 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
 
     Returns:
         tuple: (llm, aoai_endpoint, deployment_name)
-            - llm: LlamaIndex AzureOpenAI instance
+            - llm: LlamaIndex AzureOpenAI instance (cached or new)
             - aoai_endpoint: Azure OpenAI endpoint URL
             - deployment_name: Model deployment name
     """
@@ -110,6 +165,15 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
     model_name = curr_AzOAI_details['model']
     deployment_name = curr_AzOAI_details['deployment']
 
+    # Generate cache key
+    cache_key = _get_llm_cache_key(aoai_endpoint, deployment_name, model_name, maxTokens, timeout)
+    
+    # Check if client exists in pool
+    with _pool_lock:
+        if cache_key in _llm_client_pool:
+            return _llm_client_pool[cache_key]
+    
+    # Create new client
     llm = AzureOpenAI(
         model=model_name,
         deployment_name=deployment_name,
@@ -122,14 +186,23 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
         default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
 
-    return llm, aoai_endpoint, deployment_name
+    result = (llm, aoai_endpoint, deployment_name)
+    
+    # Cache the client
+    with _pool_lock:
+        if cache_key in _llm_client_pool:
+            return _llm_client_pool[cache_key]
+        _llm_client_pool[cache_key] = result
+    
+    return result
 
 def get_llm_embed_instance(selected_instance=None):
     """
-    Create a LlamaIndex AzureOpenAI embedding model instance.
+    Create or retrieve a cached LlamaIndex AzureOpenAI embedding model instance.
 
     Randomly selects an Azure OpenAI embedding endpoint for load balancing,
-    or uses a specific instance if provided.
+    or uses a specific instance if provided. Clients are cached and reused
+    for improved performance.
 
     Args:
         selected_instance (int, optional): Specific endpoint index to use.
@@ -137,7 +210,7 @@ def get_llm_embed_instance(selected_instance=None):
 
     Returns:
         tuple: (embed_model, aoai_embed_endpoint, deployment_name)
-            - embed_model: LlamaIndex AzureOpenAIEmbedding instance
+            - embed_model: LlamaIndex AzureOpenAIEmbedding instance (cached or new)
             - aoai_embed_endpoint: Azure OpenAI endpoint URL
             - deployment_name: Embedding model deployment name
     """
@@ -149,24 +222,42 @@ def get_llm_embed_instance(selected_instance=None):
     model_name = curr_AzOAI_embed_details['model']
     deployment_name = curr_AzOAI_embed_details['deployment']
 
+    # Generate cache key
+    cache_key = _get_embed_cache_key(aoai_embed_endpoint, deployment_name, model_name)
+    
+    # Check if client exists in pool
+    with _pool_lock:
+        if cache_key in _embed_client_pool:
+            return _embed_client_pool[cache_key]
+    
+    # Create new client
     embed_model = AzureOpenAIEmbedding(
         model=model_name,
         deployment_name=deployment_name,
         use_azure_ad=True,
-        azure_ad_token_provider=token_provider,
+        azure_ad_token_provider=get_cached_token_provider(),
         azure_endpoint=aoai_embed_endpoint,
         api_version=aoai_embed_api_version,
         default_headers  ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
 
-    return embed_model, aoai_embed_endpoint, deployment_name
+    result = (embed_model, aoai_embed_endpoint, deployment_name)
+    
+    # Cache the client
+    with _pool_lock:
+        if cache_key in _embed_client_pool:
+            return _embed_client_pool[cache_key]
+        _embed_client_pool[cache_key] = result
+    
+    return result
 
 def get_structured_llm_client(selected_instance=None, task='structured_llm'):
     """
-    Create a native Azure OpenAI client for structured output parsing.
+    Create or retrieve a cached native Azure OpenAI client for structured output parsing.
 
     Uses the native OpenAI SDK with managed identity authentication
-    for structured LLM calls with Pydantic response models.
+    for structured LLM calls with Pydantic response models. Clients are cached
+    and reused for improved performance.
 
     Args:
         selected_instance (int, optional): Specific endpoint index to use.
@@ -175,7 +266,7 @@ def get_structured_llm_client(selected_instance=None, task='structured_llm'):
 
     Returns:
         tuple: (client, deployment_name, aoai_endpoint)
-            - client: Native AzureOpenAI client instance
+            - client: Native AzureOpenAI client instance (cached or new)
             - deployment_name: Model deployment name
             - aoai_endpoint: Azure OpenAI endpoint URL
     """
@@ -191,16 +282,32 @@ def get_structured_llm_client(selected_instance=None, task='structured_llm'):
     aoai_api_version = curr_AzOAI_model["api_version"]
     deployment_name = curr_AzOAI_details['deployment']
     
+    # Generate cache key
+    cache_key = _get_structured_cache_key(aoai_endpoint, deployment_name, timeout)
+    
+    # Check if client exists in pool
+    with _pool_lock:
+        if cache_key in _structured_client_pool:
+            return _structured_client_pool[cache_key]
+    
     # Create native Azure OpenAI client with managed identity
     client = NativeAzureOpenAI(
         azure_endpoint=aoai_endpoint,
         api_version=aoai_api_version,
-        azure_ad_token_provider=token_provider,
+        azure_ad_token_provider=get_cached_token_provider(),
         timeout=timeout,
         default_headers  ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
     
-    return client, deployment_name, aoai_endpoint
+    result = (client, deployment_name, aoai_endpoint)
+    
+    # Cache the client
+    with _pool_lock:
+        if cache_key in _structured_client_pool:
+            return _structured_client_pool[cache_key]
+        _structured_client_pool[cache_key] = result
+    
+    return result
 
 
 def call_structured_llm(
@@ -217,6 +324,7 @@ def call_structured_llm(
 
     Sends a prompt to Azure OpenAI and parses the response into a
     structured Pydantic model format using beta.chat.completions.parse.
+    Uses cached clients for improved performance.
 
     Args:
         prompt (str): User prompt to send to the model.
@@ -290,4 +398,34 @@ def call_structured_llm(
         raise Exception(f"Structured LLM API call failed: {str(e)}") from e
 
 
+def clear_client_pools():
+    """
+    Clear all cached clients from the pools.
+    
+    Useful for testing or when you need to force client recreation
+    (e.g., after configuration changes or credential refresh).
+    """
+    with _pool_lock:
+        _llm_client_pool.clear()
+        _embed_client_pool.clear()
+        _structured_client_pool.clear()
 
+
+def get_pool_stats() -> Dict[str, int]:
+    """
+    Get statistics about the current client pools.
+    
+    Returns:
+        dict: Dictionary with pool sizes
+            - llm_clients: Number of cached LLM clients
+            - embed_clients: Number of cached embedding clients
+            - structured_clients: Number of cached structured clients
+            - total_clients: Total number of cached clients
+    """
+    with _pool_lock:
+        return {
+            "llm_clients": len(_llm_client_pool),
+            "embed_clients": len(_embed_client_pool),
+            "structured_clients": len(_structured_client_pool),
+            "total_clients": len(_llm_client_pool) + len(_embed_client_pool) + len(_structured_client_pool)
+        }
