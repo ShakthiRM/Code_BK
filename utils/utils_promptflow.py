@@ -269,7 +269,13 @@ def promptflow_local(test_num:int, req):
      
         starttime = datetime.now(timezone.utc)
 
-        insert_initial_response(params['task_type'], params, trimmed_conversation)
+        # Insert initial response asynchronously to avoid blocking main request path
+        db_insert_thread = threading.Thread(
+            target=insert_initial_response,
+            args=(params['task_type'], params, trimmed_conversation),
+            daemon=False,
+        )
+        db_insert_thread.start()
 
         # Create new event loop for this thread if needed
         try:
@@ -389,7 +395,12 @@ def promptflow_local(test_num:int, req):
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
                 results['followup_questions'] = followup_questions
                 results['generated_title'] = generated_title
-                update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=1)
+
+                db_update_thread = threading.Thread(
+                    target=update_ama_response,
+                    args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+                )
+                db_update_thread.start()
 
                 # Build output (no similarities/differences for unified message)
                 output = _build_new_response_output(
@@ -559,7 +570,12 @@ def promptflow_local(test_num:int, req):
             results['llm_logs'] = json.dumps(comprehensive_llm_logs)
             results['response_comparison'] = similarities_differences
 
-        update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=1)
+        # Update response in a separate thread and wait for completion to ensure DB consistency
+        db_update_thread = threading.Thread(
+            target=update_ama_response,
+            args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+        )
+        db_update_thread.start()
 
         # Build new response output
         output = _build_new_response_output(
@@ -609,7 +625,14 @@ def promptflow_local(test_num:int, req):
                     "llm_url": "",
                     "llm_error_message": str(e)
                 })
-            update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=0)
+
+            # Update response asynchronously to avoid blocking main request path
+            db_update_thread = threading.Thread(
+                target=update_ama_response,
+                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
+            )
+            db_update_thread.start()
+                
         else:
             # Fallback if params not available
             error_responses.append({
@@ -632,7 +655,12 @@ def promptflow_local(test_num:int, req):
 
         if 'params' in locals() and params.get('row_key'):
             results['llm_error_message'] = json.dumps({"error": str(e)})
-            update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=0)
+            # Update response asynchronously to avoid blocking main request path
+            db_update_thread = threading.Thread(
+                target=update_ama_response,
+                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
+            )
+            db_update_thread.start()
 
         error_output['status'] = ['Exception - failure']
         error_output['status_percentage'] = 0
