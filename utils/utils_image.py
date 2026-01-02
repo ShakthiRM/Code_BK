@@ -5,16 +5,16 @@ import re
 from io import BytesIO
 from datetime import datetime, timezone
 from azure.storage.blob import BlobServiceClient
+from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 import pandas as pd
 import numpy as np
 import base64
 from utils.utils_connections import get_sql_connection
-from utils.utils_credential_cache import get_cached_credential, get_cached_token_provider
 import asyncio
 
 #------------------
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
-credential=get_cached_credential()
+credential = DefaultAzureCredential(require_envvar=True)
 MULTIMODAL_CONTAINER = "ama-image-content"
 
 #------------Keys------------------------------------
@@ -24,7 +24,9 @@ AZURE_OPENAI_DEPLOYMENT = "gpt-4.1"
 AZURE_OPENAI_API_VERSION = '2025-01-01-preview'
 ImageContent=os.getenv("ImageContent", "ImageContent")
 
-token_provider =get_cached_token_provider()
+token_provider =get_bearer_token_provider(
+            DefaultAzureCredential(require_envvar=True), 
+            "https://cognitiveservices.azure.com/.default")
 client = AzureOpenAI(
         azure_endpoint="https://cap-dev-dms-cne-openai.openai.azure.com/",
         azure_ad_token_provider = token_provider,
