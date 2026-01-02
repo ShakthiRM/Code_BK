@@ -585,7 +585,7 @@ def promptflow_local(test_num:int, req):
         if not test_flag:
             email_thread = threading.Thread(
                 target=send_email,
-                args=(params['user_email'], params['user_name'], query, audience_names,
+                args=(params['user_email'], params['user_name'], params['query'], audience_names,
                     starttime, endtime, db_reply_formatted, params['no_of_iterations'], 
                     similarities_differences)
             )
