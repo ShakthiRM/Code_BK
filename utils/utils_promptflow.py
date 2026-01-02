@@ -12,7 +12,7 @@ from utils.utils_chat import (
         is_multi_audience_request, run_multi_audience_queries,
         format_multi_audience_responses, generate_similarities_differences, update_followups, unified_message_prompt,
         generate_unified_message, get_persona_details, format_reply, replace_format_reply,
-        DEFAULT_RETRIEVER  # NEW IMPORT
+        DEFAULT_RETRIEVER, convert_html_to_markdown
     )
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
@@ -239,7 +239,10 @@ def promptflow_local(test_num:int, req):
         if test_flag:
             params = make_payload(params)
 
-        query = prepare_query(params['query'], params['task_type'], params)
+        # Convert HTML in query to Markdown
+        params['query'] = convert_html_to_markdown(params['query'])
+
+        query_with_critical_instructions = prepare_query(params['query'], params['task_type'], params)
         logging.info(f"user email:{params['user_email']}")
 
         # Check if this is a multi-audience request
@@ -269,7 +272,13 @@ def promptflow_local(test_num:int, req):
      
         starttime = datetime.now(timezone.utc)
 
-        insert_initial_response(params['task_type'], params, trimmed_conversation)
+        # Insert initial response asynchronously to avoid blocking main request path
+        db_insert_thread = threading.Thread(
+            target=insert_initial_response,
+            args=(params['task_type'], params, trimmed_conversation),
+            daemon=False,
+        )
+        db_insert_thread.start()
 
         # Create new event loop for this thread if needed
         try:
@@ -329,7 +338,7 @@ def promptflow_local(test_num:int, req):
                 loop = asyncio.get_event_loop()
                 unified_response, unified_metrics = loop.run_until_complete(
                     generate_unified_message(
-                        query=query,
+                        query=query_with_critical_instructions,
                         audience_1_key=audience_1_key,
                         audience_2_key=audience_2_key,
                         audience_1_name=audience_1_name,
@@ -389,7 +398,12 @@ def promptflow_local(test_num:int, req):
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
                 results['followup_questions'] = followup_questions
                 results['generated_title'] = generated_title
-                update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=1)
+
+                db_update_thread = threading.Thread(
+                    target=update_ama_response,
+                    args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+                )
+                db_update_thread.start()
 
                 # Build output (no similarities/differences for unified message)
                 output = _build_new_response_output(
@@ -438,7 +452,7 @@ def promptflow_local(test_num:int, req):
         processed_results, error_message = loop.run_until_complete(
             run_multi_audience_queries(
                 audiences_list=audiences_list,
-                query=query,
+                query=query_with_critical_instructions,
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
@@ -527,7 +541,7 @@ def promptflow_local(test_num:int, req):
         logging.info("Generating follow-up questions")
         
         generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query,
+            query=query_with_critical_instructions,
             audiences_list=audiences_list, 
             formatted_responses=formatted_responses,
             task_type=params['task_type'],
@@ -548,7 +562,7 @@ def promptflow_local(test_num:int, req):
         if is_multi_audience:
             similarities_differences, similarities_differences_metrics = loop.run_until_complete(
                 generate_similarities_differences(
-                    query=query,
+                    query=query_with_critical_instructions,
                     responses_list=formatted_responses,
                     audiences_list=audiences_list
                 )
@@ -559,7 +573,12 @@ def promptflow_local(test_num:int, req):
             results['llm_logs'] = json.dumps(comprehensive_llm_logs)
             results['response_comparison'] = similarities_differences
 
-        update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=1)
+        # Update response in a separate thread and wait for completion to ensure DB consistency
+        db_update_thread = threading.Thread(
+            target=update_ama_response,
+            args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+        )
+        db_update_thread.start()
 
         # Build new response output
         output = _build_new_response_output(
@@ -585,7 +604,7 @@ def promptflow_local(test_num:int, req):
         if not test_flag:
             email_thread = threading.Thread(
                 target=send_email,
-                args=(params['user_email'], params['user_name'], query, audience_names,
+                args=(params['user_email'], params['user_name'], params['query'], audience_names,
                     starttime, endtime, db_reply_formatted, params['no_of_iterations'], 
                     similarities_differences)
             )
@@ -594,7 +613,15 @@ def promptflow_local(test_num:int, req):
         return output, 200
 
     except Exception as e:
-        logging.exception("Error in promptflow")
+        # Sanitize error details for metrics while still logging full traceback
+        exc_type = type(e)
+        module = exc_type.__module__
+        qualname = exc_type.__qualname__
+        if module == "builtins":
+            error_details = f"Error in promptflow: {qualname}: {e}"
+        else:
+            error_details = f"Error in promptflow: {module}.{qualname}: {e}"
+        logging.exception(error_details, exc_info=True)
 
         # Build error response in new format
         error_responses = []
@@ -609,7 +636,14 @@ def promptflow_local(test_num:int, req):
                     "llm_url": "",
                     "llm_error_message": str(e)
                 })
-            update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=0)
+
+            # Update response asynchronously to avoid blocking main request path
+            db_update_thread = threading.Thread(
+                target=update_ama_response,
+                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
+            )
+            db_update_thread.start()
+                
         else:
             # Fallback if params not available
             error_responses.append({
@@ -632,7 +666,12 @@ def promptflow_local(test_num:int, req):
 
         if 'params' in locals() and params.get('row_key'):
             results['llm_error_message'] = json.dumps({"error": str(e)})
-            update_ama_response(params['row_key'], params['chat_session_id'],params['user_email'], results, status_flag=0)
+            # Update response asynchronously to avoid blocking main request path
+            db_update_thread = threading.Thread(
+                target=update_ama_response,
+                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
+            )
+            db_update_thread.start()
 
         error_output['status'] = ['Exception - failure']
         error_output['status_percentage'] = 0

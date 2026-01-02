@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader
 import tiktoken
 import markdown
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from html_to_markdown import convert
 from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.response_synthesizers import TreeSummarize, get_response_synthesizer, ResponseMode
 from llama_index.core.prompts import PromptTemplate
@@ -146,7 +147,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
 
     # Fetch all queries and replies for this session
     cursor.execute(f"""
-        SELECT query, reply_formatted
+        SELECT query, reply_unformatted
         FROM {GAI_Responses}
         WHERE ChatSessionID = ? AND user_email = ?
         ORDER BY start_time ASC
@@ -165,22 +166,22 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
         #         else:
         #             query_text = row.query
         #         chat_history.append({"inputs": {"query": query_text}})
-        #     if row.reply_formatted:
-        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        #     if row.reply_unformatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         first_row = rows[0]
         if first_row.query:
             first_query = append_blog_content_to_query(first_row.query, blog_id)
             chat_history.append({"inputs": {"query": first_query}})
-        if first_row.reply_formatted:
-            chat_history.append({"outputs": {"reply": first_row.reply_formatted}})
+        if first_row.reply_unformatted:
+            chat_history.append({"outputs": {"reply": first_row.reply_unformatted}})
         if len(rows) > 1:
         # Last 2 rows (excluding first if overlap)
             last_rows = rows[-2:]
             for row in last_rows:
                 if row.query:
                     chat_history.append({"inputs": {"query": row.query}})
-                if row.reply_formatted:
-                    chat_history.append({"outputs": {"reply": row.reply_formatted}})
+                if row.reply_unformatted:
+                    chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     if task_type == "Image" and image_id:
         for idx, row in enumerate(rows):
@@ -190,21 +191,21 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
                 else:
                     query_text = row.query
                 chat_history.append({"inputs": {"query": query_text}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+            if row.reply_unformatted:
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
     else:
         # Non-Blog flow → normal query/reply pairs
         # for row in rows:
         #     if row.query:
         #         chat_history.append({"inputs": {"query": row.query}})
-        #     if row.reply_formatted:
-        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        #     if row.reply_unformatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         last_rows = rows[-3:]
         for row in last_rows:
             if row.query:
                 chat_history.append({"inputs": {"query": row.query}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+            if row.reply_unformatted:
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     cursor.close()
     connection.close()
@@ -477,6 +478,20 @@ def clean_markdown(input: str) -> str:
         result += "```"
     return result
 
+def convert_html_to_markdown(html_content: str) -> str:
+    """
+    Convert HTML content to markdown format with error handling.
+    Args:
+        html_content (str): HTML string to convert to markdown.
+    Returns:
+        str: Converted markdown output, or original HTML if conversion fails.
+    """
+    try:
+        markdown_output = convert(html_content)
+    except Exception as e:
+        logging.error(f"Error converting HTML to Markdown: {e}")
+        markdown_output = html_content  # Fallback to original HTML if conversion fails
+    return markdown_output
 
 def format_reply(reply: str) -> str:
     """
@@ -1045,8 +1060,15 @@ async def _execute_query_with_retry(
         return response_text, metrics
 
     except Exception as e:
-        error_details = f"Iteration {iteration}: {str(e)}"
-        logging.error(f"{error_details}")
+        # Sanitize error details for metrics while still logging full traceback
+        exc_type = type(e)
+        module = exc_type.__module__
+        qualname = exc_type.__qualname__
+        if module == "builtins":
+            error_details = f"Iteration {iteration}: {qualname}: {e}"
+        else:
+            error_details = f"Iteration {iteration}: {module}.{qualname}: {e}"
+        logging.error(error_details, exc_info=True)
 
         metrics.append(_collect_llm_metrics(
             start_time=start_time,
@@ -1497,7 +1519,8 @@ def prepare_query(query, task_type, params):
     """
     task_critical_instructions = get_task_critical_instructions(task_type)
     if task_critical_instructions:
-        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
+        task_critical_instructions_markdown = convert_html_to_markdown(task_critical_instructions)
+        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions_markdown}"
         logging.info(f"Appended task_critical_instructions to query for task_type: {task_type}")
     else:
         logging.info(f"No Critical instructions to append for task_type: {task_type}")
