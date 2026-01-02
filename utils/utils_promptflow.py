@@ -613,7 +613,15 @@ def promptflow_local(test_num:int, req):
         return output, 200
 
     except Exception as e:
-        logging.exception("Error in promptflow")
+        # Sanitize error details for metrics while still logging full traceback
+        exc_type = type(e)
+        module = exc_type.__module__
+        qualname = exc_type.__qualname__
+        if module == "builtins":
+            error_details = f"Error in promptflow: {qualname}: {e}"
+        else:
+            error_details = f"Error in promptflow: {module}.{qualname}: {e}"
+        logging.exception(error_details, exc_info=True)
 
         # Build error response in new format
         error_responses = []
