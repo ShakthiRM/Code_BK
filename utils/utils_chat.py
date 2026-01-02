@@ -146,7 +146,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
 
     # Fetch all queries and replies for this session
     cursor.execute(f"""
-        SELECT query, reply_formatted
+        SELECT query, reply_unformatted
         FROM {GAI_Responses}
         WHERE ChatSessionID = ? AND user_email = ?
         ORDER BY start_time ASC
@@ -165,22 +165,22 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
         #         else:
         #             query_text = row.query
         #         chat_history.append({"inputs": {"query": query_text}})
-        #     if row.reply_formatted:
-        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        #     if row.reply_unformatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         first_row = rows[0]
         if first_row.query:
             first_query = append_blog_content_to_query(first_row.query, blog_id)
             chat_history.append({"inputs": {"query": first_query}})
-        if first_row.reply_formatted:
-            chat_history.append({"outputs": {"reply": first_row.reply_formatted}})
+        if first_row.reply_unformatted:
+            chat_history.append({"outputs": {"reply": first_row.reply_unformatted}})
         if len(rows) > 1:
         # Last 2 rows (excluding first if overlap)
             last_rows = rows[-2:]
             for row in last_rows:
                 if row.query:
                     chat_history.append({"inputs": {"query": row.query}})
-                if row.reply_formatted:
-                    chat_history.append({"outputs": {"reply": row.reply_formatted}})
+                if row.reply_unformatted:
+                    chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     if task_type == "Image" and image_id:
         for idx, row in enumerate(rows):
@@ -190,21 +190,21 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
                 else:
                     query_text = row.query
                 chat_history.append({"inputs": {"query": query_text}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+            if row.reply_unformatted:
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
     else:
         # Non-Blog flow → normal query/reply pairs
         # for row in rows:
         #     if row.query:
         #         chat_history.append({"inputs": {"query": row.query}})
-        #     if row.reply_formatted:
-        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        #     if row.reply_unformatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         last_rows = rows[-3:]
         for row in last_rows:
             if row.query:
                 chat_history.append({"inputs": {"query": row.query}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+            if row.reply_unformatted:
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     cursor.close()
     connection.close()
