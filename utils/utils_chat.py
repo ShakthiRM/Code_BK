@@ -14,6 +14,7 @@ from jinja2 import Environment, FileSystemLoader
 import tiktoken
 import markdown
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from html_to_markdown import convert
 from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.response_synthesizers import TreeSummarize, get_response_synthesizer, ResponseMode
 from llama_index.core.prompts import PromptTemplate
@@ -477,6 +478,20 @@ def clean_markdown(input: str) -> str:
         result += "```"
     return result
 
+def convert_html_to_markdown(html_content: str) -> str:
+    """
+    Convert HTML content to markdown format with error handling.
+    Args:
+        html_content (str): HTML string to convert to markdown.
+    Returns:
+        str: Converted markdown output, or original HTML if conversion fails.
+    """
+    try:
+        markdown_output = convert(html_content)
+    except Exception as e:
+        logging.error(f"Error converting HTML to Markdown: {e}")
+        markdown_output = html_content  # Fallback to original HTML if conversion fails
+    return markdown_output
 
 def format_reply(reply: str) -> str:
     """
@@ -1497,7 +1512,8 @@ def prepare_query(query, task_type, params):
     """
     task_critical_instructions = get_task_critical_instructions(task_type)
     if task_critical_instructions:
-        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
+        task_critical_instructions_markdown = convert_html_to_markdown(task_critical_instructions)
+        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions_markdown}"
         logging.info(f"Appended task_critical_instructions to query for task_type: {task_type}")
     else:
         logging.info(f"No Critical instructions to append for task_type: {task_type}")

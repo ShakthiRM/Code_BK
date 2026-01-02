@@ -12,7 +12,7 @@ from utils.utils_chat import (
         is_multi_audience_request, run_multi_audience_queries,
         format_multi_audience_responses, generate_similarities_differences, update_followups, unified_message_prompt,
         generate_unified_message, get_persona_details, format_reply, replace_format_reply,
-        DEFAULT_RETRIEVER  # NEW IMPORT
+        DEFAULT_RETRIEVER, convert_html_to_markdown
     )
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
@@ -238,6 +238,9 @@ def promptflow_local(test_num:int, req):
 
         if test_flag:
             params = make_payload(params)
+
+        # Convert HTML in query to Markdown
+        params['query'] = convert_html_to_markdown(params['query'])
 
         query = prepare_query(params['query'], params['task_type'], params)
         logging.info(f"user email:{params['user_email']}")
