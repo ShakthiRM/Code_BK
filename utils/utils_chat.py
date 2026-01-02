@@ -1060,8 +1060,15 @@ async def _execute_query_with_retry(
         return response_text, metrics
 
     except Exception as e:
-        error_details = f"Iteration {iteration}: {str(e)}"
-        logging.error(f"{error_details}")
+        # Sanitize error details for metrics while still logging full traceback
+        exc_type = type(e)
+        module = exc_type.__module__
+        qualname = exc_type.__qualname__
+        if module == "builtins":
+            error_details = f"Iteration {iteration}: {qualname}: {e}"
+        else:
+            error_details = f"Iteration {iteration}: {module}.{qualname}: {e}"
+        logging.error(error_details, exc_info=True)
 
         metrics.append(_collect_llm_metrics(
             start_time=start_time,
