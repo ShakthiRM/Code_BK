@@ -242,7 +242,7 @@ def promptflow_local(test_num:int, req):
         # Convert HTML in query to Markdown
         params['query'] = convert_html_to_markdown(params['query'])
 
-        query = prepare_query(params['query'], params['task_type'], params)
+        query_with_critical_instructions = prepare_query(params['query'], params['task_type'], params)
         logging.info(f"user email:{params['user_email']}")
 
         # Check if this is a multi-audience request
@@ -338,7 +338,7 @@ def promptflow_local(test_num:int, req):
                 loop = asyncio.get_event_loop()
                 unified_response, unified_metrics = loop.run_until_complete(
                     generate_unified_message(
-                        query=query,
+                        query=query_with_critical_instructions,
                         audience_1_key=audience_1_key,
                         audience_2_key=audience_2_key,
                         audience_1_name=audience_1_name,
@@ -452,7 +452,7 @@ def promptflow_local(test_num:int, req):
         processed_results, error_message = loop.run_until_complete(
             run_multi_audience_queries(
                 audiences_list=audiences_list,
-                query=query,
+                query=query_with_critical_instructions,
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
@@ -541,7 +541,7 @@ def promptflow_local(test_num:int, req):
         logging.info("Generating follow-up questions")
         
         generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query,
+            query=query_with_critical_instructions,
             audiences_list=audiences_list, 
             formatted_responses=formatted_responses,
             task_type=params['task_type'],
@@ -562,7 +562,7 @@ def promptflow_local(test_num:int, req):
         if is_multi_audience:
             similarities_differences, similarities_differences_metrics = loop.run_until_complete(
                 generate_similarities_differences(
-                    query=query,
+                    query=query_with_critical_instructions,
                     responses_list=formatted_responses,
                     audiences_list=audiences_list
                 )
