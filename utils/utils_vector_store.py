@@ -1,7 +1,7 @@
-from typing import List, Any, Optional, Dict, Tuple
+
+from typing import List, Any, Optional
 from azure.search.documents import SearchClient
 from azure.search.documents.aio import SearchClient as SearchClientAsync
-from azure.search.documents.models import VectorizedQuery
 from llama_index.vector_stores.azureaisearch import IndexManagement, AzureAISearchVectorStore
 from llama_index.core.vector_stores.types import (
     VectorStoreQuery, VectorStoreQueryResult, VectorStoreQueryMode
@@ -17,10 +17,10 @@ from llama_index.core.schema import TextNode
 from llama_index.core import get_response_synthesizer
 from llama_index.core.response_synthesizers.type import ResponseMode
 import logging
-import threading
 from utils.utils_connections import get_sql_connection
-from utils.utils_credential_cache import get_cached_credential
-credential = get_cached_credential()
+from azure.search.documents.models import VectorizedQuery
+from azure.identity import DefaultAzureCredential
+credential = DefaultAzureCredential(require_envvar=True)
 
 """
 Vector Store Utilities Module
@@ -28,7 +28,7 @@ Vector Store Utilities Module
 This module provides utilities for Azure AI Search vector store operations.
 
 Key functionalities:
-- Azure AI Search client initialization (sync and async) with client pooling
+- Azure AI Search client initialization (sync and async)
 - Custom vector store implementations with LlamaIndex
 - Metadata filtering and query customization
 - Response synthesis for RAG pipelines
@@ -38,34 +38,11 @@ Dependencies:
 - Azure AI Search SDK for search operations
 - LlamaIndex for vector store abstractions
 - Azure Identity for authentication
-
-Performance optimizations:
-- Thread-safe client pooling to reduce initialization overhead
-- Separate pools for sync and async search clients
-- Clients are cached and reused based on endpoint + index configuration
 """
 
 logger = logging.getLogger(__name__)
 
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
-
-# Azure AI Search client pooling infrastructure
-_search_client_pool: Dict[str, SearchClient] = {}
-_search_client_async_pool: Dict[str, SearchClientAsync] = {}
-_search_pool_lock = threading.Lock()
-
-def _get_search_cache_key(endpoint: str, index_name: str) -> str:
-    """
-    Generate cache key for Azure AI Search client pooling.
-    
-    Args:
-        endpoint: Azure AI Search endpoint URL
-        index_name: Name of the search index
-    
-    Returns:
-        str: Cache key for client lookup
-    """
-    return f"search:{endpoint}:{index_name}"
 
 def get_table_entities(query, params=None):
     """
@@ -156,8 +133,8 @@ def _get_credential():
         DefaultAzureCredential: Azure credential instance configured
             to require environment variables.
     """
-    from utils.utils_credential_cache import get_cached_credential
-    return get_cached_credential()
+    from azure.identity import DefaultAzureCredential
+    return DefaultAzureCredential(require_envvar=True)
 
 def _get_ais_connection():
     """
@@ -450,89 +427,55 @@ class AzureAISearchVectorStoreCustom(AzureAISearchVectorStore):
 
 def get_ai_search_client(index_name):
     """
-    Create or retrieve a cached synchronous Azure AI Search client.
-
-    Clients are cached and reused based on endpoint + index_name
-    for improved performance.
+    Create a synchronous Azure AI Search client.
 
     Args:
         index_name (str): Name of the search index to connect to.
 
     Returns:
-        SearchClient: Azure AI Search client for the specified index (cached or new).
+        SearchClient: Azure AI Search client for the specified index.
     """
     AISConn = _get_ais_connection()
     credential = _get_credential()
     search_service_endpoint = AISConn['api_base']
 
-    # Generate cache key
-    cache_key = _get_search_cache_key(search_service_endpoint, index_name)
-    
-    # Check if client exists in pool
-    with _search_pool_lock:
-        if cache_key in _search_client_pool:
-            return _search_client_pool[cache_key]
-    
-    # Create new client
+    # Use search client to demonstration using existing index
     search_client = SearchClient(
         endpoint=search_service_endpoint,
         index_name=index_name,
         credential=credential,
     )
 
-    # Cache the client
-    with _search_pool_lock:
-        if cache_key in _search_client_pool:
-            return _search_client_pool[cache_key]
-        _search_client_pool[cache_key] = search_client
-    
     return search_client
 
 def get_ai_search_client_async(index_name):
     """
-    Create or retrieve a cached asynchronous Azure AI Search client.
-
-    Clients are cached and reused based on endpoint + index_name
-    for improved performance.
+    Create an asynchronous Azure AI Search client.
 
     Args:
         index_name (str): Name of the search index to connect to.
 
     Returns:
-        SearchClientAsync: Async Azure AI Search client for the specified index (cached or new).
+        SearchClientAsync: Async Azure AI Search client for the specified index.
     """
     AISConn = _get_ais_connection()
     credential = _get_credential()
     search_service_endpoint = AISConn['api_base']
 
-    # Generate cache key for async clients
-    cache_key = f"async:{_get_search_cache_key(search_service_endpoint, index_name)}"
-    
-    # Check if client exists in pool
-    with _search_pool_lock:
-        if cache_key in _search_client_async_pool:
-            return _search_client_async_pool[cache_key]
-    
-    # Create new async client
+    # Use search client to demonstration using existing index
     search_client_async = SearchClientAsync(
         endpoint=search_service_endpoint,
         index_name=index_name,
         credential=credential,
     )
 
-    # Cache the client
-    with _search_pool_lock:
-        if cache_key in _search_client_async_pool:
-            return _search_client_async_pool[cache_key]
-        _search_client_async_pool[cache_key] = search_client_async
-    
     return search_client_async
 
 def get_ai_search_vector_store(index_name, metadata_fields, metadata_string):
     """
     Create a custom Azure AI Search vector store instance.
 
-    Initializes both sync and async search clients (with caching) and configures
+    Initializes both sync and async search clients and configures
     the vector store with proper field mappings for RAG operations.
 
     Args:
@@ -589,34 +532,4 @@ def retrieve_response_synthesizer(idx, qa_prompt, output_cls=None):
 
     response_synthesizers_all  = [response_synthesizer_customTextqaRefine_compact, response_synthesizer_customTextqa_compact]
 
-    return response_synthesizers_all[idx]
-
-
-def clear_search_client_pools():
-    """
-    Clear all cached Azure AI Search clients from the pools.
-    
-    Useful for testing or when you need to force client recreation
-    (e.g., after configuration changes or credential refresh).
-    """
-    with _search_pool_lock:
-        _search_client_pool.clear()
-        _search_client_async_pool.clear()
-
-
-def get_search_pool_stats() -> Dict[str, int]:
-    """
-    Get statistics about the current Azure AI Search client pools.
-    
-    Returns:
-        dict: Dictionary with pool sizes
-            - sync_clients: Number of cached sync search clients
-            - async_clients: Number of cached async search clients
-            - total_clients: Total number of cached search clients
-    """
-    with _search_pool_lock:
-        return {
-            "sync_clients": len(_search_client_pool),
-            "async_clients": len(_search_client_async_pool),
-            "total_clients": len(_search_client_pool) + len(_search_client_async_pool)
-        }
+    return response_synthesizers_all[idx]   

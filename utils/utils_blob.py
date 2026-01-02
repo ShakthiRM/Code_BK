@@ -5,6 +5,7 @@ import re
 from io import BytesIO
 from datetime import datetime, timezone
 from azure.storage.blob import BlobServiceClient
+from azure.identity import DefaultAzureCredential
 import pandas as pd
 import numpy as np
 from docx import Document
@@ -15,7 +16,6 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
 from azure.ai.documentintelligence.models import AnalyzeDocumentRequest
 from utils.utils_image import json_to_structured_text
-from utils.utils_credential_cache import get_cached_credential
 
 """
 Blob Storage Utilities Module
@@ -39,7 +39,7 @@ Dependencies:
 MULTIMODAL_CONTAINER="ama-blog-content"
 DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
-credential = get_cached_credential()
+credential = DefaultAzureCredential(require_envvar=True)
 
 # Create the BlobServiceClient object
 blob_service_client = BlobServiceClient(account_url, credential=credential)
@@ -336,7 +336,7 @@ def analyze_document_to_markdown(document: bytes) -> str:
         Exception: If Document Intelligence processing fails.
     """
     try:
-        credential=get_cached_credential()
+        credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         logging.info("entered document intelligence")
 
