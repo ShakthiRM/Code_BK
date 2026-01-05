@@ -95,7 +95,7 @@ graph TD
 graph TD
     Q["User Query"] --> QG["LLM Query Generator<br/>Creates 3 Query Variants + Original"]
     
-    QG --> VS["Vector Store Retrieval<br/>(topK × 15 chunks per variant)"]
+    QG --> VS["Vector Store Retrieval<br/>(75 chunks per variant)"]
     
     VS --> RRF["Reciprocal Rank Fusion<br/>Merge & Deduplicate"]
     
@@ -117,20 +117,36 @@ graph TD
     style RESPONSE fill:#e8f5e9,stroke:#107c10,stroke-width:2px
 :::
 
-## Detailed Overview
+### Detailed Overview
 
-The Query Fusion Retriever is the RAG (Retrieval-Augmented Generation) pipeline used in Promptflow for generating audience-tailored marketing responses.
+The Query Fusion Retriever is the advanced RAG pipeline used in Promptflow that improves upon Simple Retriever by expanding the user query into multiple variations (3 variants + original), searching with all of them to cast a wider net, merging results using Reciprocal Rank Fusion (RRF) which boosts chunks appearing across multiple queries, then filtering to the top 30 most relevant chunks using SentenceTransformer reranking, and finally organizing the feedback into structured JTBD categories (situation, motivations, pain points, preferences, proof points) along with verbatim customer quotes and language patterns before generating the final audience-tailored response.
 
-### Pipeline Stages
+### Advanced RAG Stages
 
 | Stage | Component | Description |
 |-------|-----------|-------------|
 | **1. Query Expansion** | `QueryFusionRetriever` | LLM generates 3 query variants from the original query to capture different semantic angles |
-| **2. High-Recall Retrieval** | Vector Store | Each query variant retrieves `topK × 15` chunks (up to 300 max) to ensure good recall |
+| **2. High-Recall Retrieval** | Vector Store | Each query variant retrieves 75 chunks to ensure good recall |
 | **3. RRF Merge** | Reciprocal Rank Fusion | Merges results from all query variants using `score = Σ 1/(k + rank)` formula; boosts chunks appearing across multiple variants |
 | **4. Rerank** | `SentenceTransformerRerank` | Uses `cross-encoder/ms-marco-MiniLM-L-6-v2` model to filter down to top 30 most relevant chunks |
 | **5. JTBD Summarization** | `JTBDSummarizerPostProcessor` | Distills reranked chunks into 5 JTBD framework categories with citable quotes |
-| **6. Response Synthesis** | `ResponseSynthesizer` | Generates final response using JTBD-structured context with inline citations |
+| **6. Response Synthesis** | `ResponseSynthesizer` | Generates final response using JTBD-structured context |
+
+
+### Simple vs Query Fusion Retriever Comparison
+
+| Aspect | Simple Retriever | Query Fusion Retriever |
+|--------|------------------|------------------------|
+| **How it works** | Directly searches for matching customer feedback using the original query | Rephrases query into multiple variations, searches with all of them, then intelligently combines results |
+| **Query Expansion** |  No - uses original query only |  Yes - LLM generates 3 query variants + original |
+| **Search Coverage** | Single search pass | Multiple search passes (wider net for relevant feedback) |
+| **Result Merging (RRF)** |  No |  Yes - Reciprocal Rank Fusion boosts results appearing across multiple query variants |
+| **Smart Reranking** |  No |  Yes - SentenceTransformer filters to top 30 most relevant chunks |
+| **JTBD Summarization** |  No - raw chunks passed to LLM |  Yes - organizes feedback into categories (needs, pain points, preferences, quotes) |
+| **Customer Language Extraction** |  No |  Yes - extracts power words, pain themes, outcome themes |
+| **Speed** | Faster | Slower (more processing steps) |
+| **Best for** | Quick lookups, simple questions | Deep analysis, complex questions, comprehensive insights |
+
 
 ### JTBD Summarizer Output Categories
 
@@ -151,7 +167,7 @@ The JTBD Summarizer extracts structured insights from retrieved chunks:
 | Parameter | Default Value | Purpose |
 |-----------|---------------|---------|
 | `num_queries` | 3 | Number of query variants to generate |
-| `retrieval_topK` | `topK × 15` (max 300) | Chunks retrieved per query variant |
+| `retrieval_topK` | 75 chunks | Chunks retrieved per query variant |
 | `rerank_top_n` | 30 | Chunks kept after SentenceTransformer reranking |
 | `mode` | `reciprocal_rerank` | RRF merging strategy |
 
