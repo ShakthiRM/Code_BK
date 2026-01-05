@@ -71,7 +71,7 @@ AzOAIConn_dms = json.loads(os.getenv("AOAI_Conn_dms", "{}"))
 GAI_Responses = os.getenv("GAI_Responses", "GAI_Responses")
 PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
 DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
-DEFAULT_PROMPT_VERSION = os.getenv("DEFAULT_PROMPT_VERSION", "1")
+DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "1"))
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 
 
