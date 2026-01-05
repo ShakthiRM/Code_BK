@@ -20,10 +20,6 @@ variables:
     value: 'gai-audience-assistant-azfunc'
   - name: imageTag
     value: "$(Build.SourceBranchName)-v$(Build.BuildId)"
-  - name: Codeql.PublishDatabaseLog
-    value: true
-  - name: Codeql.PublishDatabase
-    value: true
   
   # Azure Service Connection
   - name: azureServiceConnection
@@ -79,7 +75,10 @@ extends:
         image: MSSecurity-1ES-Windows-2022
         os: windows
       codeql:
+        ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/staging') }}:
+          enabledOnNonDefaultBranches: true
         language: python
+        cadence: 0  # Run on every build (0 = always, default is 72 hours)
       baseline:
         enabled: true # Auto-baselining for existing SDL violations
 
