@@ -60,6 +60,11 @@ RETRIEVER_CONFIGS = {
     },
 }
 
+reranker = SentenceTransformerRerank(
+    model="cross-encoder/ms-marco-MiniLM-L-6-v2",  # Fast, decent quality
+    top_n=RETRIEVER_CONFIGS.get(RetrieverType.QUERY_FUSION, {}).get("rerank_top_n", 100)
+)
+
 
 def get_simple_retriever(
     vector_store_index: VectorStoreIndex,
@@ -229,11 +234,8 @@ def get_query_fusion_retriever(
     #     llm=llm,
     #     top_n=rerank_top_n,
     # )
-    
-    reranker = SentenceTransformerRerank(
-    model="cross-encoder/ms-marco-MiniLM-L-6-v2",  # Fast, decent quality
-    top_n=rerank_top_n
-)
+
+    global reranker
     
     logger.info(f"Rerank: Will filter fused results to top {rerank_top_n} chunks")
 
