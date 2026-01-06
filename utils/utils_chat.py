@@ -2,7 +2,6 @@ import os
 import json
 import logging
 import re
-from tabnanny import verbose
 import time
 import asyncio
 import nest_asyncio
@@ -16,7 +15,7 @@ import markdown
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from html_to_markdown import convert
 from llama_index.core import VectorStoreIndex, Settings
-from llama_index.core.response_synthesizers import TreeSummarize, get_response_synthesizer, ResponseMode
+from llama_index.core.response_synthesizers import TreeSummarize
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.callbacks import CallbackManager, TokenCountingHandler
 from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log, RetryCallState
@@ -27,8 +26,9 @@ from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
-from utils.utils_retrievers import get_retriever, get_retriever_type_from_string, RetrieverType
+from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
 from utils.utils_tracing import save_trace_to_json
+from utils.utils_promptflow_aihub import call_azure_ml_endpoint
 
 from llama_index.core.callbacks import (
     CallbackManager,
@@ -73,7 +73,7 @@ PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
 DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
 DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "1"))
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
-
+RAG_TYPE = os.getenv("RAG_TYPE", "azure_function")
 
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 default_static_prompt= "{'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}"
@@ -123,6 +123,34 @@ class SimilaritiesDifferencesResponse(BaseModel):
     combined_summary: str = Field(
         description="HTML formatted table comparing top 5 results for both audiences side-by-side"
     )
+
+
+class RAGExecutionParams(BaseModel):
+    """
+    Pydantic model for RAG query execution parameters.
+    
+    Encapsulates all parameters needed for query execution with retry logic,
+    providing type safety and better code readability.
+    
+    Attributes:
+        audience_row_key: Unique identifier for the target audience/persona.
+        conversation: Formatted conversation history string.
+        prompt_version: Version number of the prompt template to use.
+        query: User query text to process.
+        task: Task type ("response" or "follow_up").
+        retriever_type: Type of retriever to use ("simple", "multi_step", etc.).
+    """
+    
+    audience_row_key: str = Field(description="Unique identifier for the target audience/persona")
+    conversation: str = Field(description="Formatted conversation history string")
+    prompt_version: int = Field(description="Version number of the prompt template to use")
+    query: str = Field(description="User query text to process")
+    task: str = Field(default="response", description="Task type ('response' or 'follow_up')")
+    retriever_type: Optional[str] = Field(default=None, description="Type of retriever to use")
+    
+    class Config:
+        arbitrary_types_allowed = True
+
 
 logger = logging.getLogger(__name__)
 
@@ -867,15 +895,8 @@ def _collect_llm_metrics(
     }
 
 async def _execute_query_with_retry_with_history(
-    index_name: str,
-    metadata_string_column: str,
-    query: str,
+    params: RAGExecutionParams,
     iteration: int,
-    qa_prompt,
-    persona_odata_filter,
-    topK: int = 5,
-    task: str = "response",
-    retriever_type: str = None  # NEW PARAMETER
 ):
     """
     Execute query with retry logic and collect metrics history.
@@ -899,16 +920,9 @@ async def _execute_query_with_retry_with_history(
     try:
         # 2. Pass the list object to the decorated function
         response_text, final_metrics = await _execute_query_with_retry(
-            index_name=index_name,
-            metadata_string_column=metadata_string_column,
-            query=query,
+            params=params,
             iteration=iteration,
-            qa_prompt=qa_prompt,
-            persona_odata_filter=persona_odata_filter,
-            topK=topK,
-            task=task,
             metrics=metrics,
-            retriever_type=retriever_type  # NEW PARAMETER
         )
         
         # Success logic: history_list will be empty
@@ -953,16 +967,9 @@ def log_attempt_count(retry_state: RetryCallState):
     reraise=True
 )
 async def _execute_query_with_retry(
-    index_name: str,
-    metadata_string_column: str,
-    query: str,
+    params: RAGExecutionParams,
     iteration: int,
-    qa_prompt,
-    persona_odata_filter,
-    topK: int = 5,
-    task: str = "response",
     metrics: list = [],
-    retriever_type: str = None  # NEW PARAMETER
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Execute a RAG query with automatic retry logic using tenacity.
@@ -989,75 +996,151 @@ async def _execute_query_with_retry(
     Raises:
         Exception: Re-raises any exception after all retry attempts exhausted.
     """
-    start_time = time.time()
-    error_details = ""
-
-    # Get LLM and embed model
-    llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=task)
-    embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
-
-    # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
-    token_counter = TokenCountingHandler(
-        tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
-    )
-
-    # Attach token counter to Settings for tracking
-    Settings.llm = llm
-    Settings.embed_model = embed_model
-    Settings.callback_manager = CallbackManager([token_counter,llama_debug])
-
-    # Initialize vector store
-    vector_store_curr = get_ai_search_vector_store(
-        index_name=index_name,
-        metadata_fields=get_metadata_filter_cols(index_name),
-        metadata_string=metadata_string_column
-    )
-    vector_store_index_curr = VectorStoreIndex.from_vector_store(vector_store=vector_store_curr)
-
-    # Create query engine with specified retriever type
-    query_engine = marketingMessageRetriever(
-        vector_store_index_curr=vector_store_index_curr,
-        qa_prompt=qa_prompt,
-        topK=topK,
-        pop_filter=persona_odata_filter,
-        retriever_type=retriever_type,  # NEW PARAMETER
-        llm=llm  # Pass LLM for multi-step retriever
-    )
-
-    logging.info(f"Iteration {iteration}: Starting query execution")
-    logging.info(f"Using LLM: {aoai_endpoint}, Embedding: {aoai_embed_endpoint}")
-
     try:
-        # Reset token counter before query
-        token_counter.reset_counts()
+        # Get persona details using params
+        _, index_name, metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(params.audience_row_key)
+        metadata_fields = get_metadata_filter_cols(index_name)
 
-        # Execute query
-        response = query_engine.query(query)
-        response_text = str(response.response)
+        from utils.utils_openai import topK
 
-        # Get ACTUAL token usage from LLM API (includes system prompt + RAG + query)
-        actual_prompt_tokens = token_counter.prompt_llm_token_count
-        actual_completion_tokens = token_counter.completion_llm_token_count
+        if params.task=="follow_up":
+            topK = 1
 
-        current_llm_metrics = _collect_llm_metrics(
-            start_time=start_time,
-            llm_endpoint=aoai_endpoint,
-            llm_deployment_name=deployment_name_chat,
-            embed_endpoint=aoai_embed_endpoint,
-            embed_deployment_name=deployment_name_embed,
-            query=query,
-            response=response_text,
-            actual_prompt_tokens=actual_prompt_tokens,
-            actual_completion_tokens=actual_completion_tokens,
-            success=True
-        )
+        logging.info(f"Task: {params.task}")
+        logging.info(f"Retriever Type: {params.retriever_type}")  # NEW LOG
+        logging.info(f"Vector Store TopK: {topK}")
 
-        # Collect metrics for successful query with ACTUAL tokens
-        metrics.append(current_llm_metrics)
+        if RAG_TYPE == "azure_ml_endpoint":
+            # Call Azure ML Endpoint for RAG:
+            response_text, metrics = call_azure_ml_endpoint(
+                data = {
+                    "query": params.query,
+                    "index_name": index_name,
+                    "metadata_string_column": metadata_string_column,
+                    "metadata_fields": metadata_fields,
+                    "iteration": iteration,
+                    "prompt_version": DEFAULT_PROMPT_VERSION,
+                    "persona_odata_filter": persona_odata_filter,
+                    "topK": topK,
+                    "task": params.task,
+                    "retriever_type": params.retriever_type,
+                    "metrics": metrics,
+                    "audience_name": audience_name,
+                    "conversation": params.conversation,
+                    "audience_description_frontend": audience_description_frontend,
+                    "audience_description_backend": audience_description_backend
+                }
+            )
 
-        logging.info(f"Iteration {iteration}: Completed successfully in {current_llm_metrics['response_latency_seconds']}s")
-        logging.info(f"Iteration {iteration}: Token usage - Prompt: {actual_prompt_tokens}, Completion: {actual_completion_tokens}, Total: {actual_prompt_tokens + actual_completion_tokens}")
-        return response_text, metrics
+            return response_text, metrics
+
+        else:
+            if params.task == "follow_up":
+                qa_prompt = None
+            else:     
+                # Initialize prompt
+                qa_prompt = initialize_prompt_simplify(
+                    audience_name=audience_name,
+                    conversation=params.conversation,
+                    audience_description_frontend=audience_description_frontend,
+                    audience_description_backend=audience_description_backend,
+                    prompt_version=params.prompt_version
+                )
+
+            start_time = time.time()
+            error_details = ""
+
+            # Get LLM and embed model
+            llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=params.task)
+            embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
+
+            # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
+            token_counter = TokenCountingHandler(
+                tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
+            )
+
+            # Attach token counter to Settings for tracking
+            Settings.llm = llm
+            Settings.embed_model = embed_model
+            Settings.callback_manager = CallbackManager([token_counter,llama_debug])
+
+            # Initialize vector store
+            vector_store_curr = get_ai_search_vector_store(
+                index_name=index_name,
+                metadata_fields=metadata_fields,
+                metadata_string=metadata_string_column
+            )
+            vector_store_index_curr = VectorStoreIndex.from_vector_store(vector_store=vector_store_curr)
+
+            # Create query engine with specified retriever type
+            query_engine = marketingMessageRetriever(
+                vector_store_index_curr=vector_store_index_curr,
+                qa_prompt=qa_prompt,
+                topK=topK,
+                pop_filter=persona_odata_filter,
+                retriever_type=params.retriever_type,
+                llm=llm  # Pass LLM for multi-step retriever
+            )
+
+            logging.info(f"Iteration {iteration}: Starting query execution")
+            logging.info(f"Using LLM: {aoai_endpoint}, Embedding: {aoai_embed_endpoint}")
+
+            try:
+                # Reset token counter before query
+                token_counter.reset_counts()
+
+                # Execute query
+                response = query_engine.query(params.query)
+                response_text = str(response.response)
+
+                # Get ACTUAL token usage from LLM API (includes system prompt + RAG + query)
+                actual_prompt_tokens = token_counter.prompt_llm_token_count
+                actual_completion_tokens = token_counter.completion_llm_token_count
+
+                current_llm_metrics = _collect_llm_metrics(
+                    start_time=start_time,
+                    llm_endpoint=aoai_endpoint,
+                    llm_deployment_name=deployment_name_chat,
+                    embed_endpoint=aoai_embed_endpoint,
+                    embed_deployment_name=deployment_name_embed,
+                    query=params.query,
+                    response=response_text,
+                    actual_prompt_tokens=actual_prompt_tokens,
+                    actual_completion_tokens=actual_completion_tokens,
+                    success=True
+                )
+
+                # Collect metrics for successful query with ACTUAL tokens
+                metrics.append(current_llm_metrics)
+
+                logging.info(f"Iteration {iteration}: Completed successfully in {current_llm_metrics['response_latency_seconds']}s")
+                logging.info(f"Iteration {iteration}: Token usage - Prompt: {actual_prompt_tokens}, Completion: {actual_completion_tokens}, Total: {actual_prompt_tokens + actual_completion_tokens}")
+                return response_text, metrics
+
+            except Exception as e:
+                # Sanitize error details for metrics while still logging full traceback
+                exc_type = type(e)
+                module = exc_type.__module__
+                qualname = exc_type.__qualname__
+                if module == "builtins":
+                    error_details = f"Iteration {iteration}: {qualname}: {e}"
+                else:
+                    error_details = f"Iteration {iteration}: {module}.{qualname}: {e}"
+                logging.error(error_details, exc_info=True)
+
+                metrics.append(_collect_llm_metrics(
+                    start_time=start_time,
+                    llm_endpoint=aoai_endpoint,
+                    llm_deployment_name=deployment_name_chat,
+                    embed_endpoint=aoai_embed_endpoint,
+                    embed_deployment_name=deployment_name_embed,
+                    query=params.query,
+                    response="",
+                    success=False,
+                    error_details=error_details
+                ))
+
+                raise
 
     except Exception as e:
         # Sanitize error details for metrics while still logging full traceback
@@ -1065,35 +1148,16 @@ async def _execute_query_with_retry(
         module = exc_type.__module__
         qualname = exc_type.__qualname__
         if module == "builtins":
-            error_details = f"Iteration {iteration}: {qualname}: {e}"
+            error_details = f"Error during query execution: {qualname}: {e}"
         else:
-            error_details = f"Iteration {iteration}: {module}.{qualname}: {e}"
+            error_details = f"Error during query execution: {module}.{qualname}: {e}"
         logging.error(error_details, exc_info=True)
-
-        metrics.append(_collect_llm_metrics(
-            start_time=start_time,
-            llm_endpoint=aoai_endpoint,
-            llm_deployment_name=deployment_name_chat,
-            embed_endpoint=aoai_embed_endpoint,
-            embed_deployment_name=deployment_name_embed,
-            query=query,
-            response="",
-            success=False,
-            error_details=error_details
-        ))
-
+        
         raise
 
 async def _run_parallel_queries(
-    index_name: str,
-    metadata_string_column: str,
-    query: str,
+    params: RAGExecutionParams,
     no_of_iterations: int,
-    qa_prompt,
-    persona_odata_filter,
-    topK: int = 5,
-    task: str = "response",
-    retriever_type: str = None  # NEW PARAMETER
 ) -> Tuple[List[str], List[Dict[str, Any]], str]:
     """
     Run multiple query iterations in parallel and collect all metrics.
@@ -1118,15 +1182,8 @@ async def _run_parallel_queries(
     # Create tasks for parallel execution
     tasks = [
         _execute_query_with_retry_with_history(
-            index_name=index_name,
-            metadata_string_column=metadata_string_column,
-            query=query,
+            params=params,
             iteration=i,
-            qa_prompt=qa_prompt,
-            persona_odata_filter=persona_odata_filter,
-            topK=topK,
-            task=task,
-            retriever_type=retriever_type  # NEW PARAMETER
         )
         for i in range(no_of_iterations)
     ]
@@ -1250,7 +1307,7 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = None) -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER) -> dict:
 
     """
     Execute RAG-based marketing message generation with parallel iterations.
@@ -1267,109 +1324,73 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         dict: Response containing reply, metrics, and logs.
     """
 
-    from utils.utils_openai import topK
-
-    if task=="follow_up":
-        topK = 1
-
     error_message = ""
     csv_file_name = ""
     all_metrics = []
     overall_start_time = time.time()
 
-    # Use default retriever if not specified
-    if retriever_type is None:
-        retriever_type = DEFAULT_RETRIEVER
-    
-    logging.info(f"Task: {task}")
-    logging.info(f"Retriever Type: {retriever_type}")  # NEW LOG
-    logging.info(f"Vector Store TopK: {topK}")
-
     # Apply nest_asyncio to handle nested event loops (Azure Functions environment)
     nest_asyncio.apply()
 
-
-    _,index_name,  metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(audience_row_key)
-
-
-
     try:
-        if task=="follow_up":
-            qa_prompt=None
-        else:     
-            # Initialize prompt
-            qa_prompt = initialize_prompt_simplify(
-                audience_name=audience_name,
-                conversation=conversation,
-                audience_description_frontend=audience_description_frontend,
-                audience_description_backend=audience_description_backend,
-                prompt_version=prompt_version
-            )            
+        # Execute parallel queries with retry logic and metrics collection
+        logging.info(f"Starting {no_of_iterations} parallel iterations")
+        parallel_start_time = time.time()
 
-      
-        try:
-            
+        params = RAGExecutionParams(
+            audience_row_key=audience_row_key,
+            conversation=conversation,
+            prompt_version=prompt_version,
+            query=query,
+            task=task,
+            retriever_type=retriever_type,
+        )
 
-            # Execute parallel queries with retry logic and metrics collection
-            logging.info(f"Starting {no_of_iterations} parallel iterations")
-            parallel_start_time = time.time()
-
-            loop = asyncio.get_event_loop()
-            qe_responses, all_metrics, error_message = loop.run_until_complete(
-                _run_parallel_queries(
-                    index_name=index_name,
-                    metadata_string_column=metadata_string_column,
-                    query=query,
-                    no_of_iterations=no_of_iterations,
-                    qa_prompt=qa_prompt,
-                    persona_odata_filter=persona_odata_filter,
-                    topK=topK,
-                    task=task,
-                    retriever_type=retriever_type  # NEW PARAMETER
-                )
+        loop = asyncio.get_event_loop()
+        qe_responses, all_metrics, error_message = loop.run_until_complete(
+            _run_parallel_queries(
+                params=params,
+                no_of_iterations=no_of_iterations,
             )
+        )
 
-            parallel_end_time = time.time()
-            logging.info(f"Parallel execution completed in {parallel_end_time - parallel_start_time:.2f}s")
-            logging.info(f"Total iterations: {len(qe_responses)}")
+        parallel_end_time = time.time()
+        logging.info(f"Parallel execution completed in {parallel_end_time - parallel_start_time:.2f}s")
+        logging.info(f"Total iterations: {len(qe_responses)}")
 
-            # Process responses
-            if no_of_iterations == 1:
-                logging.info('Single iteration mode')
-                final_response = qe_responses[0]
-            else:
-                # Summarize multiple responses
-                logging.info('Multiple iterations - summarizing responses')
-                llm_summarize, _ = get_llm_chat_instance()
-                embed_model_summarize, _ = get_llm_embed_instance()
-                Settings.llm = llm_summarize
-                Settings.embed_model = embed_model_summarize
+        # Process responses
+        if no_of_iterations == 1:
+            logging.info('Single iteration mode')
+            final_response = qe_responses[0]
+        else:
+            # Summarize multiple responses
+            logging.info('Multiple iterations - summarizing responses')
+            llm_summarize, _ = get_llm_chat_instance()
+            embed_model_summarize, _ = get_llm_embed_instance()
+            Settings.llm = llm_summarize
+            Settings.embed_model = embed_model_summarize
 
-                summarizer = TreeSummarize(verbose=True)
-                final_response = summarizer.get_response(
-                    f'Summarize all the individual results that answers the query given: {query}. '
-                    f'Put the summarized output in the required format properly. Include all the details.',
-                    text_chunks=[str(resp) for resp in qe_responses]
-                )
-                logging.info('Summarization completed')
+            summarizer = TreeSummarize(verbose=True)
+            final_response = summarizer.get_response(
+                f'Summarize all the individual results that answers the query given: {query}. '
+                f'Put the summarized output in the required format properly. Include all the details.',
+                text_chunks=[str(resp) for resp in qe_responses]
+            )
+            logging.info('Summarization completed')
 
-            logging.info(f"Final response length: {len(str(final_response))}")
+        logging.info(f"Final response length: {len(str(final_response))}")
 
-            # Format response
-            source_nodes = json.dumps({"retrieved_memory": []})
-            reply_with_citations = str(final_response).replace('\"', '')
-
-        except Exception as e:
-            logging.exception(f"Inner exception during query execution: {e}")
-            reply_with_citations = "Please try again!"
-            source_nodes = json.dumps({"retrieved_memory": []})
-            error_message = f"Query execution failed: {str(e)}"
+        # Format response
+        source_nodes = json.dumps({"retrieved_memory": []})
+        reply_with_citations = str(final_response).replace('\"', '')
 
     except Exception as e:
-        logging.exception(f"Outer exception during initialization: {e}")
-        reply_with_citations = "Audience details not available!"
+        logging.exception(f"Inner exception during query execution: {e}")
+        reply_with_citations = "Please try again!"
         source_nodes = json.dumps({"retrieved_memory": []})
-        error_message = f"Initialization failed: {str(e)}"
+        error_message = f"Query execution failed: {str(e)}"
+
+
 
     # Apply brand guidelines to the response (skip for follow-up task)
     brand_guidelines_metrics = {}
@@ -1577,7 +1598,7 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
     res_followup = run_marketingMessagesRAGSimple(
         audience_row_key=audience_key,
         query=followup_prompt,
-        conversation=[],
+        conversation="",
         no_of_iterations=1,
         prompt_version=prompt_version,
         task="follow_up",
