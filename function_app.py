@@ -33,7 +33,7 @@ from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
 logger = logging.getLogger(__name__)
-# logging.getLogger().setLevel(logging.ERROR)
+logging.getLogger().setLevel(logging.ERROR)
 
 # Custom exception for LLM generation errors
 class LLMGenerationError(Exception):
