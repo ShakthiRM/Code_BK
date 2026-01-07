@@ -5,6 +5,7 @@ Supports multiple retriever types for RAG pipeline testing and production.
 
 import logging
 import os
+import threading
 from enum import Enum
 from typing import Optional, Dict, Any, Tuple
 
@@ -60,10 +61,39 @@ RETRIEVER_CONFIGS = {
     },
 }
 
-reranker = SentenceTransformerRerank(
-    model="cross-encoder/ms-marco-MiniLM-L-6-v2",  # Fast, decent quality
-    top_n=RETRIEVER_CONFIGS.get(RetrieverType.QUERY_FUSION, {}).get("rerank_top_n", 100)
-)
+# Module-level singleton for reranker with lazy initialization
+_reranker = None
+_reranker_lock = threading.Lock()
+
+
+def get_query_fusion_reranker():
+    """
+    Get or create the singleton reranker instance with lazy initialization.
+    Thread-safe using double-checked locking pattern.
+    
+    Returns:
+        SentenceTransformerRerank instance
+    """
+    global _reranker
+    top_n = RETRIEVER_CONFIGS.get(RetrieverType.QUERY_FUSION, {}).get("rerank_top_n", 100)
+    
+    # Fast path: reranker already initialized
+    if _reranker is not None:
+        return _reranker, top_n
+    
+    # Slow path: need to initialize (thread-safe)
+    with _reranker_lock:
+        # Double-check: another thread might have initialized while we waited
+        if _reranker is None:
+            
+            logger.info(f"Initializing SentenceTransformer reranker (model: cross-encoder/ms-marco-MiniLM-L-6-v2, top_n={top_n})")
+            _reranker = SentenceTransformerRerank(
+                model="cross-encoder/ms-marco-MiniLM-L-6-v2",  # Fast, decent quality
+                top_n=top_n
+            )
+            logger.info("Reranker initialized successfully")
+        
+        return _reranker, top_n
 
 
 def get_simple_retriever(
@@ -162,7 +192,6 @@ def get_query_fusion_retriever(
     output_cls=None,
     pop_filter: Optional[str] = None,
     num_queries: int = 3,
-    rerank_top_n: int = 50  
 ) -> RetrieverQueryEngine:
     """
     Create a Query Fusion retriever with JTBD-based semantic summarization.
@@ -191,7 +220,6 @@ def get_query_fusion_retriever(
         output_cls: Optional output class for structured output
         pop_filter: Optional OData filter for persona filtering
         num_queries: Number of alternative queries to generate
-        rerank_top_n: Number of chunks to keep after LLMRerank
     
     Returns:
         RetrieverQueryEngine configured with JTBD summarization pipeline
@@ -235,7 +263,7 @@ def get_query_fusion_retriever(
     #     top_n=rerank_top_n,
     # )
 
-    global reranker
+    reranker, rerank_top_n = get_query_fusion_reranker()
     
     logger.info(f"Rerank: Will filter fused results to top {rerank_top_n} chunks")
 
@@ -552,7 +580,6 @@ def get_retriever(
             raise ValueError("LLM instance is required for QUERY_FUSION retriever")
         
         num_queries = kwargs.get("num_queries", config.get("num_queries", 4))
-        rerank_top_n = kwargs.get("rerank_top_n", config.get("rerank_top_n", 100))
         return get_query_fusion_retriever(
             vector_store_index=vector_store_index,
             qa_prompt=qa_prompt,
@@ -561,7 +588,6 @@ def get_retriever(
             output_cls=output_cls,
             pop_filter=pop_filter,
             num_queries=num_queries,
-            rerank_top_n=rerank_top_n
         )
     
     elif retriever_type == RetrieverType.SUB_QUESTION:
