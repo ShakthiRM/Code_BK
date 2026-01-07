@@ -1580,7 +1580,8 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         conversation=[],
         no_of_iterations=1,
         prompt_version=prompt_version,
-        task="follow_up"
+        task="follow_up",
+        # retriever_type="simple"  # Use simple retriever for follow-up
     )
 
     logging.info(f"GPT followup response:\n{res_followup}")
