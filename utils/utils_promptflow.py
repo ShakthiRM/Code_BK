@@ -239,10 +239,11 @@ def promptflow_local(test_num:int, req):
         if test_flag:
             params = make_payload(params)
 
-        # Convert HTML in query to Markdown
-        params['query'] = convert_html_to_markdown(params['query'])
+        # Store original HTML query for database (params['query'] remains as HTML)
+        # Convert HTML to Markdown only for RAG processing
+        query_markdown = convert_html_to_markdown(params['query'])
 
-        query_with_critical_instructions = prepare_query(params['query'], params['task_type'], params)
+        query_with_critical_instructions = prepare_query(query_markdown, params['task_type'], params)
         logging.info(f"user email:{params['user_email']}")
 
         # Check if this is a multi-audience request
