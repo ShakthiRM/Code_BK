@@ -13,6 +13,10 @@ import base64
 import time
 import concurrent.futures
 from pprint import pformat
+import json
+import requests
+from azure.identity import ManagedIdentityCredential
+from azure.ai.ml import MLClient
 # from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
@@ -2638,3 +2642,72 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
         mimetype="application/json",
         status_code=200
     )
+
+
+#-----------------AI Foundry Testing -----------------
+
+@app.function_name(name="InvokeAIHubEndpoint")
+@app.route(route="invoke_ai_hub_endpoint", methods=["POST"])
+def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Invoke Azure ML Online Endpoint (Promptflow deployment)
+    """
+    try:
+        # --------------------------------------------------
+        # 1. Read request body (same as request-file)
+        # --------------------------------------------------
+        request_payload = req.get_json()
+
+        # --------------------------------------------------
+        # 2. Read endpoint configuration
+        # --------------------------------------------------
+        endpoint_url = os.getenv("AML_ENDPOINT_URL")  
+        deployment_name = os.getenv("AML_DEPLOYMENT_NAME")
+
+        if not endpoint_url or not deployment_name:
+            return func.HttpResponse(
+                "Missing AML endpoint configuration",
+                status_code=500
+            )
+
+        # --------------------------------------------------
+        # 3. Get AAD token using Managed Identity
+        # --------------------------------------------------
+        credential = DefaultAzureCredential()
+        token = credential.get_token("https://ml.azure.com/.default").token
+
+        # --------------------------------------------------
+        # 4. Prepare headers
+        # --------------------------------------------------
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "azureml-model-deployment": deployment_name
+        }
+
+        # --------------------------------------------------
+        # 5. Invoke AML Online Endpoint
+        # --------------------------------------------------
+        response = requests.post(
+            endpoint_url,
+            headers=headers,
+            json=request_payload,
+            timeout=180
+        )
+
+        # --------------------------------------------------
+        # 6. Return response
+        # --------------------------------------------------
+        return func.HttpResponse(
+            body=response.text,
+            status_code=response.status_code,
+            mimetype="application/json"
+        )
+
+    except Exception as e:
+        logging.exception("Failed to invoke AML endpoint using Managed Identity")
+        return func.HttpResponse(
+            json.dumps({"error": str(e)}),
+            status_code=500,
+            mimetype="application/json"
+        )
