@@ -15,9 +15,6 @@ import concurrent.futures
 from pprint import pformat
 import json
 import requests
-from azure.identity import ManagedIdentityCredential
-from azure.ai.ml import MLClient
-# from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
     generate_blob_sas,
