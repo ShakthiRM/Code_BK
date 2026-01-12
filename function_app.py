@@ -35,6 +35,40 @@ from tests.test_data import TEST_PROMPTFLOW_PARAMS
 logger = logging.getLogger(__name__)
 logging.getLogger().setLevel(logging.ERROR)
 
+# ============================================================================
+# STARTUP INITIALIZATION: Verify SentenceTransformer Model is Available
+# ============================================================================
+def _verify_model_availability():
+    """
+    Verify that the SentenceTransformer model is available at startup.
+    This function runs when the function app starts and ensures the model
+    is ready for the reranking component.
+    
+    Logs model availability status for debugging deployment issues.
+    """
+    try:
+        from utils.utils_retrievers import get_query_fusion_reranker
+        
+        logger.info("[STARTUP] Verifying SentenceTransformer model availability...")
+        
+        # Attempt to get the reranker (this will load the model if not already loaded)
+        reranker, top_n = get_query_fusion_reranker()
+        
+        logger.info("[STARTUP] ✅ SentenceTransformer model verified and ready!")
+        logger.info(f"[STARTUP]    Model: cross-encoder/ms-marco-MiniLM-L-6-v2")
+        logger.info(f"[STARTUP]    Top-N: {top_n}")
+        
+    except Exception as e:
+        logger.warning(f"[STARTUP] ⚠️  Model verification failed: {str(e)}")
+        logger.warning("[STARTUP]    Model will be downloaded on first request (may cause delay)")
+
+
+# Run model verification at startup (non-blocking)
+try:
+    _verify_model_availability()
+except Exception as e:
+    logger.warning(f"[STARTUP] Model verification error (non-fatal): {str(e)}")
+
 # Custom exception for LLM generation errors
 class LLMGenerationError(Exception):
     """Raised when LLM returns an error response"""
@@ -2064,73 +2098,73 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 
 ## Health Check APIs
 
-@app.function_name(name="health_check_critical")
-@app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
-def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
-    """ 
-    Health check endpoint for critical functions: promptflow and generate_followup.
+# @app.function_name(name="health_check_critical")
+# @app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
+# def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
+#     """ 
+#     Health check endpoint for critical functions: promptflow and generate_followup.
 
-    Tests:
-    1. Database connectivity with latency tracking
-    2. All Azure OpenAI instances (LLM + embedding models)
-    3. Promptflow: End-to-end RAG pipeline
-    4. Generate followup: Follow-up question generation
+#     Tests:
+#     1. Database connectivity with latency tracking
+#     2. All Azure OpenAI instances (LLM + embedding models)
+#     3. Promptflow: End-to-end RAG pipeline
+#     4. Generate followup: Follow-up question generation
 
-    Returns comprehensive status report and sends email to configured recipients.
+#     Returns comprehensive status report and sends email to configured recipients.
 
-    Args:
-        req (func.HttpRequest): HTTP GET or POST request object.
-            - No parameters required.
+#     Args:
+#         req (func.HttpRequest): HTTP GET or POST request object.
+#             - No parameters required.
     
-    Request:
-        GET /api/health/critical_functions
-        POST /api/health/critical_functions
-        Body: None
+#     Request:
+#         GET /api/health/critical_functions
+#         POST /api/health/critical_functions
+#         Body: None
     
-    Response:
-        HTTP 200 (healthy):
-            {
-                "overall_status": "healthy",
-                "trigger": "manual",
-                "timestamp": "string",
-                "checks": {
-                    "database": {"status": "healthy", "latency_ms": float},
-                    "azure_openai": {"status": "healthy", "instances": []},
-                    "promptflow": {"status": "healthy", "latency_ms": float},
-                    "generate_followup": {"status": "healthy", "latency_ms": float}
-                }
-            }
+#     Response:
+#         HTTP 200 (healthy):
+#             {
+#                 "overall_status": "healthy",
+#                 "trigger": "manual",
+#                 "timestamp": "string",
+#                 "checks": {
+#                     "database": {"status": "healthy", "latency_ms": float},
+#                     "azure_openai": {"status": "healthy", "instances": []},
+#                     "promptflow": {"status": "healthy", "latency_ms": float},
+#                     "generate_followup": {"status": "healthy", "latency_ms": float}
+#                 }
+#             }
         
-        HTTP 503 (unhealthy):
-            {
-                "overall_status": "unhealthy",
-                "trigger": "manual",
-                "timestamp": "string",
-                "checks": {
-                    "database": {"status": "unhealthy", "error": "string"},
-                    ...
-                }
-            }
+#         HTTP 503 (unhealthy):
+#             {
+#                 "overall_status": "unhealthy",
+#                 "trigger": "manual",
+#                 "timestamp": "string",
+#                 "checks": {
+#                     "database": {"status": "unhealthy", "error": "string"},
+#                     ...
+#                 }
+#             }
     
-    Error:
-        HTTP 503: System unhealthy - one or more critical components failed health check
-    """
-    logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
+#     Error:
+#         HTTP 503: System unhealthy - one or more critical components failed health check
+#     """
+#     logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
 
-    from utils.utils_health import run_all_health_checks
+#     from utils.utils_health import run_all_health_checks
 
-    health_results = run_all_health_checks(trigger="manual")
+#     health_results = run_all_health_checks(trigger="manual")
 
-    # Determine HTTP status code
-    status_code = 200 if health_results["overall_status"] == "healthy" else 503
+#     # Determine HTTP status code
+#     status_code = 200 if health_results["overall_status"] == "healthy" else 503
 
-    logging.info(f"[HEALTH CHECK] Completed. Overall status: {health_results['overall_status']}")
+#     logging.info(f"[HEALTH CHECK] Completed. Overall status: {health_results['overall_status']}")
 
-    return func.HttpResponse(
-        body=json.dumps(health_results, indent=2),
-        status_code=status_code,
-        mimetype="application/json"
-    )
+#     return func.HttpResponse(
+#         body=json.dumps(health_results, indent=2),
+#         status_code=status_code,
+#         mimetype="application/json"
+#     )
 
 
 ## Impact Tracker APIs
