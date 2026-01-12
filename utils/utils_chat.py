@@ -508,6 +508,48 @@ def format_reply(reply: str) -> str:
     return reply
 
 
+def convert_dash_bullets(html: str) -> str:
+    """
+    Convert dash bullet points to proper HTML nested lists.
+    
+    Args:
+        html (str): HTML string containing unconverted dash bullets.
+        
+    Returns:
+        str: HTML with dash bullets converted to <ul><li> elements.
+    """
+    if not html:
+        return html
+    
+    lines = html.split('\n')
+    result = []
+    in_ul = False
+    
+    for line in lines:
+        stripped = line.strip()
+        is_dash_bullet = stripped.startswith('- ') and '<li>' not in stripped
+        
+        if is_dash_bullet:
+            if not in_ul:
+                result.append('<ul class="bot-response-nested-list">')
+                in_ul = True
+            # Convert "- text" to "<li>text</li>"
+            bullet_content = stripped[2:]
+            result.append(f'<li class="bot-response-nested-item">{bullet_content}</li>')
+        else:
+            # Close list only when we hit non-empty, non-bullet content
+            if in_ul and stripped and not is_dash_bullet:
+                result.append('</ul>')
+                in_ul = False
+            result.append(line)
+    
+    # Close any open list at the end
+    if in_ul:
+        result.append('</ul>')
+    
+    return '\n'.join(result)
+
+
 def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     """
     Convert markdown text to styled HTML with CSS classes.
@@ -519,8 +561,41 @@ def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     Returns:
         str: HTML string with bot-response CSS classes applied.
     """
-    if markdown_formatting: 
-        output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
+    if markdown_formatting:
+        # Preprocess: normalize indentation for nested lists (2 spaces -> 4 spaces)
+        
+        lines = text.split('\n')
+        processed_lines = []
+        for line in lines:
+            # Count leading spaces
+            stripped = line.lstrip(' ')
+            leading_spaces = len(line) - len(stripped)
+            if leading_spaces > 0:
+                # Convert 2-space or 3-space indents to 4-space multiples
+                indent_level = (leading_spaces + 1) // 2
+                line = ('    ' * indent_level) + stripped
+            processed_lines.append(line)
+        text = '\n'.join(processed_lines)
+        
+        # Convert markdown to HTML with proper extensions
+        output = markdown.markdown(
+            text, 
+            extensions=['tables', 'sane_lists', 'fenced_code','nl2br'],
+            tab_length=4
+        )
+        
+        # Post-process: handle blockquotes that weren't converted (escaped as &gt;)
+        formatted_lines = []
+        for line in output.splitlines():
+            if line.strip():  # Only print non-empty lines
+                if line.strip().startswith('&gt;'):
+                    line = line.replace("&gt;", "<blockquote>") + "</blockquote>"
+            formatted_lines.append(line)
+
+        
+        output = '\n'.join(formatted_lines)
+        output = convert_dash_bullets(output)
+
     else:
         output = text
 
