@@ -2098,73 +2098,73 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 
 ## Health Check APIs
 
-# @app.function_name(name="health_check_critical")
-# @app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
-# def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
-#     """ 
-#     Health check endpoint for critical functions: promptflow and generate_followup.
+@app.function_name(name="health_check_critical")
+@app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
+def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
+    """ 
+    Health check endpoint for critical functions: promptflow and generate_followup.
 
-#     Tests:
-#     1. Database connectivity with latency tracking
-#     2. All Azure OpenAI instances (LLM + embedding models)
-#     3. Promptflow: End-to-end RAG pipeline
-#     4. Generate followup: Follow-up question generation
+    Tests:
+    1. Database connectivity with latency tracking
+    2. All Azure OpenAI instances (LLM + embedding models)
+    3. Promptflow: End-to-end RAG pipeline
+    4. Generate followup: Follow-up question generation
 
-#     Returns comprehensive status report and sends email to configured recipients.
+    Returns comprehensive status report and sends email to configured recipients.
 
-#     Args:
-#         req (func.HttpRequest): HTTP GET or POST request object.
-#             - No parameters required.
+    Args:
+        req (func.HttpRequest): HTTP GET or POST request object.
+            - No parameters required.
     
-#     Request:
-#         GET /api/health/critical_functions
-#         POST /api/health/critical_functions
-#         Body: None
+    Request:
+        GET /api/health/critical_functions
+        POST /api/health/critical_functions
+        Body: None
     
-#     Response:
-#         HTTP 200 (healthy):
-#             {
-#                 "overall_status": "healthy",
-#                 "trigger": "manual",
-#                 "timestamp": "string",
-#                 "checks": {
-#                     "database": {"status": "healthy", "latency_ms": float},
-#                     "azure_openai": {"status": "healthy", "instances": []},
-#                     "promptflow": {"status": "healthy", "latency_ms": float},
-#                     "generate_followup": {"status": "healthy", "latency_ms": float}
-#                 }
-#             }
+    Response:
+        HTTP 200 (healthy):
+            {
+                "overall_status": "healthy",
+                "trigger": "manual",
+                "timestamp": "string",
+                "checks": {
+                    "database": {"status": "healthy", "latency_ms": float},
+                    "azure_openai": {"status": "healthy", "instances": []},
+                    "promptflow": {"status": "healthy", "latency_ms": float},
+                    "generate_followup": {"status": "healthy", "latency_ms": float}
+                }
+            }
         
-#         HTTP 503 (unhealthy):
-#             {
-#                 "overall_status": "unhealthy",
-#                 "trigger": "manual",
-#                 "timestamp": "string",
-#                 "checks": {
-#                     "database": {"status": "unhealthy", "error": "string"},
-#                     ...
-#                 }
-#             }
+        HTTP 503 (unhealthy):
+            {
+                "overall_status": "unhealthy",
+                "trigger": "manual",
+                "timestamp": "string",
+                "checks": {
+                    "database": {"status": "unhealthy", "error": "string"},
+                    ...
+                }
+            }
     
-#     Error:
-#         HTTP 503: System unhealthy - one or more critical components failed health check
-#     """
-#     logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
+    Error:
+        HTTP 503: System unhealthy - one or more critical components failed health check
+    """
+    logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
 
-#     from utils.utils_health import run_all_health_checks
+    from utils.utils_health import run_all_health_checks
 
-#     health_results = run_all_health_checks(trigger="manual")
+    health_results = run_all_health_checks(trigger="manual")
 
-#     # Determine HTTP status code
-#     status_code = 200 if health_results["overall_status"] == "healthy" else 503
+    # Determine HTTP status code
+    status_code = 200 if health_results["overall_status"] == "healthy" else 503
 
-#     logging.info(f"[HEALTH CHECK] Completed. Overall status: {health_results['overall_status']}")
+    logging.info(f"[HEALTH CHECK] Completed. Overall status: {health_results['overall_status']}")
 
-#     return func.HttpResponse(
-#         body=json.dumps(health_results, indent=2),
-#         status_code=status_code,
-#         mimetype="application/json"
-#     )
+    return func.HttpResponse(
+        body=json.dumps(health_results, indent=2),
+        status_code=status_code,
+        mimetype="application/json"
+    )
 
 
 ## Impact Tracker APIs
