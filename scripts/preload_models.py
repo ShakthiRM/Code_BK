@@ -46,7 +46,7 @@ def preload_sentence_transformer():
         # Download and cache the model
         model = CrossEncoder(model_name, max_length=512)
         
-        logger.info("✅ Model downloaded and cached successfully!")
+        logger.info("Model downloaded and cached successfully!")
         logger.info(f"Model loaded: {model_name}")
         logger.info("=" * 70)
         
@@ -54,7 +54,7 @@ def preload_sentence_transformer():
         
     except Exception as e:
         logger.error("=" * 70)
-        logger.error(f"❌ FAILED to preload model: {str(e)}")
+        logger.error(f"FAILED to preload model: {str(e)}")
         logger.error("=" * 70)
         raise
 
@@ -67,11 +67,11 @@ def main():
         # Preload Sentence Transformer
         preload_sentence_transformer()
         
-        logger.info("\n✅ Model preloaded successfully!")
+        logger.info("\nModel preloaded successfully!")
         return 0
         
     except Exception as e:
-        logger.error(f"\n❌ Model preload failed: {str(e)}\n")
+        logger.error(f"\nModel preload failed: {str(e)}\n")
         return 1
 
 

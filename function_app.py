@@ -54,12 +54,12 @@ def _verify_model_availability():
         # Attempt to get the reranker (this will load the model if not already loaded)
         reranker, top_n = get_query_fusion_reranker()
         
-        logger.info("[STARTUP] ✅ SentenceTransformer model verified and ready!")
+        logger.info("[STARTUP] SentenceTransformer model verified and ready!")
         logger.info(f"[STARTUP]    Model: cross-encoder/ms-marco-MiniLM-L-6-v2")
         logger.info(f"[STARTUP]    Top-N: {top_n}")
         
     except Exception as e:
-        logger.warning(f"[STARTUP] ⚠️  Model verification failed: {str(e)}")
+        logger.warning(f"[STARTUP] Model verification failed: {str(e)}")
         logger.warning("[STARTUP]    Model will be downloaded on first request (may cause delay)")
 
 
