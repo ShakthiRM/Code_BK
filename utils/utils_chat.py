@@ -521,33 +521,88 @@ def convert_dash_bullets(html: str) -> str:
     if not html:
         return html
     
-    lines = html.split('\n')
-    result = []
-    in_ul = False
-    
-    for line in lines:
-        stripped = line.strip()
-        is_dash_bullet = stripped.startswith('- ') and '<li>' not in stripped
+    try:
+        lines = html.split('\n')
+        result = []
+        in_ul = False
         
-        if is_dash_bullet:
-            if not in_ul:
-                result.append('<ul class="bot-response-nested-list">')
-                in_ul = True
-            # Convert "- text" to "<li>text</li>"
-            bullet_content = stripped[2:]
-            result.append(f'<li class="bot-response-nested-item">{bullet_content}</li>')
-        else:
-            # Close list only when we hit non-empty, non-bullet content
-            if in_ul and stripped and not is_dash_bullet:
-                result.append('</ul>')
-                in_ul = False
-            result.append(line)
+        for line in lines:
+            stripped = line.strip()
+            is_dash_bullet = stripped.startswith('- ') and '<li>' not in stripped
+            
+            if is_dash_bullet:
+                if not in_ul:
+                    result.append('<ul class="bot-response-nested-list">')
+                    in_ul = True
+                # Convert "- text" to "<li>text</li>"
+                bullet_content = stripped[2:]
+                result.append(f'<li class="bot-response-nested-item">{bullet_content}</li>')
+            else:
+                # Close list only when we hit non-empty, non-bullet content
+                if in_ul and stripped and not is_dash_bullet:
+                    result.append('</ul>')
+                    in_ul = False
+                result.append(line)
+        
+        # Close any open list at the end
+        if in_ul:
+            result.append('</ul>')
+        
+        return '\n'.join(result)
+    except Exception as e:
+        logging.error(f"Error in convert_dash_bullets: {e}")
+        return html  # Return original html as fallback
+
+
+def preprocessing_indentation(text: str) -> str:
+    """
+    Normalize indentation for nested lists by converting 2-space indents to 4-space multiples.
     
-    # Close any open list at the end
-    if in_ul:
-        result.append('</ul>')
+    Args:
+        text (str): Text with potentially inconsistent indentation.
+        
+    Returns:
+        str: Text with normalized 4-space indentation.
+    """
+    try:
+        lines = text.split('\n')
+        processed_lines = []
+        for line in lines:
+            # Count leading spaces
+            stripped = line.lstrip(' ')
+            leading_spaces = len(line) - len(stripped)
+            if leading_spaces > 0:
+                # Convert 2-space or 3-space indents to 4-space multiples
+                indent_level = (leading_spaces + 1) // 2
+                line = ('    ' * indent_level) + stripped
+            processed_lines.append(line)
+        return '\n'.join(processed_lines)
+    except Exception as e:
+        logging.error(f"Error in preprocessing_indentation: {e}")
+        return text  # Return original text as fallback
+
+
+def blockquotes_formatting(html: str) -> str:
+    """
+    Convert escaped blockquote markers (&gt;) to proper HTML blockquote tags.
     
-    return '\n'.join(result)
+    Args:
+        html (str): HTML string with escaped blockquote markers.
+        
+    Returns:
+        str: HTML with blockquotes properly converted.
+    """
+    try:
+        formatted_lines = []
+        for line in html.splitlines():
+            if line.strip():  # Only process non-empty lines
+                if line.strip().startswith('&gt;'):
+                    line = line.replace("&gt;", "<blockquote>") + "</blockquote>"
+            formatted_lines.append(line)
+        return '\n'.join(formatted_lines)
+    except Exception as e:
+        logging.error(f"Error in convert_blockquotes: {e}")
+        return html  # Return original html as fallback
 
 
 def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
@@ -561,60 +616,47 @@ def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     Returns:
         str: HTML string with bot-response CSS classes applied.
     """
-    if markdown_formatting:
-        # Preprocess: normalize indentation for nested lists (2 spaces -> 4 spaces)
-        
-        lines = text.split('\n')
-        processed_lines = []
-        for line in lines:
-            # Count leading spaces
-            stripped = line.lstrip(' ')
-            leading_spaces = len(line) - len(stripped)
-            if leading_spaces > 0:
-                # Convert 2-space or 3-space indents to 4-space multiples
-                indent_level = (leading_spaces + 1) // 2
-                line = ('    ' * indent_level) + stripped
-            processed_lines.append(line)
-        text = '\n'.join(processed_lines)
-        
-        # Convert markdown to HTML with proper extensions
-        output = markdown.markdown(
-            text, 
-            extensions=['tables', 'sane_lists', 'fenced_code','nl2br'],
-            tab_length=4
-        )
-        
-        # Post-process: handle blockquotes that weren't converted (escaped as &gt;)
-        formatted_lines = []
-        for line in output.splitlines():
-            if line.strip():  # Only print non-empty lines
-                if line.strip().startswith('&gt;'):
-                    line = line.replace("&gt;", "<blockquote>") + "</blockquote>"
-            formatted_lines.append(line)
+    try:
+        if markdown_formatting:
+            # Preprocess: normalize indentation for nested lists (2 spaces -> 4 spaces)
+            text = preprocessing_indentation(text)
+            
+            # Convert markdown to HTML with proper extensions
+            output = markdown.markdown(
+                text, 
+                extensions=['tables', 'sane_lists', 'fenced_code','nl2br'],
+                tab_length=4
+            )
+            # Post-process: handle blockquotes that weren't converted (escaped as &gt;)
+            output = blockquotes_formatting(output)
 
-        
-        output = '\n'.join(formatted_lines)
-        output = convert_dash_bullets(output)
+            output = convert_dash_bullets(output)
 
-    else:
-        output = text
+        else:
+            output = text
 
-    output = output.replace('<table>', '<table class="bot-response-table">') \
-        .replace('<tr>', '<tr class="bot-response-row">') \
-        .replace('<th>', '<th class="bot-response-header">') \
-        .replace('<td>', '<td class="bot-response-cell">')
+        output = output.replace('<table>', '<table class="bot-response-table">') \
+            .replace('<tr>', '<tr class="bot-response-row">') \
+            .replace('<th>', '<th class="bot-response-header">') \
+            .replace('<td>', '<td class="bot-response-cell">')
 
-    output = output.replace('<p>', '<p class="bot-response-paragraph">')
+        output = output.replace('<p>', '<p class="bot-response-paragraph">')
 
-    for h in range(1, 7):
-        output = output.replace(f'<h{h}>', f'<h{h} class="bot-response-heading bot-response-h{h}">')
+        for h in range(1, 7):
+            output = output.replace(f'<h{h}>', f'<h{h} class="bot-response-heading bot-response-h{h}">')
 
-    output = output.replace('<ul>', '<ul class="bot-response-list">')
-    output = output.replace('<ol>', '<ol class="bot-response-list bot-response-ordered">')
-    output = output.replace('<li>', '<li class="bot-response-list-item">')
+        output = output.replace('<ul>', '<ul class="bot-response-list">')
+        output = output.replace('<ol>', '<ol class="bot-response-list bot-response-ordered">')
+        output = output.replace('<li>', '<li class="bot-response-list-item">')
 
-    output = f'<div class="bot-response-content">{output}</div>'
-    return output
+        output = f'<div class="bot-response-content">{output}</div>'
+
+        return output
+    
+    except Exception as e:
+        logging.error(f"Error in replace_format_reply: {e}")
+        # Return original text wrapped in div as fallback
+        return f'<div class="bot-response-content">{text}</div>'
 
 
 def apply_comparison_table_classes(html: str) -> str:
