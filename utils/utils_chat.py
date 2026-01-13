@@ -507,7 +507,6 @@ def format_reply(reply: str) -> str:
     reply = reply.replace("|\n\n|", "|\n|").strip('assistant:').strip()
     return reply
 
-
 def convert_dash_bullets(html: str) -> str:
     """
     Convert dash bullet points to proper HTML nested lists.
@@ -572,8 +571,8 @@ def preprocessing_indentation(text: str) -> str:
             stripped = line.lstrip(' ')
             leading_spaces = len(line) - len(stripped)
             if leading_spaces > 0:
-                # Convert 2-space or 3-space indents to 4-space multiples
-                indent_level = (leading_spaces + 1) // 2
+                # Convert any leading spaces to 4-space multiples
+                indent_level = leading_spaces// 2
                 line = ('    ' * indent_level) + stripped
             processed_lines.append(line)
         return '\n'.join(processed_lines)
@@ -594,16 +593,25 @@ def blockquotes_formatting(html: str) -> str:
     """
     try:
         formatted_lines = []
+        in_blockquote = False
         for line in html.splitlines():
-            if line.strip():  # Only process non-empty lines
-                if line.strip().startswith('&gt;'):
-                    line = line.replace("&gt;", "<blockquote>") + "</blockquote>"
-            formatted_lines.append(line)
+            stripped_line = line.strip()
+            if stripped_line.startswith('&gt;'):
+                if not in_blockquote:
+                    formatted_lines.append("<blockquote>")
+                    in_blockquote = True
+                formatted_lines.append(stripped_line.replace("&gt;", "").strip())
+            else:
+                if in_blockquote:
+                    formatted_lines.append("</blockquote>")
+                    in_blockquote = False
+                formatted_lines.append(line)
+        if in_blockquote:
+            formatted_lines.append("</blockquote>")
         return '\n'.join(formatted_lines)
     except Exception as e:
         logging.error(f"Error in convert_blockquotes: {e}")
         return html  # Return original html as fallback
-
 
 def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     """
