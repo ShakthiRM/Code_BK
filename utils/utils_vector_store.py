@@ -218,7 +218,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
 
         vector_query = VectorizedQuery(
                     vector=self._query.query_embedding,
-                    k_nearest_neighbors=5,
+                    k_nearest_neighbors=self._query.similarity_top_k,
                     fields="opentextVector",
                     kind="vector",
                     exhaustive=True
