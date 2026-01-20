@@ -2658,10 +2658,10 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
         # --------------------------------------------------
         # 2. Read endpoint configuration
         # --------------------------------------------------
-        # endpoint_url = os.getenv("AML_ENDPOINT_URL")  
-        # deployment_name = os.getenv("AML_DEPLOYMENT_NAME")
-        endpoint_url= "https://ama-staging-test.westus2.inference.ml.azure.com/score"
-        deployment_name = "ama-staging-test-deployment"
+        endpoint_url = os.getenv("AML_ENDPOINT_URL")  
+        deployment_name = os.getenv("AML_DEPLOYMENT_NAME")
+        # endpoint_url= "https://ama-staging-v2.westus2.inference.ml.azure.com/score"
+        # deployment_name = "ama-staging-test-deployment"
 
         if not endpoint_url or not deployment_name:
             return func.HttpResponse(

@@ -468,6 +468,7 @@ def format_conversation(history: list) -> str:
         result = newResult
 
     trimmed_result = json.dumps(result)[:max_history_length]
+    trimmed_result = "" if trimmed_result.strip('"') == "" else trimmed_result
 
     return result,trimmed_result
 
