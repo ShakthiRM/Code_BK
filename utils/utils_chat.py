@@ -167,6 +167,10 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
 
     Returns:
         list: List of chat history dictionaries with inputs and outputs.
+        
+    Note:
+        Queries are stored as HTML in the database. This function converts them 
+        to Markdown format before returning for use in RAG processing.
     """
     connection = get_sql_connection()
     cursor = connection.cursor()
@@ -198,7 +202,9 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
         #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         first_row = rows[0]
         if first_row.query:
-            first_query = append_blog_content_to_query(first_row.query, blog_id)
+            # Convert HTML query to Markdown before processing
+            first_query_markdown = convert_html_to_markdown(first_row.query)
+            first_query = append_blog_content_to_query(first_query_markdown, blog_id)
             chat_history.append({"inputs": {"query": first_query}})
         if first_row.reply_unformatted:
             chat_history.append({"outputs": {"reply": first_row.reply_unformatted}})
@@ -207,17 +213,21 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
             last_rows = rows[-2:]
             for row in last_rows:
                 if row.query:
-                    chat_history.append({"inputs": {"query": row.query}})
+                    # Convert HTML query to Markdown
+                    query_markdown = convert_html_to_markdown(row.query)
+                    chat_history.append({"inputs": {"query": query_markdown}})
                 if row.reply_unformatted:
                     chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     if task_type == "Image" and image_id:
         for idx, row in enumerate(rows):
             if row.query:
+                # Convert HTML query to Markdown
+                query_markdown = convert_html_to_markdown(row.query)
                 if idx == 0:  # first query only
-                    query_text = append_image_content_to_query(row.query, image_id)
+                    query_text = append_image_content_to_query(query_markdown, image_id)
                 else:
-                    query_text = row.query
+                    query_text = query_markdown
                 chat_history.append({"inputs": {"query": query_text}})
             if row.reply_unformatted:
                 chat_history.append({"outputs": {"reply": row.reply_unformatted}})
@@ -231,7 +241,9 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
         last_rows = rows[-3:]
         for row in last_rows:
             if row.query:
-                chat_history.append({"inputs": {"query": row.query}})
+                # Convert HTML query to Markdown
+                query_markdown = convert_html_to_markdown(row.query)
+                chat_history.append({"inputs": {"query": query_markdown}})
             if row.reply_unformatted:
                 chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
