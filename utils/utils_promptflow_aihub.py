@@ -53,6 +53,14 @@ def call_azure_ml_endpoint(data):
         response_text = response_data.get('response_text')
         metrics = response_data.get('metrics', data.get('metrics', []))
         
+        # Validate response_text
+        try:
+            if response_text is None or response_text == "None" or response_text == "Empty Response" or (isinstance(response_text, str) and len(response_text) < 20):
+                raise ValueError(f"Invalid response received: response_text is '{response_text}' (None, 'Empty Response', or less than 20 characters)")
+        except ValueError as e:
+            logging.error(f"Response validation failed: {e}")
+            raise
+        
         return response_text, metrics
     
     except requests.exceptions.HTTPError as error:
