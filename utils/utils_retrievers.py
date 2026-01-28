@@ -5,6 +5,7 @@ Supports multiple retriever types for RAG pipeline testing and production.
 
 import logging
 import os
+import re
 import threading
 from enum import Enum
 from typing import Optional, Dict, Any, Tuple
@@ -20,6 +21,8 @@ from llama_index.core.postprocessor import LLMRerank
 from llama_index.core.postprocessor import SentenceTransformerRerank ## pip install torch sentence-transformers 
 from llama_index.core.llms import LLM
 from llama_index.core.tools import QueryEngineTool, ToolMetadata
+
+from utils.utils_app import sanitize_content_for_llm
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +307,9 @@ def get_query_fusion_retriever(
                 node.node.get_content() if hasattr(node.node, 'get_content') else str(node.node)
                 for node in nodes
             ])
+            
+            # Sanitize before passing to LLM to reduce content filter triggers
+            all_chunks_text = sanitize_content_for_llm(all_chunks_text)
             
             # query_bundle is ALWAYS provided by RetrieverQueryEngine during retrieval
             # Fallback message only for edge cases (direct postprocessor calls)
