@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import time
 import asyncio
@@ -17,6 +18,9 @@ from utils.utils_chat import (
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
 from utils.utils_email import send_email
+
+min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
+
 
 """
 Promptflow Orchestration Module
@@ -424,7 +428,7 @@ def promptflow_local(test_num:int, req):
                 output['llm_logs'] = comprehensive_llm_logs
                 
                 # Check if raw LLM response is valid (unified_response is the direct LLM output)
-                is_valid_response = unified_response and unified_response not in [None, "None", "Empty Response"] and len(str(unified_response)) > 20
+                is_valid_response = unified_response and unified_response not in [None, "None", "Empty Response"] and len(str(unified_response)) > min_reply_length
                 
                 if not test_flag and is_valid_response:
                     # Send email only if raw LLM response is valid
@@ -612,7 +616,7 @@ def promptflow_local(test_num:int, req):
         has_valid_response = any(
             r.get('reply_unformatted') and 
             r.get('reply_unformatted') not in [None, "None", "Empty Response"] and 
-            len(str(r.get('reply_unformatted', ''))) > 20
+            len(str(r.get('reply_unformatted', ''))) > min_reply_length
             for r in formatted_responses
         )
         
