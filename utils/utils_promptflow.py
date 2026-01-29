@@ -423,8 +423,11 @@ def promptflow_local(test_num:int, req):
                 output["latency"] = round(elapsed_time_promptflow, 2)
                 output['llm_logs'] = comprehensive_llm_logs
                 
-                if not test_flag:
-                    # Send email
+                # Check if raw LLM response is valid (unified_response is the direct LLM output)
+                is_valid_response = unified_response and unified_response not in [None, "None", "Empty Response"] and len(str(unified_response)) > 20
+                
+                if not test_flag and is_valid_response:
+                    # Send email only if raw LLM response is valid
                     email_thread = threading.Thread(
                         target=send_email,
                         args=(params['user_email'], params['user_name'], params['query'], 
@@ -432,6 +435,8 @@ def promptflow_local(test_num:int, req):
                             starttime, endtime, formatted_unified, 1, "")
                     )
                     email_thread.start()
+                elif not test_flag:
+                    logging.warning(f"[EMAIL SKIPPED] Unified response_text is None or invalid (raw: '{str(unified_response)[:100] if unified_response else 'None'}'), not sending email to {params['user_email']}")
                 
                 logging.info("=" * 80)
                 logging.info("UNIFIED MESSAGE GENERATION COMPLETED SUCCESSFULLY")
@@ -602,7 +607,17 @@ def promptflow_local(test_num:int, req):
 
         logging.info(f"Status : {output['status']}; Percentage : {output['status_percentage']}; Latency: {output['latency']}")
 
-        if not test_flag:
+        # Check if any response_text from LLM is None or invalid
+        # reply_unformatted contains the direct LLM response_text
+        has_valid_response = any(
+            r.get('reply_unformatted') and 
+            r.get('reply_unformatted') not in [None, "None", "Empty Response"] and 
+            len(str(r.get('reply_unformatted', ''))) > 20
+            for r in formatted_responses
+        )
+        
+        if not test_flag and has_valid_response:
+            # Send email only if at least one raw LLM response_text is valid
             email_thread = threading.Thread(
                 target=send_email,
                 args=(params['user_email'], params['user_name'], params['query'], audience_names,
@@ -610,6 +625,9 @@ def promptflow_local(test_num:int, req):
                     similarities_differences)
             )
             email_thread.start()
+        elif not test_flag:
+            invalid_responses = [r.get('reply_unformatted', 'None')[:50] for r in formatted_responses]
+            logging.warning(f"[EMAIL SKIPPED] All response_text values are None or invalid (raw samples: {invalid_responses}), not sending email to {params['user_email']}")
 
         return output, 200
 
