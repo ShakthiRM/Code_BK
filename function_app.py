@@ -29,6 +29,7 @@ from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
+from utils.utils_sharepoint import test_sharepoint_access, get_access_token_managed_identity, get_site_root_info, get_site_drive_info, list_root_children, explore_folder_with_details, extract_text_from_document, get_folder_by_path
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
@@ -63,6 +64,7 @@ PromptTable=os.getenv("PromptTable","PromptTable")
 ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
 UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
 allowed_subaudiences = os.getenv("allowed_subaudiences","allowed_subaudiences")
+SITE_ID = os.getenv("SITE_ID")
 
 trigger_impact_intercept = os.getenv("trigger_impact_intercept","0")
 
@@ -88,6 +90,195 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
              "This HTTP triggered function executed successfully. Pass a name in the query string or in the request body for a personalized response.",
              status_code=200
         )
+
+
+@app.function_name(name="TestSharePointAccess")
+@app.route(route="test_sharepoint", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Test SharePoint Graph API access using Azure Managed Identity.
+    
+    This endpoint verifies that the managed identity can:
+    1. Acquire an access token
+    2. Connect to Microsoft Graph API
+    3. Access SharePoint site information
+    4. Retrieve drive and folder contents
+    
+    Request:
+        Method: GET
+        URL: /api/test_sharepoint
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "site_root": {
+                "id": "<site_id>",
+                "name": "<site_name>",
+                "webUrl": "<url>"
+            },
+            "drive": {
+                "id": "<drive_id>",
+                "name": "<drive_name>",
+                "owner": "<owner_name>"
+            },
+            "root_items_count": <count>,
+            "root_items": [<item_details>]
+        }
+        
+        Error (HTTP 500):
+        {
+            "status": "error",
+            "error": "<error_message>"
+        }
+    """
+    try:
+        logging.info("SharePoint access test initiated")
+        result = test_sharepoint_access()
+        
+        if result.get("status") == "success":
+            logging.info("SharePoint access test completed successfully")
+            return func.HttpResponse(
+                body=json.dumps(result, indent=2),
+                mimetype="application/json",
+                status_code=200
+            )
+        else:
+            logging.error(f"SharePoint access test failed: {result.get('error')}")
+            return func.HttpResponse(
+                body=json.dumps(result, indent=2),
+                mimetype="application/json",
+                status_code=500
+            )
+            
+    except Exception as e:
+        logging.error(f"Unexpected error in SharePoint access test: {str(e)}")
+        return func.HttpResponse(
+            body=json.dumps({
+                "status": "error",
+                "error": str(e)
+            }, indent=2),
+            mimetype="application/json",
+            status_code=500
+        )
+
+
+@app.function_name(name="ExploreSharePointFolder")
+@app.route(route="explore_folder", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Explore a SharePoint folder and list all files with details.
+    """
+    try:
+        logging.info("Folder exploration initiated")
+        
+        try:
+            req_body = req.get_json()
+            folder_path = req_body.get('folder_path', '')
+            custom_drive_id = req_body.get('drive_id')
+        except ValueError:
+            folder_path = req.params.get('folder_path', '')
+            custom_drive_id = req.params.get('drive_id')
+        
+        token = get_access_token_managed_identity()
+        
+        if custom_drive_id:
+            drive_id = custom_drive_id
+        else:
+            site_drive = get_site_drive_info(SITE_ID, token)
+            drive_id = site_drive.get('id')
+        
+        if folder_path:
+            folder_info = get_folder_by_path(drive_id, folder_path, token)
+            if folder_info.get("status") != "success":
+                return func.HttpResponse(
+                    body=json.dumps(folder_info, indent=2),
+                    mimetype="application/json",
+                    status_code=404
+                )
+            folder_id = folder_info.get('id')
+            folder_name = folder_info.get('name')
+        else:
+            folder_id = "root"
+            folder_name = "root"
+        
+        result = explore_folder_with_details(drive_id, folder_id, token, folder_name)
+        
+        logging.info(f"Folder exploration completed: {result.get('file_count')} files found")
+        return func.HttpResponse(
+            body=json.dumps(result, indent=2),
+            mimetype="application/json",
+            status_code=200
+        )
+        
+    except Exception as e:
+        logging.error(f"Error in folder exploration: {str(e)}")
+        return func.HttpResponse(
+            body=json.dumps({
+                "status": "error",
+                "error": str(e)
+            }, indent=2),
+            mimetype="application/json",
+            status_code=500
+        )
+
+
+@app.function_name(name="ReadSharePointDocument")
+@app.route(route="read_document", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def read_document(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Read and extract text from a SharePoint document.
+    """
+    try:
+        logging.info("Document reading initiated")
+        
+        try:
+            req_body = req.get_json()
+            item_id = req_body.get('item_id')
+            custom_drive_id = req_body.get('drive_id')
+        except ValueError:
+            item_id = req.params.get('item_id')
+            custom_drive_id = req.params.get('drive_id')
+        
+        if not item_id:
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "error": "Missing required parameter: item_id"
+                }, indent=2),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        token = get_access_token_managed_identity()
+        
+        if custom_drive_id:
+            drive_id = custom_drive_id
+        else:
+            site_drive = get_site_drive_info(SITE_ID, token)
+            drive_id = site_drive.get('id')
+        
+        result = extract_text_from_document(drive_id, item_id, token)
+        
+        status_code = 200 if result.get("status") == "success" else 500
+        logging.info(f"Document reading completed: {result.get('file_name')}")
+        return func.HttpResponse(
+            body=json.dumps(result, indent=2),
+            mimetype="application/json",
+            status_code=status_code
+        )
+        
+    except Exception as e:
+        logging.error(f"Error reading document: {str(e)}")
+        return func.HttpResponse(
+            body=json.dumps({
+                "status": "error",
+                "error": str(e)
+            }, indent=2),
+            mimetype="application/json",
+            status_code=500
+        )
+
     
 @app.function_name(name="FetchPrompts")
 @app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
