@@ -8,6 +8,7 @@ import os
 AI_HUB_ENDPOINT_URL = os.getenv("AML_ENDPOINT_URL", "https://ama-staging.westus2.inference.ml.azure.com/score")
 AI_HUB_DEPLOYMENT_NAME = os.getenv("AML_DEPLOYMENT_NAME", "ama-deploy-staging-latest")
 Timeout_Seconds = 300  # seconds
+min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
 
 def call_azure_ml_endpoint(data):
     """
@@ -66,7 +67,7 @@ def call_azure_ml_endpoint(data):
             logging.error(f"[500 ERROR] Full response_data: {response_data}")
             raise Exception(f"500: {error_msg}")
         
-        if len(str(response_text)) < 20:
+        if len(str(response_text)) < min_reply_length:
             error_msg = f"LLM returned response too short ({len(str(response_text))} chars): '{response_text}' - Internal Server Error"
             logging.error(f"[500 ERROR] {error_msg}")
             logging.error(f"[500 ERROR] Full response_data: {response_data}")
