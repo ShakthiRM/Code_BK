@@ -411,12 +411,14 @@ def promptflow_local(test_num:int, req):
                 db_update_thread.start()
 
                 # Build output (no similarities/differences for unified message)
+                # is_followup=True if user has previous conversation (asking follow-up question)
                 output = _build_new_response_output(
                     responses=formatted_responses,
                     followup_questions=followup_questions,
                     row_key=params['row_key'],
                     chat_session_id=params['chat_session_id'],
-                    similarities_differences=""
+                    similarities_differences="",
+                    is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
                 )
                 
                 endtime = datetime.now(timezone.utc)
@@ -591,12 +593,14 @@ def promptflow_local(test_num:int, req):
         db_update_thread.start()
 
         # Build new response output
+        # is_followup=True if user has previous conversation (asking follow-up question)
         output = _build_new_response_output(
             responses=formatted_responses,
             followup_questions=followup_questions,
             row_key=params['row_key'],
             chat_session_id=params['chat_session_id'],
-            similarities_differences=similarities_differences
+            similarities_differences=similarities_differences,
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
         )
         
         # Get audience names for email
@@ -684,7 +688,8 @@ def promptflow_local(test_num:int, req):
             followup_questions=[{"title": "", "Question": ""}] * 3,
             row_key=params.get('row_key', '') if 'params' in locals() else '',
             chat_session_id=params.get('chat_session_id', '') if 'params' in locals() else '',
-            similarities_differences=""
+            similarities_differences="",
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0 if 'trimmed_conversation' in locals() else False
         )
 
         if 'params' in locals() and params.get('row_key'):
