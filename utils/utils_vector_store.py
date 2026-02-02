@@ -218,7 +218,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
 
         vector_query = VectorizedQuery(
                     vector=self._query.query_embedding,
-                    k_nearest_neighbors=5,
+                    k_nearest_neighbors=self._query.similarity_top_k,
                     fields="opentextVector",
                     kind="vector",
                     exhaustive=True
@@ -278,7 +278,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
             ## Hybrid Search - Full Text + Vector query
         results = self._search_client.search(
             search_text=search_query,
-            vector_queries=self._create_query_vector(), #remove to make it full text only
+            vector_queries=vectors, #remove to make it full text only
             top=self._query.similarity_top_k,
             select=self._select_fields,
             filter=self._odata_filter,

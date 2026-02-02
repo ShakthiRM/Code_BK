@@ -2,7 +2,6 @@ import os
 import json
 import logging
 import re
-from tabnanny import verbose
 import time
 import asyncio
 import nest_asyncio
@@ -14,8 +13,9 @@ from jinja2 import Environment, FileSystemLoader
 import tiktoken
 import markdown
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from html_to_markdown import convert
 from llama_index.core import VectorStoreIndex, Settings
-from llama_index.core.response_synthesizers import TreeSummarize, get_response_synthesizer, ResponseMode
+from llama_index.core.response_synthesizers import TreeSummarize
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.callbacks import CallbackManager, TokenCountingHandler
 from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log, RetryCallState
@@ -26,6 +26,18 @@ from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
 from utils.utils_db import get_task_critical_instructions
+from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
+from utils.utils_tracing import save_trace_to_json
+from utils.utils_promptflow_aihub import call_azure_ml_endpoint
+
+from llama_index.core.callbacks import (
+    CallbackManager,
+    LlamaDebugHandler,
+    CBEventType,
+    )
+
+llama_debug = LlamaDebugHandler(print_trace_on_end=True)
+
 
 """
 Chat Utilities Module
@@ -58,9 +70,10 @@ AzOAIConn_ncus = json.loads(os.getenv("AOAI_Conn_ncus", "{}"))
 AzOAIConn_dms = json.loads(os.getenv("AOAI_Conn_dms", "{}"))
 GAI_Responses = os.getenv("GAI_Responses", "GAI_Responses")
 PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
-
+DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
+DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "3"))
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
-
+RAG_TYPE = os.getenv("RAG_TYPE", "azure_function")
 
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 default_static_prompt= "{'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}"
@@ -111,6 +124,34 @@ class SimilaritiesDifferencesResponse(BaseModel):
         description="HTML formatted table comparing top 5 results for both audiences side-by-side"
     )
 
+
+class RAGExecutionParams(BaseModel):
+    """
+    Pydantic model for RAG query execution parameters.
+    
+    Encapsulates all parameters needed for query execution with retry logic,
+    providing type safety and better code readability.
+    
+    Attributes:
+        audience_row_key: Unique identifier for the target audience/persona.
+        conversation: Formatted conversation history string.
+        prompt_version: Version number of the prompt template to use.
+        query: User query text to process.
+        task: Task type ("response" or "follow_up").
+        retriever_type: Type of retriever to use ("simple", "multi_step", etc.).
+    """
+    
+    audience_row_key: str = Field(description="Unique identifier for the target audience/persona")
+    conversation: str = Field(description="Formatted conversation history string")
+    prompt_version: int = Field(description="Version number of the prompt template to use")
+    query: str = Field(description="User query text to process")
+    task: str = Field(default="response", description="Task type ('response' or 'follow_up')")
+    retriever_type: Optional[str] = Field(default=None, description="Type of retriever to use")
+    
+    class Config:
+        arbitrary_types_allowed = True
+
+
 logger = logging.getLogger(__name__)
 
 def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, image_id=None):
@@ -126,6 +167,10 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
 
     Returns:
         list: List of chat history dictionaries with inputs and outputs.
+        
+    Note:
+        Queries are stored as HTML in the database. This function converts them 
+        to Markdown format before returning for use in RAG processing.
     """
     connection = get_sql_connection()
     cursor = connection.cursor()
@@ -134,7 +179,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
 
     # Fetch all queries and replies for this session
     cursor.execute(f"""
-        SELECT query, reply_formatted
+        SELECT query, reply_unformatted
         FROM {GAI_Responses}
         WHERE ChatSessionID = ? AND user_email = ?
         ORDER BY start_time ASC
@@ -153,46 +198,54 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
         #         else:
         #             query_text = row.query
         #         chat_history.append({"inputs": {"query": query_text}})
-        #     if row.reply_formatted:
-        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        #     if row.reply_unformatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         first_row = rows[0]
         if first_row.query:
-            first_query = append_blog_content_to_query(first_row.query, blog_id)
+            # Convert HTML query to Markdown before processing
+            first_query_markdown = convert_html_to_markdown(first_row.query)
+            first_query = append_blog_content_to_query(first_query_markdown, blog_id)
             chat_history.append({"inputs": {"query": first_query}})
-        if first_row.reply_formatted:
-            chat_history.append({"outputs": {"reply": first_row.reply_formatted}})
+        if first_row.reply_unformatted:
+            chat_history.append({"outputs": {"reply": first_row.reply_unformatted}})
         if len(rows) > 1:
         # Last 2 rows (excluding first if overlap)
             last_rows = rows[-2:]
             for row in last_rows:
                 if row.query:
-                    chat_history.append({"inputs": {"query": row.query}})
-                if row.reply_formatted:
-                    chat_history.append({"outputs": {"reply": row.reply_formatted}})
+                    # Convert HTML query to Markdown
+                    query_markdown = convert_html_to_markdown(row.query)
+                    chat_history.append({"inputs": {"query": query_markdown}})
+                if row.reply_unformatted:
+                    chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     if task_type == "Image" and image_id:
         for idx, row in enumerate(rows):
             if row.query:
+                # Convert HTML query to Markdown
+                query_markdown = convert_html_to_markdown(row.query)
                 if idx == 0:  # first query only
-                    query_text = append_image_content_to_query(row.query, image_id)
+                    query_text = append_image_content_to_query(query_markdown, image_id)
                 else:
-                    query_text = row.query
+                    query_text = query_markdown
                 chat_history.append({"inputs": {"query": query_text}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+            if row.reply_unformatted:
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
     else:
         # Non-Blog flow → normal query/reply pairs
         # for row in rows:
         #     if row.query:
         #         chat_history.append({"inputs": {"query": row.query}})
-        #     if row.reply_formatted:
-        #         chat_history.append({"outputs": {"reply": row.reply_formatted}})
+        #     if row.reply_unformatted:
+        #         chat_history.append({"outputs": {"reply": row.reply_unformatted}})
         last_rows = rows[-3:]
         for row in last_rows:
             if row.query:
-                chat_history.append({"inputs": {"query": row.query}})
-            if row.reply_formatted:
-                chat_history.append({"outputs": {"reply": row.reply_formatted}})
+                # Convert HTML query to Markdown
+                query_markdown = convert_html_to_markdown(row.query)
+                chat_history.append({"inputs": {"query": query_markdown}})
+            if row.reply_unformatted:
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     cursor.close()
     connection.close()
@@ -427,6 +480,7 @@ def format_conversation(history: list) -> str:
         result = newResult
 
     trimmed_result = json.dumps(result)[:max_history_length]
+    trimmed_result = "" if trimmed_result.strip('"') == "" else trimmed_result
 
     return result,trimmed_result
 
@@ -465,6 +519,20 @@ def clean_markdown(input: str) -> str:
         result += "```"
     return result
 
+def convert_html_to_markdown(html_content: str) -> str:
+    """
+    Convert HTML content to markdown format with error handling.
+    Args:
+        html_content (str): HTML string to convert to markdown.
+    Returns:
+        str: Converted markdown output, or original HTML if conversion fails.
+    """
+    try:
+        markdown_output = convert(html_content)
+    except Exception as e:
+        logging.error(f"Error converting HTML to Markdown: {e}")
+        markdown_output = html_content  # Fallback to original HTML if conversion fails
+    return markdown_output
 
 def format_reply(reply: str) -> str:
     """
@@ -480,6 +548,111 @@ def format_reply(reply: str) -> str:
     reply = reply.replace("|\n\n|", "|\n|").strip('assistant:').strip()
     return reply
 
+def convert_dash_bullets(html: str) -> str:
+    """
+    Convert dash bullet points to proper HTML nested lists.
+    
+    Args:
+        html (str): HTML string containing unconverted dash bullets.
+        
+    Returns:
+        str: HTML with dash bullets converted to <ul><li> elements.
+    """
+    if not html:
+        return html
+    
+    try:
+        lines = html.split('\n')
+        result = []
+        in_ul = False
+        
+        for line in lines:
+            stripped = line.strip()
+            is_dash_bullet = stripped.startswith('- ') and '<li>' not in stripped
+            
+            if is_dash_bullet:
+                if not in_ul:
+                    result.append('<ul class="bot-response-nested-list">')
+                    in_ul = True
+                # Convert "- text" to "<li>text</li>"
+                bullet_content = stripped[2:]
+                result.append(f'<li class="bot-response-nested-item">{bullet_content}</li>')
+            else:
+                # Close list only when we hit non-empty, non-bullet content
+                if in_ul and stripped and not is_dash_bullet:
+                    result.append('</ul>')
+                    in_ul = False
+                result.append(line)
+        
+        # Close any open list at the end
+        if in_ul:
+            result.append('</ul>')
+        
+        return '\n'.join(result)
+    except Exception as e:
+        logging.error(f"Error in convert_dash_bullets: {e}")
+        return html  # Return original html as fallback
+
+
+def preprocessing_indentation(text: str) -> str:
+    """
+    Normalize indentation for nested lists by converting 2-space indents to 4-space multiples.
+    
+    Args:
+        text (str): Text with potentially inconsistent indentation.
+        
+    Returns:
+        str: Text with normalized 4-space indentation.
+    """
+    try:
+        lines = text.split('\n')
+        processed_lines = []
+        for line in lines:
+            # Count leading spaces
+            stripped = line.lstrip(' ')
+            leading_spaces = len(line) - len(stripped)
+            if leading_spaces > 0:
+                # Convert any leading spaces to 4-space multiples
+                indent_level = leading_spaces// 2
+                line = ('    ' * indent_level) + stripped
+            processed_lines.append(line)
+        return '\n'.join(processed_lines)
+    except Exception as e:
+        logging.error(f"Error in preprocessing_indentation: {e}")
+        return text  # Return original text as fallback
+
+
+def blockquotes_formatting(html: str) -> str:
+    """
+    Convert escaped blockquote markers (&gt;) to proper HTML blockquote tags.
+    
+    Args:
+        html (str): HTML string with escaped blockquote markers.
+        
+    Returns:
+        str: HTML with blockquotes properly converted.
+    """
+    try:
+        formatted_lines = []
+        in_blockquote = False
+        for line in html.splitlines():
+            stripped_line = line.strip()
+            if stripped_line.startswith('&gt;'):
+                if not in_blockquote:
+                    formatted_lines.append("<blockquote>")
+                    in_blockquote = True
+                formatted_lines.append(stripped_line.replace("&gt;", "").strip())
+            else:
+                if in_blockquote:
+                    formatted_lines.append("</blockquote>")
+                    in_blockquote = False
+                formatted_lines.append(line)
+        if in_blockquote:
+            formatted_lines.append("</blockquote>")
+        return '\n'.join(formatted_lines)
+    except Exception as e:
+        logging.error(f"Error in convert_blockquotes: {e}")
+        return html  # Return original html as fallback
 
 def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     """
@@ -492,27 +665,47 @@ def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     Returns:
         str: HTML string with bot-response CSS classes applied.
     """
-    if markdown_formatting: 
-        output = markdown.markdown(text, extensions=['tables', 'nl2br', 'sane_lists'])
-    else:
-        output = text
+    try:
+        if markdown_formatting:
+            # Preprocess: normalize indentation for nested lists (2 spaces -> 4 spaces)
+            text = preprocessing_indentation(text)
+            
+            # Convert markdown to HTML with proper extensions
+            output = markdown.markdown(
+                text, 
+                extensions=['tables', 'sane_lists', 'fenced_code','nl2br'],
+                tab_length=4
+            )
+            # Post-process: handle blockquotes that weren't converted (escaped as &gt;)
+            output = blockquotes_formatting(output)
 
-    output = output.replace('<table>', '<table class="bot-response-table">') \
-        .replace('<tr>', '<tr class="bot-response-row">') \
-        .replace('<th>', '<th class="bot-response-header">') \
-        .replace('<td>', '<td class="bot-response-cell">')
+            output = convert_dash_bullets(output)
 
-    output = output.replace('<p>', '<p class="bot-response-paragraph">')
+        else:
+            output = text
 
-    for h in range(1, 7):
-        output = output.replace(f'<h{h}>', f'<h{h} class="bot-response-heading bot-response-h{h}">')
+        output = output.replace('<table>', '<table class="bot-response-table">') \
+            .replace('<tr>', '<tr class="bot-response-row">') \
+            .replace('<th>', '<th class="bot-response-header">') \
+            .replace('<td>', '<td class="bot-response-cell">')
 
-    output = output.replace('<ul>', '<ul class="bot-response-list">')
-    output = output.replace('<ol>', '<ol class="bot-response-list bot-response-ordered">')
-    output = output.replace('<li>', '<li class="bot-response-list-item">')
+        output = output.replace('<p>', '<p class="bot-response-paragraph">')
 
-    output = f'<div class="bot-response-content">{output}</div>'
-    return output
+        for h in range(1, 7):
+            output = output.replace(f'<h{h}>', f'<h{h} class="bot-response-heading bot-response-h{h}">')
+
+        output = output.replace('<ul>', '<ul class="bot-response-list">')
+        output = output.replace('<ol>', '<ol class="bot-response-list bot-response-ordered">')
+        output = output.replace('<li>', '<li class="bot-response-list-item">')
+
+        output = f'<div class="bot-response-content">{output}</div>'
+
+        return output
+    
+    except Exception as e:
+        logging.error(f"Error in replace_format_reply: {e}")
+        # Return original text wrapped in div as fallback
+        return f'<div class="bot-response-content">{text}</div>'
 
 
 def apply_comparison_table_classes(html: str) -> str:
@@ -730,10 +923,12 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
 
     template_map = {
         0: 'qa_prompt_v0.jinja',
-        1: 'qa_prompt_v1.jinja'
+        1: 'qa_prompt_v1.jinja',
+        2: 'qa_prompt_v2.jinja',
+        3: 'qa_prompt_v3.jinja'
     }
 
-    template_name = template_map.get(prompt_version, 'qa_prompt_v0.jinja')
+    template_name = template_map.get(prompt_version, 'qa_prompt_v3.jinja')
     template = jinja_env.get_template(template_name)
 
     qa_prompt_tmpl = template.render(
@@ -747,39 +942,50 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
     return qa_prompt
 
 
-def marketingMessageRetriever(vector_store_index_curr, qa_prompt, topK, output_cls=None, pop_filter=None):
+def marketingMessageRetriever(
+    vector_store_index_curr, 
+    qa_prompt, 
+    topK, 
+    output_cls=None, 
+    pop_filter=None,
+    retriever_type: str = None,
+    llm=None
+):
     """
-    Create a RAG query engine for marketing message retrieval.
-
+    Create a query engine with the specified retriever type.
+    
     Args:
-        vector_store_index_curr: LlamaIndex vector store index.
-        qa_prompt: QA prompt template.
-        topK (int): Number of top results to retrieve.
-        output_cls (class, optional): Pydantic output class for structured output.
-        pop_filter: OData filter for vector store queries.
-
+        vector_store_index_curr: VectorStoreIndex instance
+        qa_prompt: QA prompt template
+        topK: Number of top results to retrieve
+        output_cls: Optional output class
+        pop_filter: OData filter for persona
+        retriever_type: Type of retriever ("simple", "multi_step", etc.)
+        llm: LLM instance (required for some retriever types like multi_step)
+    
     Returns:
-        RetrieverQueryEngine: Configured query engine for RAG.
+        Query engine configured with specified retriever
     """
-    retriever_qf = vector_store_index_curr.as_retriever(
-
-        similarity_top_k=topK,
-        vector_store_kwargs={"pop_filter": pop_filter}
+    # Use default if not specified
+    if retriever_type is None:
+        retriever_type = DEFAULT_RETRIEVER
+    
+    # Convert string to enum
+    retriever_enum = get_retriever_type_from_string(retriever_type)
+    
+    logging.info(f"Creating query engine with retriever type: {retriever_enum.value}")
+    
+    # Use factory to create retriever
+    query_engine = get_retriever(
+        retriever_type=retriever_enum,
+        vector_store_index=vector_store_index_curr,
+        qa_prompt=qa_prompt,
+        topK=topK,
+        llm=llm,
+        output_cls=output_cls,
+        pop_filter=pop_filter
     )
-
-    response_synthesizer = get_response_synthesizer(
-        text_qa_template=qa_prompt,
-        response_mode=ResponseMode.COMPACT,
-        output_cls=output_cls
-    )
-
-    from llama_index.core.query_engine import RetrieverQueryEngine
-    query_engine = RetrieverQueryEngine.from_args(
-        retriever=retriever_qf,
-        response_synthesizer=response_synthesizer,
-        output_cls=output_cls, verbose= True
-    )
-
+    
     return query_engine
 
 
@@ -793,7 +999,7 @@ def _collect_llm_metrics(
     response: str,
     actual_prompt_tokens: int = 0,
     actual_completion_tokens: int = 0,
-    retry_count: int = 0,
+    attempt_number: int = 1,
     success: bool = True,
     error_details: str = ""
 ) -> Dict[str, Any]:
@@ -803,6 +1009,7 @@ def _collect_llm_metrics(
     Args:
         actual_prompt_tokens: ACTUAL prompt tokens from LLM API (includes system prompt + RAG context + user query)
         actual_completion_tokens: ACTUAL completion tokens from LLM API
+        attempt_number: 1-indexed attempt number (1 = initial, 2 = first retry, etc.)
 
     Returns:
         Dictionary with comprehensive metrics including ACTUAL token usage
@@ -821,22 +1028,17 @@ def _collect_llm_metrics(
         "response_embedding_model_used": f"{embed_deployment_name} - {embed_endpoint}",
         "response_input_tokens": input_tokens,
         "response_output_tokens": output_tokens,
-        "retry_count": retry_count,
+        "attempt_number": attempt_number,
+        "is_retry": attempt_number > 1,
         "success": success,
         "error_details": error_details,
         "timestamp": datetime.utcnow().isoformat()
     }
 
 async def _execute_query_with_retry_with_history(
-    index_name: str,
-    metadata_string_column: str,
-    query: str,
+    params: RAGExecutionParams,
     iteration: int,
-    qa_prompt,
-    persona_odata_filter,
-    topK: int = 5,
-    task:str = "response"
-    ):
+):
     """
     Execute query with retry logic and collect metrics history.
 
@@ -859,15 +1061,9 @@ async def _execute_query_with_retry_with_history(
     try:
         # 2. Pass the list object to the decorated function
         response_text, final_metrics = await _execute_query_with_retry(
-            index_name = index_name,
-            metadata_string_column = metadata_string_column,
-            query=query,
+            params=params,
             iteration=iteration,
-            qa_prompt=qa_prompt,
-            persona_odata_filter=persona_odata_filter,
-            topK=topK,
-            task=task,
-            metrics=metrics
+            metrics=metrics,
         )
         
         # Success logic: history_list will be empty
@@ -912,15 +1108,9 @@ def log_attempt_count(retry_state: RetryCallState):
     reraise=True
 )
 async def _execute_query_with_retry(
-    index_name: str,
-    metadata_string_column: str,
-    query: str,
+    params: RAGExecutionParams,
     iteration: int,
-    qa_prompt,
-    persona_odata_filter,
-    topK: int = 5,
-    task:str = "response",
-    metrics: list = []
+    metrics: list = [],
 ) -> Tuple[str, Dict[str, Any]]:
     """
     Execute a RAG query with automatic retry logic using tenacity.
@@ -947,101 +1137,170 @@ async def _execute_query_with_retry(
     Raises:
         Exception: Re-raises any exception after all retry attempts exhausted.
     """
-    start_time = time.time()
-    error_details = ""
-
-    # Get LLM and embed model
-    llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=task)
-    embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
-
-    # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
-    token_counter = TokenCountingHandler(
-        tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
-    )
-
-    # Attach token counter to Settings for tracking
-    Settings.llm = llm
-    Settings.embed_model = embed_model
-    Settings.callback_manager = CallbackManager([token_counter])
-
-    # Initialize vector store
-    vector_store_curr = get_ai_search_vector_store(
-        index_name=index_name,
-        metadata_fields=get_metadata_filter_cols(index_name),
-        metadata_string=metadata_string_column
-    )
-    vector_store_index_curr = VectorStoreIndex.from_vector_store(vector_store=vector_store_curr)
-
-    # Create query engine
-    query_engine = marketingMessageRetriever(
-        vector_store_index_curr=vector_store_index_curr,
-        qa_prompt=qa_prompt,
-        topK=topK,
-        pop_filter=persona_odata_filter
-    )
-
-    logging.info(f"Iteration {iteration}: Starting query execution")
-    logging.info(f"Using LLM: {aoai_endpoint}, Embedding: {aoai_embed_endpoint}")
-
     try:
-        # Reset token counter before query
-        token_counter.reset_counts()
+        # Get persona details using params
+        _, index_name, metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(params.audience_row_key)
+        metadata_fields = get_metadata_filter_cols(index_name)
 
-        # Execute query
-        response = query_engine.query(query)
-        response_text = str(response.response)
+        from utils.utils_openai import topK
 
-        # Get ACTUAL token usage from LLM API (includes system prompt + RAG + query)
-        actual_prompt_tokens = token_counter.prompt_llm_token_count
-        actual_completion_tokens = token_counter.completion_llm_token_count
+        if params.task=="follow_up":
+            topK = 1
 
-        current_llm_metrics = _collect_llm_metrics(
-            start_time=start_time,
-            llm_endpoint=aoai_endpoint,
-            llm_deployment_name=deployment_name_chat,
-            embed_endpoint=aoai_embed_endpoint,
-            embed_deployment_name=deployment_name_embed,
-            query=query,
-            response=response_text,
-            actual_prompt_tokens=actual_prompt_tokens,
-            actual_completion_tokens=actual_completion_tokens,
-            success=True
-        )
+        logging.info(f"Task: {params.task}")
+        logging.info(f"Retriever Type: {params.retriever_type}")  # NEW LOG
+        logging.info(f"Vector Store TopK: {topK}")
 
-        # Collect metrics for successful query with ACTUAL tokens
-        metrics.append(current_llm_metrics)
+        if RAG_TYPE == "azure_ml_endpoint":
+            # Call Azure ML Endpoint for RAG:
+            response_text, metrics = call_azure_ml_endpoint(
+                data = {
+                    "query": params.query,
+                    "index_name": index_name,
+                    "metadata_string_column": metadata_string_column,
+                    "metadata_fields": metadata_fields,
+                    "iteration": iteration,
+                    "prompt_version": DEFAULT_PROMPT_VERSION,
+                    "persona_odata_filter": persona_odata_filter,
+                    "topK": topK,
+                    "task": params.task,
+                    "retriever_type": params.retriever_type,
+                    "metrics": metrics,
+                    "audience_name": audience_name,
+                    "conversation": params.conversation,
+                    "audience_description_frontend": audience_description_frontend,
+                    "audience_description_backend": audience_description_backend
+                }
+            )
 
-        logging.info(f"Iteration {iteration}: Completed successfully in {current_llm_metrics['response_latency_seconds']}s")
-        logging.info(f"Iteration {iteration}: Token usage - Prompt: {actual_prompt_tokens}, Completion: {actual_completion_tokens}, Total: {actual_prompt_tokens + actual_completion_tokens}")
-        return response_text, metrics
+            return response_text, metrics
+
+        else:
+            if params.task == "follow_up":
+                qa_prompt = None
+            else:     
+                # Initialize prompt
+                qa_prompt = initialize_prompt_simplify(
+                    audience_name=audience_name,
+                    conversation=params.conversation,
+                    audience_description_frontend=audience_description_frontend,
+                    audience_description_backend=audience_description_backend,
+                    prompt_version=params.prompt_version
+                )
+
+            start_time = time.time()
+            error_details = ""
+
+            # Get LLM and embed model
+            llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=params.task)
+            embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
+
+            # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
+            token_counter = TokenCountingHandler(
+                tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
+            )
+
+            # Attach token counter to Settings for tracking
+            Settings.llm = llm
+            Settings.embed_model = embed_model
+            Settings.callback_manager = CallbackManager([token_counter,llama_debug])
+
+            # Initialize vector store
+            vector_store_curr = get_ai_search_vector_store(
+                index_name=index_name,
+                metadata_fields=metadata_fields,
+                metadata_string=metadata_string_column
+            )
+            vector_store_index_curr = VectorStoreIndex.from_vector_store(vector_store=vector_store_curr)
+
+            # Create query engine with specified retriever type
+            query_engine = marketingMessageRetriever(
+                vector_store_index_curr=vector_store_index_curr,
+                qa_prompt=qa_prompt,
+                topK=topK,
+                pop_filter=persona_odata_filter,
+                retriever_type=params.retriever_type,
+                llm=llm  # Pass LLM for multi-step retriever
+            )
+
+            logging.info(f"Iteration {iteration}: Starting query execution")
+            logging.info(f"Using LLM: {aoai_endpoint}, Embedding: {aoai_embed_endpoint}")
+
+            try:
+                # Reset token counter before query
+                token_counter.reset_counts()
+
+                # Execute query
+                response = query_engine.query(params.query)
+                response_text = str(response.response)
+
+                # Get ACTUAL token usage from LLM API (includes system prompt + RAG + query)
+                actual_prompt_tokens = token_counter.prompt_llm_token_count
+                actual_completion_tokens = token_counter.completion_llm_token_count
+
+                current_llm_metrics = _collect_llm_metrics(
+                    start_time=start_time,
+                    llm_endpoint=aoai_endpoint,
+                    llm_deployment_name=deployment_name_chat,
+                    embed_endpoint=aoai_embed_endpoint,
+                    embed_deployment_name=deployment_name_embed,
+                    query=params.query,
+                    response=response_text,
+                    actual_prompt_tokens=actual_prompt_tokens,
+                    actual_completion_tokens=actual_completion_tokens,
+                    attempt_number=len(metrics) + 1,
+                    success=True
+                )
+
+                # Collect metrics for successful query with ACTUAL tokens
+                metrics.append(current_llm_metrics)
+
+                logging.info(f"Iteration {iteration}: Completed successfully in {current_llm_metrics['response_latency_seconds']}s")
+                logging.info(f"Iteration {iteration}: Token usage - Prompt: {actual_prompt_tokens}, Completion: {actual_completion_tokens}, Total: {actual_prompt_tokens + actual_completion_tokens}")
+                return response_text, metrics
+
+            except Exception as e:
+                # Sanitize error details for metrics while still logging full traceback
+                exc_type = type(e)
+                module = exc_type.__module__
+                qualname = exc_type.__qualname__
+                if module == "builtins":
+                    error_details = f"Iteration {iteration}: {qualname}: {e}"
+                else:
+                    error_details = f"Iteration {iteration}: {module}.{qualname}: {e}"
+                logging.error(error_details, exc_info=True)
+
+                metrics.append(_collect_llm_metrics(
+                    start_time=start_time,
+                    llm_endpoint=aoai_endpoint,
+                    llm_deployment_name=deployment_name_chat,
+                    embed_endpoint=aoai_embed_endpoint,
+                    embed_deployment_name=deployment_name_embed,
+                    query=params.query,
+                    response="",
+                    attempt_number=len(metrics) + 1,
+                    success=False,
+                    error_details=error_details
+                ))
+
+                raise
 
     except Exception as e:
-        error_details = f"Iteration {iteration}: {str(e)}"
-        logging.error(f"{error_details}")
-
-        metrics.append(_collect_llm_metrics(
-            start_time=start_time,
-            llm_endpoint=aoai_endpoint,
-            llm_deployment_name=deployment_name_chat,
-            embed_endpoint=aoai_embed_endpoint,
-            embed_deployment_name=deployment_name_embed,
-            query=query,
-            response="",
-            success=False,
-            error_details=error_details
-        ))
-
+        # Sanitize error details for metrics while still logging full traceback
+        exc_type = type(e)
+        module = exc_type.__module__
+        qualname = exc_type.__qualname__
+        if module == "builtins":
+            error_details = f"Error during query execution: {qualname}: {e}"
+        else:
+            error_details = f"Error during query execution: {module}.{qualname}: {e}"
+        logging.error(error_details, exc_info=True)
+        
         raise
 
 async def _run_parallel_queries(
-    index_name: str,
-    metadata_string_column: str,
-    query: str,
+    params: RAGExecutionParams,
     no_of_iterations: int,
-    qa_prompt,
-    persona_odata_filter,
-    topK: int = 5,
-    task: str="response"
 ) -> Tuple[List[str], List[Dict[str, Any]], str]:
     """
     Run multiple query iterations in parallel and collect all metrics.
@@ -1066,14 +1325,8 @@ async def _run_parallel_queries(
     # Create tasks for parallel execution
     tasks = [
         _execute_query_with_retry_with_history(
-            index_name = index_name,
-            metadata_string_column = metadata_string_column,
-            query=query,
+            params=params,
             iteration=i,
-            qa_prompt=qa_prompt,
-            persona_odata_filter=persona_odata_filter,
-            topK=topK,
-            task=task
         )
         for i in range(no_of_iterations)
     ]
@@ -1097,7 +1350,8 @@ async def _run_parallel_queries(
                 "response_embedding_model_used": "unknown",
                 "response_input_tokens": 0,
                 "response_output_tokens": 0,
-                "retry_count": 2,  # Max retries reached
+                "attempt_number": 3,
+                "is_retry": True,
                 "success": False,
                 "error_details": error_msg,
                 "timestamp": datetime.utcnow().isoformat()
@@ -1197,7 +1451,8 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response") -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER) -> dict:
+
     """
     Execute RAG-based marketing message generation with parallel iterations.
 
@@ -1212,103 +1467,74 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     Returns:
         dict: Response containing reply, metrics, and logs.
     """
-    from utils.utils_openai import topK
-
-    if task=="follow_up":
-        topK = 1
 
     error_message = ""
     csv_file_name = ""
     all_metrics = []
     overall_start_time = time.time()
 
-    logging.info(f"Task: {task}")
-    logging.info(f"Vector Store TopK: {topK}")
-
     # Apply nest_asyncio to handle nested event loops (Azure Functions environment)
     nest_asyncio.apply()
 
-
-    _,index_name,  metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(audience_row_key)
-
-
-
     try:
-        if task=="follow_up":
-            qa_prompt=None
-        else:     
-            # Initialize prompt
-            qa_prompt = initialize_prompt_simplify(
-                audience_name=audience_name,
-                conversation=conversation,
-                audience_description_frontend=audience_description_frontend,
-                audience_description_backend=audience_description_backend,
-                prompt_version=prompt_version
-            )            
+        # Execute parallel queries with retry logic and metrics collection
+        logging.info(f"Starting {no_of_iterations} parallel iterations")
+        parallel_start_time = time.time()
 
-      
-        try:
-            
+        params = RAGExecutionParams(
+            audience_row_key=audience_row_key,
+            conversation=conversation,
+            prompt_version=prompt_version,
+            query=query,
+            task=task,
+            retriever_type=retriever_type,
+        )
 
-            # Execute parallel queries with retry logic and metrics collection
-            logging.info(f"Starting {no_of_iterations} parallel iterations")
-            parallel_start_time = time.time()
-
-            loop = asyncio.get_event_loop()
-            qe_responses, all_metrics, error_message = loop.run_until_complete(
-                _run_parallel_queries(
-                    index_name = index_name,
-                    metadata_string_column = metadata_string_column,
-                    query=query,
-                    no_of_iterations=no_of_iterations,
-                    qa_prompt=qa_prompt,
-                    persona_odata_filter=persona_odata_filter,
-                    topK=topK,
-                    task=task
-                )
+        loop = asyncio.get_event_loop()
+        qe_responses, all_metrics, error_message = loop.run_until_complete(
+            _run_parallel_queries(
+                params=params,
+                no_of_iterations=no_of_iterations,
             )
+        )
 
-            parallel_end_time = time.time()
-            logging.info(f"Parallel execution completed in {parallel_end_time - parallel_start_time:.2f}s")
-            logging.info(f"Total iterations: {len(qe_responses)}")
+        parallel_end_time = time.time()
+        logging.info(f"Parallel execution completed in {parallel_end_time - parallel_start_time:.2f}s")
+        logging.info(f"Total iterations: {len(qe_responses)}")
 
-            # Process responses
-            if no_of_iterations == 1:
-                logging.info('Single iteration mode')
-                final_response = qe_responses[0]
-            else:
-                # Summarize multiple responses
-                logging.info('Multiple iterations - summarizing responses')
-                llm_summarize, _ = get_llm_chat_instance()
-                embed_model_summarize, _ = get_llm_embed_instance()
-                Settings.llm = llm_summarize
-                Settings.embed_model = embed_model_summarize
+        # Process responses
+        if no_of_iterations == 1:
+            logging.info('Single iteration mode')
+            final_response = qe_responses[0]
+        else:
+            # Summarize multiple responses
+            logging.info('Multiple iterations - summarizing responses')
+            llm_summarize, _ = get_llm_chat_instance()
+            embed_model_summarize, _ = get_llm_embed_instance()
+            Settings.llm = llm_summarize
+            Settings.embed_model = embed_model_summarize
 
-                summarizer = TreeSummarize(verbose=True)
-                final_response = summarizer.get_response(
-                    f'Summarize all the individual results that answers the query given: {query}. '
-                    f'Put the summarized output in the required format properly. Include all the details.',
-                    text_chunks=[str(resp) for resp in qe_responses]
-                )
-                logging.info('Summarization completed')
+            summarizer = TreeSummarize(verbose=True)
+            final_response = summarizer.get_response(
+                f'Summarize all the individual results that answers the query given: {query}. '
+                f'Put the summarized output in the required format properly. Include all the details.',
+                text_chunks=[str(resp) for resp in qe_responses]
+            )
+            logging.info('Summarization completed')
 
-            logging.info(f"Final response length: {len(str(final_response))}")
+        logging.info(f"Final response length: {len(str(final_response))}")
 
-            # Format response
-            source_nodes = json.dumps({"retrieved_memory": []})
-            reply_with_citations = str(final_response).replace('\"', '')
-
-        except Exception as e:
-            logging.exception(f"Inner exception during query execution: {e}")
-            reply_with_citations = "Please try again!"
-            source_nodes = json.dumps({"retrieved_memory": []})
-            error_message = f"Query execution failed: {str(e)}"
+        # Format response
+        source_nodes = json.dumps({"retrieved_memory": []})
+        reply_with_citations = str(final_response).replace('\"', '')
 
     except Exception as e:
-        logging.exception(f"Outer exception during initialization: {e}")
-        reply_with_citations = "Audience details not available!"
+        logging.exception(f"Inner exception during query execution: {e}")
+        reply_with_citations = "Please try again!"
         source_nodes = json.dumps({"retrieved_memory": []})
-        error_message = f"Initialization failed: {str(e)}"
+        error_message = f"Query execution failed: {str(e)}"
+
+
 
     # Apply brand guidelines to the response (skip for follow-up task)
     brand_guidelines_metrics = {}
@@ -1430,14 +1656,15 @@ def extract_and_validate_parameters(req):
         'task_type': activity["task_type"],
         'feedback': activity.get("feedback", ""),
         'tasks': activity["tasks"],
-        'prompt_version': int(activity.get("prompt_version", 1)),
+        'prompt_version': DEFAULT_PROMPT_VERSION,
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),
         'model_selected': activity.get("model_selected", model_selected),
         'rag_index': activity.get("rag_index", "97"),
         'question_type': activity.get("question_type", "Non-Iterative"),
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),
-        'is_unified_message':activity.get("is_unified_message", 0)
+        'is_unified_message': activity.get("is_unified_message", 0),
+        'retriever_type': DEFAULT_RETRIEVER, # NEW PARAMETER
     }
 
     return params
@@ -1457,7 +1684,8 @@ def prepare_query(query, task_type, params):
     """
     task_critical_instructions = get_task_critical_instructions(task_type)
     if task_critical_instructions:
-        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions}"
+        task_critical_instructions_markdown = convert_html_to_markdown(task_critical_instructions)
+        query = f"{query}\n\nCritical Instructions:\n{task_critical_instructions_markdown}"
         logging.info(f"Appended task_critical_instructions to query for task_type: {task_type}")
     else:
         logging.info(f"No Critical instructions to append for task_type: {task_type}")
@@ -1514,10 +1742,11 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
     res_followup = run_marketingMessagesRAGSimple(
         audience_row_key=audience_key,
         query=followup_prompt,
-        conversation=[],
+        conversation="",
         no_of_iterations=1,
         prompt_version=prompt_version,
-        task="follow_up"
+        task="follow_up",
+        retriever_type="simple"  # Use simple retriever for follow-up
     )
 
     logging.info(f"GPT followup response:\n{res_followup}")
@@ -1661,7 +1890,7 @@ def parse_followup_response(response_text, task_type, audiences_list):
             generated_title = title_match.group(1).strip()
             logging.info(f"[parse_followup_response] ✅ Extracted Prompt Title: '{generated_title}'")
         else:
-            logging.warning("[parse_followup_response] ⚠️ Prompt title not found in GPT response.")
+            logging.warning("[parse_followup_response] ⚠︝ Prompt title not found in GPT response.")
             generated_title = f"{task_type} - {audience_names_formatted}"
     except Exception as e:
         logging.error(f"[parse_followup_response] Error extracting prompt title: {e}")
@@ -1692,7 +1921,7 @@ def parse_followup_response(response_text, task_type, audiences_list):
 
     # Fallback defaults
     if not followup_questions:
-        logging.warning("[parse_followup_response] ⚠️ No valid follow-ups extracted. Using fallback defaults.")
+        logging.warning("[parse_followup_response] ⚠︝ No valid follow-ups extracted. Using fallback defaults.")
         followup_questions = [
             {
                 "title": "Refine for Audience",
@@ -1739,7 +1968,8 @@ async def run_multi_audience_queries(
     query: str,
     conversation: str,
     no_of_iterations: int,
-    prompt_version: int
+    prompt_version: int,
+    retriever_type: str = None  # NEW PARAMETER
 ) -> Tuple[List[dict], str]:
     """
     Run parallel queries for multiple audiences (1 or 2).
@@ -1754,6 +1984,9 @@ async def run_multi_audience_queries(
     Returns:
         Tuple of (list of response dicts, error_message)
     """
+
+    llama_debug.flush_event_logs()
+
     if len(audiences_list) > 2:
         raise ValueError(f"Expected maximum 2 audiences, got {len(audiences_list)}")
 
@@ -1778,7 +2011,8 @@ async def run_multi_audience_queries(
                     query=query,
                     conversation=conversation,
                     no_of_iterations=no_of_iterations,
-                    prompt_version=prompt_version
+                    prompt_version=prompt_version,
+                    retriever_type=retriever_type  # NEW PARAMETER
                 )
             )
             
@@ -1856,6 +2090,10 @@ async def run_multi_audience_queries(
                 error_message += f"Audience {i+1} query had partial errors. "
 
     logging.info(f"Multi-audience queries completed. Errors: {error_message or 'None'}")
+    
+   
+    trace_file = save_trace_to_json(llama_debug, output_dir="traces", filename_prefix="my_trace")
+    
     return processed_results, error_message
 
 

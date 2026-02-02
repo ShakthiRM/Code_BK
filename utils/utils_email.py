@@ -239,7 +239,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
         }
 
 
-def send_impact_tracker_email(user_email, task_data=None):
+def send_impact_tracker_email(user_email, task_data=None,custom_db_schema=None):
     """
     Send impact tracker reminder email.
 
@@ -259,6 +259,9 @@ def send_impact_tracker_email(user_email, task_data=None):
 
     # Load and render the Jinja template
     template = jinja_env.get_template('impact_email.jinja')
+
+    if custom_db_schema:
+        db_schema= custom_db_schema
 
     # Determine APP_URL based on environment
     app_url = 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/' if db_schema and db_schema.lower() == 'staging' else 'https://ama.microsoft.com/'
@@ -328,7 +331,7 @@ def send_impact_tracker_summary_email(recipients, email_results, elapsed_time=No
             status_icon = "✅"
             status_text = "SUCCESS"
         elif successful_sends > 0:
-            status_icon = "⚠︝"
+            status_icon = "🟡"
             status_text = "PARTIAL SUCCESS"
         else:
             status_icon = "❌"
@@ -476,7 +479,7 @@ def send_health_check_email(recipients, health_results):
         if overall_status == "healthy":
             status_icon = "✅"
         elif overall_status == "slow":
-            status_icon = "⚠︝"
+            status_icon = "🟡"
         else:
             status_icon = "❌"
 

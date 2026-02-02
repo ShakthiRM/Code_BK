@@ -1,9 +1,5 @@
-
-import os
 from azure.storage.blob import (
     BlobServiceClient,
-    generate_blob_sas,
-    BlobSasPermissions
 )
 from datetime import datetime, timedelta, timezone
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
@@ -31,20 +27,11 @@ Dependencies:
     - Azure Storage Blob SDK for blob operations
 """
 
-token_provider = get_bearer_token_provider(  
-    DefaultAzureCredential(require_envvar=True),  
-    "https://cognitiveservices.azure.com/.default"  
-)  
-
-
 credential = DefaultAzureCredential(require_envvar=True)
 
 # Initialize Azure OpenAI Service client with Entra ID authentication
-token_provider = get_bearer_token_provider(  
-    DefaultAzureCredential(require_envvar=True),  
-    "https://cognitiveservices.azure.com/.default"  
-)  
-
+token_provider = get_bearer_token_provider(credential,  "https://cognitiveservices.azure.com/.default")
+token_provider_ml = get_bearer_token_provider(credential, "https://ml.azure.com/.default")
 
 def request_user_delegation_key(blob_service_client: BlobServiceClient):
     """
