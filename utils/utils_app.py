@@ -3,11 +3,33 @@ Application-level utilities for content processing and sanitization.
 """
 
 import logging
+import os
 import re
+from typing import List, Dict, Any
 
 from better_profanity import profanity
 
 logger = logging.getLogger(__name__)
+
+MIN_REPLY_LENGTH = int(os.getenv("MIN_REPLY_LENGTH", "10"))
+
+
+def has_valid_response(formatted_responses: List[Dict[str, Any]]) -> bool:
+    """
+    Check if any response in the list contains a valid LLM response.
+    
+    Args:
+        formatted_responses: List of response dictionaries containing 'reply_unformatted' key.
+    
+    Returns:
+        True if at least one response has valid content, False otherwise.
+    """
+    return any(
+        r.get('reply_unformatted') and 
+        r.get('reply_unformatted') not in [None, "None", "Empty Response"] and 
+        len(str(r.get('reply_unformatted', ''))) > MIN_REPLY_LENGTH
+        for r in formatted_responses
+    )
 
 # Initialize profanity filter
 profanity.load_censor_words()

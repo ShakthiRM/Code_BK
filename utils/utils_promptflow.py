@@ -6,6 +6,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
+from utils.utils_app import has_valid_response
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
         format_conversation,  
@@ -615,16 +616,7 @@ def promptflow_local(test_num:int, req):
 
         logging.info(f"Status : {output['status']}; Percentage : {output['status_percentage']}; Latency: {output['latency']}")
 
-        # Check if any response_text from LLM is None or invalid
-        # reply_unformatted contains the direct LLM response_text
-        has_valid_response = any(
-            r.get('reply_unformatted') and 
-            r.get('reply_unformatted') not in [None, "None", "Empty Response"] and 
-            len(str(r.get('reply_unformatted', ''))) > min_reply_length
-            for r in formatted_responses
-        )
-        
-        if not test_flag and has_valid_response:
+        if not test_flag and has_valid_response(formatted_responses):
             # Send email only if at least one raw LLM response_text is valid
             email_thread = threading.Thread(
                 target=send_email,
