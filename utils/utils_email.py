@@ -331,7 +331,7 @@ def send_impact_tracker_summary_email(recipients, email_results, elapsed_time=No
             status_icon = "✅"
             status_text = "SUCCESS"
         elif successful_sends > 0:
-            status_icon = "⚠︝"
+            status_icon = "🟡"
             status_text = "PARTIAL SUCCESS"
         else:
             status_icon = "❌"
@@ -479,7 +479,7 @@ def send_health_check_email(recipients, health_results):
         if overall_status == "healthy":
             status_icon = "✅"
         elif overall_status == "slow":
-            status_icon = "⚠︝"
+            status_icon = "🟡"
         else:
             status_icon = "❌"
 

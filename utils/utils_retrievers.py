@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 _TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'templates')
 _jinja_env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR))
 
+num_queries = (int(os.getenv("query_variants", "2")) + 1 )    # Number of alternative queries for Query Fusion
 
 class RetrieverType(str, Enum):
     """Enum for supported retriever types."""
@@ -53,7 +54,7 @@ RETRIEVER_CONFIGS = {
     },
     RetrieverType.QUERY_FUSION: {
         "topK_multiplier": 1,  # Can use different topK
-        "num_queries": 3,      # Number of alternative queries to generate (reduced from 4 for performance)
+        "num_queries": num_queries,      # Number of alternative queries to generate (reduced from 4 for performance)
         "rerank_top_n": 30,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
     },

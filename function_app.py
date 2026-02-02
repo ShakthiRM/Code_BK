@@ -21,6 +21,7 @@ from azure.storage.blob import (
     BlobSasPermissions
 )
 
+from utils.utils_app import has_valid_response
 from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, DefaultAzureCredential, BlobServiceClient
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
@@ -1318,6 +1319,11 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     logging.info('Python HTTP trigger function processed a request.')
 
     output, status_code = promptflow_local(test_num=None, req=req)
+    
+    # TODO: [USER REVIEW REQUIRED] Check if response is valid, return 500 if all responses are invalid
+    if status_code == 200 and not has_valid_response(output.get('responses', [])):
+        logging.warning(f"[INVALID RESPONSE] All LLM responses are invalid, returning 500")
+        status_code = int(os.getenv("error_status_code", "500"))
     
     filtered_output = dict(filter(lambda item: item[0] not in TESTING_KEYS, output.items()))
 

@@ -9,6 +9,7 @@ AI_HUB_ENDPOINT_URL = os.getenv("AML_ENDPOINT_URL", "https://ama-staging.westus2
 AI_HUB_DEPLOYMENT_NAME = os.getenv("AML_DEPLOYMENT_NAME", "ama-deploy-staging-latest")
 Timeout_Seconds = 300  # seconds
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
+error_status_code = int(os.getenv("error_status_code", "500"))  # Status code for error handling
 
 def call_azure_ml_endpoint(data):
     """
@@ -57,21 +58,21 @@ def call_azure_ml_endpoint(data):
         # Validate response_text - raise 500 error if None or invalid
         if response_text is None:
             error_msg = "LLM returned None response - Internal Server Error"
-            logging.error(f"[500 ERROR] {error_msg}")
-            logging.error(f"[500 ERROR] Full response_data: {response_data}")
-            raise Exception(f"500: {error_msg}")
+            logging.error(f"[{error_status_code} ERROR] {error_msg}")
+            logging.error(f"[{error_status_code} ERROR] Full response_data: {response_data}")
+            raise Exception(f"error_status_code: {error_msg}")
         
         if response_text == "None" or response_text == "Empty Response":
             error_msg = f"LLM returned invalid response: '{response_text}' - Internal Server Error"
-            logging.error(f"[500 ERROR] {error_msg}")
-            logging.error(f"[500 ERROR] Full response_data: {response_data}")
-            raise Exception(f"500: {error_msg}")
+            logging.error(f"[{error_status_code} ERROR] {error_msg}")
+            logging.error(f"[{error_status_code} ERROR] Full response_data: {response_data}")
+            raise Exception(f"error_status_code: {error_msg}")
         
         if len(str(response_text)) < min_reply_length:
             error_msg = f"LLM returned response too short ({len(str(response_text))} chars): '{response_text}' - Internal Server Error"
-            logging.error(f"[500 ERROR] {error_msg}")
-            logging.error(f"[500 ERROR] Full response_data: {response_data}")
-            raise Exception(f"500: {error_msg}")
+            logging.error(f"[{error_status_code} ERROR] {error_msg}")
+            logging.error(f"[{error_status_code} ERROR] Full response_data: {response_data}")
+            raise Exception(f"error_status_code: {error_msg}")
         
         return response_text, metrics
     
