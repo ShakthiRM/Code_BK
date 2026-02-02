@@ -1323,7 +1323,7 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     # TODO: [USER REVIEW REQUIRED] Check if response is valid, return 500 if all responses are invalid
     if status_code == 200 and not has_valid_response(output.get('responses', [])):
         logging.warning(f"[INVALID RESPONSE] All LLM responses are invalid, returning 500")
-        status_code = 204
+        status_code = int(os.getenv("error_status_code", "500"))
     
     filtered_output = dict(filter(lambda item: item[0] not in TESTING_KEYS, output.items()))
 
