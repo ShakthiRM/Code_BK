@@ -264,7 +264,7 @@ def send_impact_tracker_email(user_email, task_data=None,custom_db_schema=None):
         db_schema= custom_db_schema
 
     # Determine APP_URL based on environment
-    app_url = 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/' if db_schema and db_schema.lower() == 'staging' else 'https://ama.microsoft.com/'
+    app_url = 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/impact-tracker' if db_schema and db_schema.lower() == 'staging' else 'https://ama.microsoft.com/impact-tracker'
 
     # Prepare template context
     template_context = {
