@@ -36,7 +36,7 @@ from utils.utils_sharepoint import test_sharepoint_access, get_access_token_mana
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
 logger = logging.getLogger(__name__)
-logging.getLogger().setLevel(logging.ERROR)
+# logging.getLogger().setLevel(logging.ERROR)
 
 # ============================================================================
 # STARTUP INITIALIZATION: Verify SentenceTransformer Model is Available

@@ -5,7 +5,7 @@ SharePoint Graph API access using User-Assigned Managed Identity
 import os
 import logging
 import requests
-from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
+from azure.identity import ManagedIdentityCredential
 from pprint import pprint
 from typing import List, Dict, Optional
 
@@ -22,45 +22,43 @@ def get_access_token_managed_identity() -> str:
     """
     Acquire access token using Azure User-Assigned Managed Identity.
     
-    Uses the specific managed identity specified in MANAGED_IDENTITY_CLIENT_ID
-    environment variable. Falls back to system-assigned if not specified.
-    
     Returns:
         str: Access token for Graph API
         
     Raises:
-        Exception: If token acquisition fails
+        ValueError: If MANAGED_IDENTITY_CLIENT_ID is not set
+        RuntimeError: If token acquisition fails
     """
+    logger.info("Acquiring access token using User-Assigned Managed Identity")
+    
     try:
         # Get the managed identity client ID from environment
         client_id = MANAGED_IDENTITY_CLIENT_ID
         
-        try:
-            # Try managed identity first (works in Azure)
-            if client_id:
-                logger.info(f"Using user-assigned managed identity with client ID: {client_id}")
-                credential = ManagedIdentityCredential(client_id=client_id)
-            else:
-                logger.info("No MANAGED_IDENTITY_CLIENT_ID specified, using system-assigned managed identity")
-                credential = DefaultAzureCredential()
-            
-            # Get token for Microsoft Graph API
-            token = credential.get_token("https://graph.microsoft.com/.default")
-            logger.info("Access token acquired successfully using Managed Identity")
-            return token.token
-            
-        except Exception as e:
-            # If managed identity fails (e.g., running locally), fall back to DefaultAzureCredential
-            # This will use Azure CLI credentials if you've run `az login`
-            logger.warning(f"Managed identity failed: {str(e)}")
-            logger.info("Falling back to DefaultAzureCredential (requires 'az login')")
-            credential = DefaultAzureCredential()
-            token = credential.get_token("https://graph.microsoft.com/.default")
-            logger.info("Access token acquired successfully using Azure CLI")
-            return token.token
+        # Validate that we have the required configuration
+        if not client_id:
+            error_msg = "MANAGED_IDENTITY_CLIENT_ID environment variable must be set"
+            logger.error(f"[ERROR] {error_msg}")
+            raise ValueError(error_msg)
         
+        logger.info(f"Creating ManagedIdentityCredential with client ID: {client_id}")
+        credential = ManagedIdentityCredential(client_id=client_id)
+        logger.info("[SUCCESS] Credential object created")
+        
+        # Get token for Microsoft Graph API
+        logger.info("Requesting access token from Microsoft Graph API...")
+        token = credential.get_token("https://graph.microsoft.com/.default")
+        logger.info("[SUCCESS] Access token acquired successfully")
+        return token.token
+        
+    except ValueError as e:
+        logger.error(f"[ERROR] Configuration error: {str(e)}")
+        raise
     except Exception as e:
-        logger.error(f"Error acquiring token via managed identity: {str(e)}")
+        exception_type = type(e).__name__
+        logger.error(f"[ERROR] Failed to acquire access token")
+        logger.error(f"[ERROR] Exception type: {exception_type}")
+        logger.error(f"[ERROR] Exception message: {str(e)}", exc_info=True)
         raise RuntimeError(f"Failed to acquire access token: {str(e)}")
 
 
@@ -88,14 +86,15 @@ def get_site_root_info(token: str) -> Dict:
         Dict: Site root information
     """
     try:
-        url = f"{GRAPH_ENDPOINT}/sites/root/"
+        logger.info("Fetching site root information...")
+        url = f"{GRAPH_ENDPOINT}/sites/{SITE_ID}"
         response = requests.get(url, headers=get_auth_headers(token))
         response.raise_for_status()
-        logger.info("Successfully retrieved site root info")
+        logger.info("[SUCCESS] Retrieved site root info")
         return response.json()
         
     except Exception as e:
-        logger.error(f"Error retrieving site root info: {str(e)}")
+        logger.error(f"[ERROR] Error retrieving site root info: {str(e)}")
         raise
 
 
@@ -313,28 +312,34 @@ def download_file(drive_id: str, item_id: str, token: str) -> bytes:
 
 def test_sharepoint_access() -> Dict:
     """
-    Simple test function to verify SharePoint access via managed identity.
+    Test function to verify SharePoint access via managed identity.
     
     Returns:
         Dict: Test results with site info, drives, and root items
     """
+    logger.info("Starting SharePoint access test")
+    
     try:
         # Step 1: Get access token using managed identity
         logger.info("Step 1: Acquiring access token...")
         token = get_access_token_managed_identity()
+        logger.info("[SUCCESS] Access token acquired")
         
         # Step 2: Get site root info
         logger.info("Step 2: Getting site root info...")
         site_root = get_site_root_info(token)
+        logger.info("[SUCCESS] Site root info retrieved")
         
         # Step 3: Get site drive info
         logger.info("Step 3: Getting site drive info...")
         site_drive = get_site_drive_info(SITE_ID, token)
         drive_id = site_drive.get('id')
+        logger.info(f"[SUCCESS] Drive retrieved: {site_drive.get('name')} (ID: {drive_id})")
         
         # Step 4: List root folder items
         logger.info("Step 4: Listing root folder items...")
         root_items = list_root_children(SITE_ID, token, drive_id)
+        logger.info(f"[SUCCESS] Root folder contains {len(root_items)} items")
         
         # Prepare response
         result = {
@@ -363,15 +368,13 @@ def test_sharepoint_access() -> Dict:
             ]
         }
         
-        logger.info("SharePoint access test completed successfully")
+        logger.info("[SUCCESS] SharePoint access test completed successfully")
         return result
         
     except Exception as e:
-        logger.error(f"SharePoint access test failed: {str(e)}")
-        return {
-            "status": "error",
-            "error": str(e)
-        }
+        error_msg = f"SharePoint access test failed: {str(e)}"
+        logger.error(f"[ERROR] {error_msg}", exc_info=True)
+        raise RuntimeError(error_msg)
 
 
 def explore_folder_with_details(drive_id: str, item_id: str, token: str, folder_name: str = "root") -> Dict:
