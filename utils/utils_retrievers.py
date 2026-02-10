@@ -5,6 +5,7 @@ Supports multiple retriever types for RAG pipeline testing and production.
 
 import logging
 import os
+import re
 import threading
 from enum import Enum
 from typing import Optional, Dict, Any, Tuple
@@ -21,12 +22,15 @@ from llama_index.core.postprocessor import SentenceTransformerRerank ## pip inst
 from llama_index.core.llms import LLM
 from llama_index.core.tools import QueryEngineTool, ToolMetadata
 
+from utils.utils_app import sanitize_content_for_llm
+
 logger = logging.getLogger(__name__)
 
 # Initialize Jinja2 environment for template loading
 _TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'templates')
 _jinja_env = Environment(loader=FileSystemLoader(_TEMPLATE_DIR))
 
+num_queries = (int(os.getenv("query_variants", "2")) + 1 )    # Number of alternative queries for Query Fusion
 
 class RetrieverType(str, Enum):
     """Enum for supported retriever types."""
@@ -50,7 +54,7 @@ RETRIEVER_CONFIGS = {
     },
     RetrieverType.QUERY_FUSION: {
         "topK_multiplier": 1,  # Can use different topK
-        "num_queries": 3,      # Number of alternative queries to generate (reduced from 4 for performance)
+        "num_queries": num_queries,      # Number of alternative queries to generate (reduced from 4 for performance)
         "rerank_top_n": 30,    # Number of chunks after LLMRerank (before JTBD summarization)
         "description": "Query fusion combining multiple retrieval perspectives"
     },
@@ -304,6 +308,9 @@ def get_query_fusion_retriever(
                 node.node.get_content() if hasattr(node.node, 'get_content') else str(node.node)
                 for node in nodes
             ])
+            
+            # Sanitize before passing to LLM to reduce content filter triggers
+            all_chunks_text = sanitize_content_for_llm(all_chunks_text)
             
             # query_bundle is ALWAYS provided by RetrieverQueryEngine during retrieval
             # Fallback message only for edge cases (direct postprocessor calls)

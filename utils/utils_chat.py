@@ -71,7 +71,7 @@ AzOAIConn_dms = json.loads(os.getenv("AOAI_Conn_dms", "{}"))
 GAI_Responses = os.getenv("GAI_Responses", "GAI_Responses")
 PersonaListGet = os.getenv("PersonaListGet", "PersonaListGet")
 DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
-DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "1"))
+DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "3"))
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 RAG_TYPE = os.getenv("RAG_TYPE", "azure_function")
 
@@ -924,10 +924,11 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
     template_map = {
         0: 'qa_prompt_v0.jinja',
         1: 'qa_prompt_v1.jinja',
-        2: 'qa_prompt_v2.jinja'
+        2: 'qa_prompt_v2.jinja',
+        3: 'qa_prompt_v3.jinja'
     }
 
-    template_name = template_map.get(prompt_version, 'qa_prompt_v1.jinja')
+    template_name = template_map.get(prompt_version, 'qa_prompt_v3.jinja')
     template = jinja_env.get_template(template_name)
 
     qa_prompt_tmpl = template.render(
@@ -998,7 +999,7 @@ def _collect_llm_metrics(
     response: str,
     actual_prompt_tokens: int = 0,
     actual_completion_tokens: int = 0,
-    retry_count: int = 0,
+    attempt_number: int = 1,
     success: bool = True,
     error_details: str = ""
 ) -> Dict[str, Any]:
@@ -1008,6 +1009,7 @@ def _collect_llm_metrics(
     Args:
         actual_prompt_tokens: ACTUAL prompt tokens from LLM API (includes system prompt + RAG context + user query)
         actual_completion_tokens: ACTUAL completion tokens from LLM API
+        attempt_number: 1-indexed attempt number (1 = initial, 2 = first retry, etc.)
 
     Returns:
         Dictionary with comprehensive metrics including ACTUAL token usage
@@ -1026,7 +1028,8 @@ def _collect_llm_metrics(
         "response_embedding_model_used": f"{embed_deployment_name} - {embed_endpoint}",
         "response_input_tokens": input_tokens,
         "response_output_tokens": output_tokens,
-        "retry_count": retry_count,
+        "attempt_number": attempt_number,
+        "is_retry": attempt_number > 1,
         "success": success,
         "error_details": error_details,
         "timestamp": datetime.utcnow().isoformat()
@@ -1245,6 +1248,7 @@ async def _execute_query_with_retry(
                     response=response_text,
                     actual_prompt_tokens=actual_prompt_tokens,
                     actual_completion_tokens=actual_completion_tokens,
+                    attempt_number=len(metrics) + 1,
                     success=True
                 )
 
@@ -1274,6 +1278,7 @@ async def _execute_query_with_retry(
                     embed_deployment_name=deployment_name_embed,
                     query=params.query,
                     response="",
+                    attempt_number=len(metrics) + 1,
                     success=False,
                     error_details=error_details
                 ))
@@ -1345,7 +1350,8 @@ async def _run_parallel_queries(
                 "response_embedding_model_used": "unknown",
                 "response_input_tokens": 0,
                 "response_output_tokens": 0,
-                "retry_count": 2,  # Max retries reached
+                "attempt_number": 3,
+                "is_retry": True,
                 "success": False,
                 "error_details": error_msg,
                 "timestamp": datetime.utcnow().isoformat()

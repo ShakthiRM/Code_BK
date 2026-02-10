@@ -821,17 +821,23 @@ def _build_new_response_output(
     followup_questions: list,
     row_key: str,
     chat_session_id: str,
-    similarities_differences: str = ""
+    similarities_differences: str = "",
+    is_followup: bool = False
 ) -> dict:
     """
     Build the response output for frontend.
     Adds Responsible AI disclaimer to responses for frontend display only.
+    Skips disclaimer for follow_up task responses.
     """
-    # Add disclaimer to responses for frontend display only
-    frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
-    
-    # Add disclaimer to similarities/differences for frontend display only
-    frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+    # Skip disclaimer for follow-up tasks
+    if is_followup:
+        frontend_responses = responses
+        frontend_similarities_differences = similarities_differences
+    else:
+        # Add disclaimer to responses for frontend display only
+        frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+        # Add disclaimer to similarities/differences for frontend display only
+        frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
    
     output = {
         "row_key": row_key,
