@@ -2,6 +2,7 @@ import requests
 import json
 import logging
 from utils.utils_creds import token_provider_ml
+from utils.utils_app import validate_llm_response, EmptyResponseError
 import os
 
 # enter details of your Azure Machine Learning workspace
@@ -55,24 +56,8 @@ def call_azure_ml_endpoint(data):
         response_text = response_data.get('response_text')
         metrics = response_data.get('metrics', data.get('metrics', []))
         
-        # Validate response_text - raise 500 error if None or invalid
-        if response_text is None:
-            error_msg = "LLM returned None response - Internal Server Error"
-            logging.error(f"[{error_status_code} ERROR] {error_msg}")
-            logging.error(f"[{error_status_code} ERROR] Full response_data: {response_data}")
-            raise Exception(f"error_status_code: {error_msg}")
-        
-        if response_text == "None" or response_text == "Empty Response":
-            error_msg = f"LLM returned invalid response: '{response_text}' - Internal Server Error"
-            logging.error(f"[{error_status_code} ERROR] {error_msg}")
-            logging.error(f"[{error_status_code} ERROR] Full response_data: {response_data}")
-            raise Exception(f"error_status_code: {error_msg}")
-        
-        if len(str(response_text)) < min_reply_length:
-            error_msg = f"LLM returned response too short ({len(str(response_text))} chars): '{response_text}' - Internal Server Error"
-            logging.error(f"[{error_status_code} ERROR] {error_msg}")
-            logging.error(f"[{error_status_code} ERROR] Full response_data: {response_data}")
-            raise Exception(f"error_status_code: {error_msg}")
+        # Validate response_text - raises EmptyResponseError if None/empty/too short
+        validate_llm_response(response_text, context="Azure ML Endpoint")
         
         return response_text, metrics
     

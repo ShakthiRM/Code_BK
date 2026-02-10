@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from utils.utils_app import has_valid_response
+from utils.utils_app import has_valid_response, validate_llm_response, EmptyResponseError
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
         format_conversation,  
@@ -357,6 +357,9 @@ def promptflow_local(test_num:int, req):
                     )
                 )
                 comprehensive_llm_logs["unified_metrics"] = unified_metrics
+
+                # Validate unified response - raises EmptyResponseError if None/empty
+                validate_llm_response(unified_response, context="Unified message (promptflow)")
 
                 # Format the unified response
                 formatted_unified = replace_format_reply(format_reply(unified_response))

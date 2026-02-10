@@ -20,6 +20,7 @@ from llama_index.core.prompts import PromptTemplate
 from llama_index.core.callbacks import CallbackManager, TokenCountingHandler
 from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log, RetryCallState
 
+from utils.utils_app import MIN_REPLY_LENGTH, validate_llm_response, EmptyResponseError
 from utils.utils_blob import download_blob, blob_service_client
 from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
@@ -1234,6 +1235,12 @@ async def _execute_query_with_retry(
                 response = query_engine.query(params.query)
                 response_text = str(response.response)
 
+                # Validate response - raises EmptyResponseError if None/empty
+                response_text = validate_llm_response(
+                    response_text, 
+                    context=f"RAG query engine (iteration {iteration})"
+                )
+
                 # Get ACTUAL token usage from LLM API (includes system prompt + RAG + query)
                 actual_prompt_tokens = token_counter.prompt_llm_token_count
                 actual_completion_tokens = token_counter.completion_llm_token_count
@@ -1392,6 +1399,9 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
         # Make LLM call to refine the response
         response = llm.complete(refinement_prompt)
         refined_text = str(response.text).strip()
+
+        # Validate refined response - raises EmptyResponseError if None/empty
+        validate_llm_response(refined_text, context="Brand guidelines refinement")
 
         # Calculate metrics
         end_time = time.time()
@@ -1794,6 +1804,9 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
         # Make direct LLM call
         response = llm.complete(followup_prompt)
         followup_response_str = str(response.text).strip()
+
+        # Validate follow-up response - raises EmptyResponseError if None/empty
+        validate_llm_response(followup_response_str, context="Follow-up question generation")
         
         # Calculate metrics
         end_time = time.time()
@@ -2418,6 +2431,9 @@ async def generate_unified_message(
         # Make LLM call
         response = llm.complete(unified_prompt)
         unified_text = str(response.text).strip()
+        
+        # Validate unified message response - raises EmptyResponseError if None/empty
+        validate_llm_response(unified_text, context="Unified message generation")
         
         # Apply brand guidelines if needed
         if need_brand_guidelines == 1:
