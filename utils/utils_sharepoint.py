@@ -5,7 +5,7 @@ SharePoint Graph API access using User-Assigned Managed Identity
 import os
 import logging
 import requests
-from azure.identity import ManagedIdentityCredential
+from azure.identity import ManagedIdentityCredential, DefaultAzureCredential
 from pprint import pprint
 from typing import List, Dict, Optional
 
@@ -42,7 +42,7 @@ def get_access_token_managed_identity() -> str:
             raise ValueError(error_msg)
         
         logger.info(f"Creating ManagedIdentityCredential with client ID: {client_id}")
-        credential = ManagedIdentityCredential(client_id=client_id)
+        credential = DefaultAzureCredential(managed_identity_client_id=client_id)
         logger.info("[SUCCESS] Credential object created")
         
         # Get token for Microsoft Graph API
@@ -73,29 +73,6 @@ def get_auth_headers(token: str) -> Dict[str, str]:
         Dict: Headers with Bearer token
     """
     return {"Authorization": f"Bearer {token}"}
-
-
-def get_site_root_info(token: str) -> Dict:
-    """
-    Get information about the root site.
-    
-    Args:
-        token: Access token
-        
-    Returns:
-        Dict: Site root information
-    """
-    try:
-        logger.info("Fetching site root information...")
-        url = f"{GRAPH_ENDPOINT}/sites/{SITE_ID}"
-        response = requests.get(url, headers=get_auth_headers(token))
-        response.raise_for_status()
-        logger.info("[SUCCESS] Retrieved site root info")
-        return response.json()
-        
-    except Exception as e:
-        logger.error(f"[ERROR] Error retrieving site root info: {str(e)}")
-        raise
 
 
 def get_site_drive_info(site_id: str, token: str) -> Dict:
@@ -315,7 +292,7 @@ def test_sharepoint_access() -> Dict:
     Test function to verify SharePoint access via managed identity.
     
     Returns:
-        Dict: Test results with site info, drives, and root items
+        Dict: Test results with site drive info and root items
     """
     logger.info("Starting SharePoint access test")
     
@@ -325,30 +302,21 @@ def test_sharepoint_access() -> Dict:
         token = get_access_token_managed_identity()
         logger.info("[SUCCESS] Access token acquired")
         
-        # Step 2: Get site root info
-        logger.info("Step 2: Getting site root info...")
-        site_root = get_site_root_info(token)
-        logger.info("[SUCCESS] Site root info retrieved")
-        
-        # Step 3: Get site drive info
-        logger.info("Step 3: Getting site drive info...")
+        # Step 2: Get site drive info
+        logger.info(f"Step 2: Getting site drive info for {SITE_ID}...")
         site_drive = get_site_drive_info(SITE_ID, token)
         drive_id = site_drive.get('id')
         logger.info(f"[SUCCESS] Drive retrieved: {site_drive.get('name')} (ID: {drive_id})")
         
-        # Step 4: List root folder items
-        logger.info("Step 4: Listing root folder items...")
+        # Step 3: List root folder items
+        logger.info("Step 3: Listing root folder items...")
         root_items = list_root_children(SITE_ID, token, drive_id)
         logger.info(f"[SUCCESS] Root folder contains {len(root_items)} items")
         
         # Prepare response
         result = {
             "status": "success",
-            "site_root": {
-                "id": site_root.get('id'),
-                "name": site_root.get('displayName'),
-                "webUrl": site_root.get('webUrl')
-            },
+            "site_id": SITE_ID,
             "drive": {
                 "id": drive_id,
                 "name": site_drive.get('name'),
