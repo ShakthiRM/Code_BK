@@ -60,7 +60,28 @@ def get_access_token_managed_identity() -> str:
         logger.error(f"[ERROR] Exception type: {exception_type}")
         logger.error(f"[ERROR] Exception message: {str(e)}", exc_info=True)
         raise RuntimeError(f"Failed to acquire access token: {str(e)}")
-
+    
+def get_site_root_info(token: str) -> Dict:
+    """
+    Get information about the root site.
+    
+    Args:
+        token: Access token
+        
+    Returns:
+        Dict: Site root information
+    """
+    try:
+        logger.info("Fetching site root information...")
+        url = f"{GRAPH_ENDPOINT}/sites/{SITE_ID}"
+        response = requests.get(url, headers=get_auth_headers(token))
+        response.raise_for_status()
+        logger.info("[SUCCESS] Retrieved site root info")
+        return response.json()
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Error retrieving site root info: {str(e)}")
+        raise
 
 def get_auth_headers(token: str) -> Dict[str, str]:
     """
