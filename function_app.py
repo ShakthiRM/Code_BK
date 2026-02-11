@@ -31,7 +31,7 @@ from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
-from utils.utils_sharepoint import test_sharepoint_access, get_access_token_managed_identity, get_site_root_info, get_site_drive_info, list_root_children, explore_folder_with_details, extract_text_from_document, get_folder_by_path
+from utils.utils_sharepoint import test_sharepoint_access, get_access_token_managed_identity, get_access_token_via_workload_identity_federation, get_site_root_info, get_site_drive_info, list_root_children, explore_folder_with_details, extract_text_from_document, get_folder_by_path, SPN_CLIENT_ID, TENANT_ID
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
@@ -216,7 +216,11 @@ def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
             folder_path = req.params.get('folder_path', '')
             custom_drive_id = req.params.get('drive_id')
         
-        token = get_access_token_managed_identity()
+        # Try Workload Identity Federation first if SPN is configured
+        if SPN_CLIENT_ID and TENANT_ID:
+            token = get_access_token_via_workload_identity_federation()
+        else:
+            token = get_access_token_managed_identity()
         
         if custom_drive_id:
             drive_id = custom_drive_id
@@ -286,7 +290,11 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=400
             )
         
-        token = get_access_token_managed_identity()
+        # Try Workload Identity Federation first if SPN is configured
+        if SPN_CLIENT_ID and TENANT_ID:
+            token = get_access_token_via_workload_identity_federation()
+        else:
+            token = get_access_token_managed_identity()
         
         if custom_drive_id:
             drive_id = custom_drive_id
