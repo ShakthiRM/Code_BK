@@ -5,7 +5,7 @@ SharePoint Graph API access using User-Assigned Managed Identity
 import os
 import logging
 import requests
-from azure.identity import ManagedIdentityCredential, DefaultAzureCredential
+from azure.identity import ManagedIdentityCredential, ClientAssertionCredential
 from pprint import pprint
 from typing import List, Dict, Optional
 
@@ -15,12 +15,119 @@ logger = logging.getLogger(__name__)
 TENANT_ID = os.getenv('TENANT_ID')
 SITE_ID = os.getenv('SITE_ID')
 MANAGED_IDENTITY_CLIENT_ID = os.getenv('MANAGED_IDENTITY_CLIENT_ID')
+
+# Workload Identity Federation configuration
+SPN_CLIENT_ID = os.getenv('SPN_CLIENT_ID')
+
 GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
+
+
+def get_assertion() -> str:
+    """
+    Get a token from UAMI to use as assertion for the SPN.
+    
+    This token is used in Workload Identity Federation to authenticate
+    as the SPN using the UAMI's federated credential.
+    
+    Returns:
+        str: OIDC token from UAMI with api://AzureADTokenExchange audience
+        
+    Raises:
+        RuntimeError: If token acquisition fails
+    """
+    try:
+        logger.info("Acquiring UAMI assertion token for SPN authentication")
+        
+        if not MANAGED_IDENTITY_CLIENT_ID:
+            raise ValueError("MANAGED_IDENTITY_CLIENT_ID environment variable must be set")
+        
+        # Create credential for UAMI
+        credential = ManagedIdentityCredential(client_id=MANAGED_IDENTITY_CLIENT_ID)
+        
+        # The audience must match what's configured in the federated credential
+        # on the SPN's app registration
+        token = credential.get_token("api://AzureADTokenExchange")
+        
+        logger.info("[SUCCESS] UAMI assertion token acquired")
+        return token.token
+        
+    except ValueError as e:
+        logger.error(f"[ERROR] Configuration error: {str(e)}")
+        raise
+    except Exception as e:
+        exception_type = type(e).__name__
+        logger.error(f"[ERROR] Failed to acquire UAMI assertion token")
+        logger.error(f"[ERROR] Exception type: {exception_type}")
+        logger.error(f"[ERROR] Exception message: {str(e)}", exc_info=True)
+        raise RuntimeError(f"Failed to acquire UAMI assertion token: {str(e)}")
+
+
+def get_access_token_via_workload_identity_federation() -> str:
+    """
+    Acquire access token using Workload Identity Federation with UAMI and SPN.
+    
+    This implements the pattern where:
+    1. UAMI provides an assertion token (get_assertion)
+    2. SPN exchanges this assertion for a Graph API token
+    3. Eliminates the need for storing client secrets
+    
+    Returns:
+        str: Access token for Graph API (with SPN permissions)
+        
+    Raises:
+        ValueError: If required environment variables are not set
+        RuntimeError: If token acquisition fails
+    """
+    logger.info("Acquiring access token using Workload Identity Federation")
+    
+    try:
+        # Validate required configuration
+        if not SPN_CLIENT_ID:
+            raise ValueError("SPN_CLIENT_ID environment variable must be set")
+        if not TENANT_ID:
+            raise ValueError("TENANT_ID environment variable must be set")
+        if not MANAGED_IDENTITY_CLIENT_ID:
+            raise ValueError("MANAGED_IDENTITY_CLIENT_ID environment variable must be set")
+        
+        logger.info(f"Using SPN: {SPN_CLIENT_ID} in tenant: {TENANT_ID}")
+        
+        # Step 1: Get assertion from UAMI
+        logger.info("Step 1: Getting UAMI assertion...")
+        assertion = get_assertion()
+        
+        # Step 2: Exchange assertion for SPN token
+        logger.info("Step 2: Exchanging assertion for SPN token...")
+        credential = ClientAssertionCredential(
+            tenant_id=TENANT_ID,
+            client_id=SPN_CLIENT_ID,
+            func=lambda: assertion  # Provide the assertion
+        )
+        
+        # Step 3: Get Graph token AS THE SPN
+        logger.info("Step 3: Requesting Graph API token...")
+        token = credential.get_token("https://graph.microsoft.com/.default")
+        
+        logger.info("[SUCCESS] Access token acquired successfully via Workload Identity Federation")
+        return token.token
+        
+    except ValueError as e:
+        logger.error(f"[ERROR] Configuration error: {str(e)}")
+        raise
+    except Exception as e:
+        exception_type = type(e).__name__
+        logger.error(f"[ERROR] Failed to acquire access token via Workload Identity Federation")
+        logger.error(f"[ERROR] Exception type: {exception_type}")
+        logger.error(f"[ERROR] Exception message: {str(e)}", exc_info=True)
+        raise RuntimeError(f"Failed to acquire access token: {str(e)}")
 
 
 def get_access_token_managed_identity() -> str:
     """
-    Acquire access token using Azure User-Assigned Managed Identity.
+    Acquire access token using Azure User-Assigned Managed Identity (legacy fallback).
+    
+    This is a fallback method that uses direct UAMI authentication.
+    Prefer get_access_token_via_workload_identity_federation for better security
+    when using an SPN with federated credentials.
     
     Returns:
         str: Access token for Graph API
@@ -29,7 +136,7 @@ def get_access_token_managed_identity() -> str:
         ValueError: If MANAGED_IDENTITY_CLIENT_ID is not set
         RuntimeError: If token acquisition fails
     """
-    logger.info("Acquiring access token using User-Assigned Managed Identity")
+    logger.info("Acquiring access token using User-Assigned Managed Identity (direct)")
     
     try:
         # Get the managed identity client ID from environment
@@ -42,7 +149,7 @@ def get_access_token_managed_identity() -> str:
             raise ValueError(error_msg)
         
         logger.info(f"Creating ManagedIdentityCredential with client ID: {client_id}")
-        credential = DefaultAzureCredential(managed_identity_client_id=client_id)
+        credential = ManagedIdentityCredential(client_id=client_id)
         logger.info("[SUCCESS] Credential object created")
         
         # Get token for Microsoft Graph API
@@ -60,6 +167,7 @@ def get_access_token_managed_identity() -> str:
         logger.error(f"[ERROR] Exception type: {exception_type}")
         logger.error(f"[ERROR] Exception message: {str(e)}", exc_info=True)
         raise RuntimeError(f"Failed to acquire access token: {str(e)}")
+    
     
 def get_site_root_info(token: str) -> Dict:
     """
@@ -312,15 +420,25 @@ def test_sharepoint_access() -> Dict:
     """
     Test function to verify SharePoint access via managed identity.
     
+    Attempts Workload Identity Federation first, falls back to direct UAMI if needed.
+    
     Returns:
         Dict: Test results with site drive info and root items
     """
     logger.info("Starting SharePoint access test")
     
     try:
-        # Step 1: Get access token using managed identity
+        # Step 1: Get access token using appropriate method
         logger.info("Step 1: Acquiring access token...")
-        token = get_access_token_managed_identity()
+        
+        # Try Workload Identity Federation first if SPN is configured
+        if SPN_CLIENT_ID and TENANT_ID:
+            logger.info("Using Workload Identity Federation approach")
+            token = get_access_token_via_workload_identity_federation()
+        else:
+            logger.info("Using direct UAMI approach")
+            token = get_access_token_managed_identity()
+        
         logger.info("[SUCCESS] Access token acquired")
         
         # Step 2: Get site drive info
