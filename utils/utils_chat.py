@@ -2049,6 +2049,16 @@ async def run_multi_audience_queries(
             }
         except Exception as e:
             logging.error(f"Error querying audience {audience.get('audience_selected')}: {e}")
+             # Sanitize error details for metrics while still logging full traceback
+            exc_type = type(e)
+            module = exc_type.__module__
+            qualname = exc_type.__qualname__
+            if module == "builtins":
+                error_details = f"Error querying audience: {qualname}: {e}"
+            else:
+                error_details = f"Error querying audience: {module}.{qualname}: {e}"
+            logging.exception(error_details, exc_info=True)
+
             return {
                 "success": "failure",
                 "error": str(e),

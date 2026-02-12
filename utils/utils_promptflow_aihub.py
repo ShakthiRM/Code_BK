@@ -55,7 +55,7 @@ def call_azure_ml_endpoint(data):
         # Adjust these keys based on your actual endpoint response structure
         response_text = response_data.get('response_text')
         metrics = response_data.get('metrics', data.get('metrics', []))
-        
+        logging.info(metrics)
         # Validate response_text - raises EmptyResponseError if None/empty/too short
         validate_llm_response(response_text, context="Azure ML Endpoint")
         
