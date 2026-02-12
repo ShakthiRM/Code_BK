@@ -31,7 +31,7 @@ from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
-from utils.utils_sharepoint import test_sharepoint_access, get_access_token_managed_identity, get_access_token_via_workload_identity_federation, get_site_root_info, get_site_drive_info, list_root_children, explore_folder_with_details, extract_text_from_document, get_folder_by_path, SPN_CLIENT_ID, TENANT_ID
+from utils.utils_sharepoint import test_sharepoint_access, get_access_token_managed_identity, get_access_token_via_workload_identity_federation, get_site_root_info, get_site_drive_info, list_root_children, explore_folder_with_details, extract_text_from_document, get_folder_by_path, upload_file, SPN_CLIENT_ID, TENANT_ID, SITE_ID
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
@@ -189,6 +189,167 @@ def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             
     except Exception as e:
         logging.error(f"Unexpected error in SharePoint access test: {str(e)}")
+        return func.HttpResponse(
+            body=json.dumps({
+                "status": "error",
+                "error": str(e)
+            }, indent=2),
+            mimetype="application/json",
+            status_code=500
+        )
+
+
+@app.function_name(name="UploadTextToSharePoint")
+@app.route(route="upload_text_to_sharepoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Upload text content as a txt file to SharePoint.
+    
+    This endpoint converts provided text content into a text file and uploads it
+    to a specified SharePoint folder.
+    
+    Request:
+        Method: POST
+        URL: /api/upload_text_to_sharepoint
+        Headers: Content-Type: application/json
+        
+        Body:
+        {
+            "text": "Hi, I'm moses testing the functionalities in the sharepointsite",
+            "folder_path": "/Documents/TestUploads",
+            "file_name": "test_file.txt"  // Optional, defaults to timestamp-based name
+        }
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "message": "File uploaded successfully",
+            "file_name": "<uploaded_file_name>",
+            "file_id": "<sharepoint_file_id>",
+            "size": <file_size_bytes>,
+            "webUrl": "<sharepoint_url>",
+            "created": "<creation_timestamp>",
+            "modified": "<modification_timestamp>"
+        }
+        
+        Error (HTTP 400):
+        {
+            "status": "error",
+            "message": "Missing required field: text"
+        }
+        
+        Error (HTTP 500):
+        {
+            "status": "error",
+            "error": "<error_message>"
+        }
+    """
+    try:
+        logging.info("Text upload to SharePoint initiated")
+        
+        # Parse request body
+        try:
+            req_body = req.get_json()
+        except ValueError:
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "message": "Invalid JSON in request body"
+                }, indent=2),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        # Extract parameters
+        text_content = req_body.get('text', '').strip()
+        folder_path = req_body.get('folder_path', 'root').strip()
+        file_name = req_body.get('file_name', '').strip()
+        
+        # Validate required parameters
+        if not text_content:
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "message": "Missing required field: text"
+                }, indent=2),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        if not folder_path or folder_path == '':
+            folder_path = 'root'
+        
+        # Generate file name if not provided
+        if not file_name:
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            file_name = f"upload_{timestamp}.txt"
+        
+        # Ensure file has .txt extension
+        if not file_name.endswith('.txt'):
+            file_name = file_name + '.txt'
+        
+        logging.info(f"Upload parameters: folder_path={folder_path}, file_name={file_name}, text_length={len(text_content)}")
+        
+        # Get access token
+        if SPN_CLIENT_ID and TENANT_ID:
+            token = get_access_token_via_workload_identity_federation()
+        else:
+            token = get_access_token_managed_identity()
+        
+        logging.info("Access token acquired successfully")
+        
+        # Get drive information
+        site_drive = get_site_drive_info(SITE_ID, token)
+        drive_id = site_drive.get('id')
+        logging.info(f"Drive ID retrieved: {drive_id}")
+        
+        # Convert text to bytes
+        file_content = text_content.encode('utf-8')
+        logging.info(f"Text converted to bytes: {len(file_content)} bytes")
+        
+        # Upload file to SharePoint
+        upload_result = upload_file(
+            drive_id=drive_id,
+            folder_path=folder_path,
+            file_name=file_name,
+            file_content=file_content,
+            token=token,
+            overwrite=True
+        )
+        
+        if upload_result.get("status") == "success":
+            logging.info(f"File uploaded successfully: {file_name}")
+            response_body = {
+                "status": "success",
+                "message": "File uploaded successfully",
+                "file_name": upload_result.get('file_name'),
+                "file_id": upload_result.get('file_id'),
+                "size": upload_result.get('size'),
+                "webUrl": upload_result.get('webUrl'),
+                "created": upload_result.get('created'),
+                "modified": upload_result.get('modified'),
+                "folder_path": folder_path
+            }
+            return func.HttpResponse(
+                body=json.dumps(response_body, indent=2),
+                mimetype="application/json",
+                status_code=200
+            )
+        else:
+            logging.error(f"File upload failed: {upload_result.get('error')}")
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "error": upload_result.get('error'),
+                    "file_name": file_name
+                }, indent=2),
+                mimetype="application/json",
+                status_code=500
+            )
+    
+    except Exception as e:
+        logging.error(f"Unexpected error in upload_text_to_sharepoint: {str(e)}", exc_info=True)
         return func.HttpResponse(
             body=json.dumps({
                 "status": "error",

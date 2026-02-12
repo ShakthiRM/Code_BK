@@ -698,3 +698,124 @@ def get_folder_by_path(drive_id: str, folder_path: str, token: str) -> Dict:
             "error": str(e),
             "path": folder_path
         }
+
+
+def upload_file(drive_id: str, folder_path: str, file_name: str, file_content: bytes, token: str, overwrite: bool = True) -> Dict:
+    """
+    Upload a file to SharePoint.
+    
+    Args:
+        drive_id: Drive ID
+        folder_path: Path to folder (e.g., "/Documents/Reports" or "root" for root folder)
+        file_name: Name of the file to create/upload
+        file_content: File content as bytes
+        token: Access token
+        overwrite: Whether to overwrite if file exists (default: True)
+        
+    Returns:
+        Dict: Upload result with file metadata
+    """
+    try:
+        # Clean folder path
+        folder_path = folder_path.strip('/')
+        
+        # Construct upload URL with folder path
+        if folder_path == "root" or not folder_path:
+            # Upload to root
+            url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{file_name}:/content"
+        else:
+            # Upload to specific folder
+            url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{folder_path}/{file_name}:/content"
+        
+        # Prepare headers
+        headers = get_auth_headers(token)
+        
+        # Add conflict resolution header
+        if not overwrite:
+            headers["@microsoft.graph.conflictBehavior"] = "fail"
+        else:
+            headers["@microsoft.graph.conflictBehavior"] = "replace"
+        
+        logger.info(f"Uploading file: {file_name} to folder: {folder_path} ({len(file_content)} bytes)")
+        
+        # Upload file
+        response = requests.put(url, data=file_content, headers=headers)
+        response.raise_for_status()
+        
+        file_metadata = response.json()
+        
+        result = {
+            "status": "success",
+            "file_name": file_metadata.get('name'),
+            "file_id": file_metadata.get('id'),
+            "size": file_metadata.get('size'),
+            "webUrl": file_metadata.get('webUrl'),
+            "created": file_metadata.get('createdDateTime'),
+            "modified": file_metadata.get('lastModifiedDateTime')
+        }
+        
+        logger.info(f"[SUCCESS] File uploaded: {file_name} (ID: {file_metadata.get('id')})")
+        return result
+        
+    except Exception as e:
+        exc_type = type(e)
+        module = exc_type.__module__
+        qualname = exc_type.__qualname__
+        if module == "builtins":
+            error_details = f"BUILTIN_ERROR : {qualname}: {e}"
+        else:
+            error_details = f"EXTERNAL_ERROR : {module}.{qualname}: {e}"
+        
+        logger.error(f"Error uploading file: {error_details}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+            "file_name": file_name
+        }
+
+
+def upload_file_from_path(drive_id: str, folder_path: str, local_file_path: str, token: str, remote_file_name: str = None, overwrite: bool = True) -> Dict:
+    """
+    Upload a file to SharePoint from a local file path.
+    
+    Args:
+        drive_id: Drive ID
+        folder_path: Path to folder in SharePoint
+        local_file_path: Path to local file to upload
+        token: Access token
+        remote_file_name: Name for the file in SharePoint (defaults to local file name)
+        overwrite: Whether to overwrite if file exists (default: True)
+        
+    Returns:
+        Dict: Upload result with file metadata
+    """
+    try:
+        import os
+        
+        # Get file name if not provided
+        if remote_file_name is None:
+            remote_file_name = os.path.basename(local_file_path)
+        
+        # Read file content
+        with open(local_file_path, 'rb') as f:
+            file_content = f.read()
+        
+        logger.info(f"Reading local file: {local_file_path} ({len(file_content)} bytes)")
+        
+        # Upload using upload_file function
+        return upload_file(drive_id, folder_path, remote_file_name, file_content, token, overwrite)
+        
+    except FileNotFoundError as e:
+        logger.error(f"Local file not found: {local_file_path}")
+        return {
+            "status": "error",
+            "error": f"File not found: {local_file_path}",
+            "local_file_path": local_file_path
+        }
+    except Exception as e:
+        logger.error(f"Error uploading file from path: {str(e)}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+            "local_file_path": local_file_path
+        }
