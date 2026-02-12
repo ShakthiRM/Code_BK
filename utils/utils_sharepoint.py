@@ -716,27 +716,60 @@ def upload_file(drive_id: str, folder_path: str, file_name: str, file_content: b
         Dict: Upload result with file metadata
     """
     try:
+        from urllib.parse import quote
+        
         # Clean folder path
         folder_path = folder_path.strip('/')
+        
+        # URL encode file name to handle special characters
+        encoded_file_name = quote(file_name, safe='')
+        
+        # Determine Content-Type dynamically based on file extension
+        def get_content_type(filename: str) -> str:
+            """Get appropriate Content-Type based on file extension"""
+            ext = filename.lower().split('.')[-1] if '.' in filename else ''
+            
+            content_types = {
+                'txt': 'text/plain',
+                'json': 'application/json',
+                'csv': 'text/csv',
+                'xml': 'application/xml',
+                'pdf': 'application/pdf',
+                'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                'jpg': 'image/jpeg',
+                'jpeg': 'image/jpeg',
+                'png': 'image/png',
+                'gif': 'image/gif',
+                'html': 'text/html',
+                'md': 'text/markdown',
+                'zip': 'application/zip'
+            }
+            return content_types.get(ext, 'application/octet-stream')
         
         # Construct upload URL with folder path
         if folder_path == "root" or not folder_path:
             # Upload to root
-            url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{file_name}:/content"
+            base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_file_name}:/content"
         else:
+            # URL encode folder path as well
+            encoded_folder_path = '/'.join([quote(part, safe='') for part in folder_path.split('/')])
             # Upload to specific folder
-            url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{folder_path}/{file_name}:/content"
+            base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_folder_path}/{encoded_file_name}:/content"
         
-        # Prepare headers
+        # Add conflict behavior as URL parameter (cleaner approach)
+        conflict_param = "replace" if overwrite else "fail"
+        url = f"{base_url}?@microsoft.graph.conflictBehavior={conflict_param}"
+        
+        # Prepare headers with dynamic Content-Type
         headers = get_auth_headers(token)
-        
-        # Add conflict resolution header
-        if not overwrite:
-            headers["@microsoft.graph.conflictBehavior"] = "fail"
-        else:
-            headers["@microsoft.graph.conflictBehavior"] = "replace"
+        content_type = get_content_type(file_name)
+        headers["Content-Type"] = content_type
         
         logger.info(f"Uploading file: {file_name} to folder: {folder_path} ({len(file_content)} bytes)")
+        logger.info(f"Content-Type: {content_type}")
+        logger.info(f"Upload URL: {url}")
         
         # Upload file
         response = requests.put(url, data=file_content, headers=headers)
