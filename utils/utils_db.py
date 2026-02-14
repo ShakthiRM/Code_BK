@@ -109,6 +109,37 @@ def get_impact_tracker_tasks(user_email):
     return data
 
 
+def get_impact_submission_summary(user_email):
+    """
+    Get impact submission summary for a specific user.
+
+    Args:
+        user_email (str): Email address of the user.
+
+    Returns:
+        list: List of summary dictionaries for the user.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+
+    sql_query = f"EXEC {db_schema}.spGetImpactTasksSummary ?"
+
+    logging.info(f"Executing {sql_query} for user_email: {user_email}")
+    cursor.execute(sql_query, (user_email,))
+
+    rows = cursor.fetchall()
+    column_names = [column[0] for column in cursor.description]
+
+    data = [dict(zip(column_names, row)) for row in rows]
+
+    if cursor:
+        cursor.close()
+    if conn:
+        conn.close()
+
+    return data
+
+
 def get_ama_usage():
     """
     Get AMA usage summary statistics.
