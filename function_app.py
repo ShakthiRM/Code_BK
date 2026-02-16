@@ -404,6 +404,8 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 file_name=file_name_without_ext,
                 file_content=file_content,
                 token=token,
+                user_email=user_email,
+                file_type=file_type,
                 overwrite=True
             )
         except Exception as upload_err:
