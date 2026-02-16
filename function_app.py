@@ -59,7 +59,7 @@ from utils.utils_sharepoint import (
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
 logger = logging.getLogger(__name__)
-logging.getLogger().setLevel(logging.ERROR)
+# logging.getLogger().setLevel(logging.ERROR)
 
 # Custom exception for LLM generation errors
 class LLMGenerationError(Exception):
