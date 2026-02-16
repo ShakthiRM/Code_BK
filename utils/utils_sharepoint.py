@@ -1,13 +1,19 @@
 """
 SharePoint Graph API access using User-Assigned Managed Identity
+Includes document management, upload/download/delete operations
 """
 
 import os
+import io
 import logging
 import requests
+import time
+import json
+from datetime import datetime, timezone
+from urllib.parse import quote
 from azure.identity import ManagedIdentityCredential, ClientAssertionCredential
 from pprint import pprint
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +26,22 @@ MANAGED_IDENTITY_CLIENT_ID = os.getenv('MANAGED_IDENTITY_CLIENT_ID')
 SPN_CLIENT_ID = os.getenv('SPN_CLIENT_ID')
 
 GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
+
+# ============================================================================
+# DOCUMENT MANAGER CONFIGURATION
+# ============================================================================
+
+from utils.utils_connections import get_sql_connection
+
+# Configuration
+SHAREPOINT_MAIN_FOLDER = os.getenv("SHAREPOINT_MAIN_FOLDER", "User Uploaded Documents")
+MAX_FILE_SIZE_BYTES = int(os.getenv("MAX_FILE_SIZE_BYTES", 52428800))  # 50MB default
+MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
+RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
+
+# SQL Table Names
+DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
+DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
 
 
 def get_assertion() -> str:
@@ -37,17 +59,15 @@ def get_assertion() -> str:
     """
     try:
         logger.info("Acquiring UAMI assertion token for SPN authentication")
-        
+
         if not MANAGED_IDENTITY_CLIENT_ID:
             raise ValueError("MANAGED_IDENTITY_CLIENT_ID environment variable must be set")
-        
         # Create credential for UAMI
         credential = ManagedIdentityCredential(client_id=MANAGED_IDENTITY_CLIENT_ID)
-        
         # The audience must match what's configured in the federated credential
         # on the SPN's app registration
+
         token = credential.get_token("api://AzureADTokenExchange")
-        
         logger.info("[SUCCESS] UAMI assertion token acquired")
         return token.token
         
@@ -167,7 +187,6 @@ def get_access_token_managed_identity() -> str:
         logger.error(f"[ERROR] Exception type: {exception_type}")
         logger.error(f"[ERROR] Exception message: {str(e)}", exc_info=True)
         raise RuntimeError(f"Failed to acquire access token: {str(e)}")
-    
     
 def get_site_root_info(token: str) -> Dict:
     """
@@ -548,21 +567,29 @@ def explore_folder_with_details(drive_id: str, item_id: str, token: str, folder_
         }
 
 
-def extract_text_from_document(drive_id: str, item_id: str, token: str, file_name: str = "") -> Dict:
+def extract_text_from_document(
+    drive_id: str, 
+    item_id: str, 
+    token: str, 
+    file_name: str = "", 
+    max_chars: int = 5000
+) -> Dict:
     """
     Extract text content from Word documents, PDFs, or text files.
+    
+    Supports: .docx (Word), .pdf, .txt, .md, .json, .csv, .xml, and attempts decode on others.
     
     Args:
         drive_id: Drive ID
         item_id: File Item ID
         token: Access token
         file_name: Name of the file (for logging)
+        max_chars: Maximum characters to return (default: 5000)
         
     Returns:
         Dict: File metadata and extracted text content
     """
     try:
-        import io
         
         # Get file metadata
         metadata = get_item_metadata(drive_id, item_id, token)
@@ -639,9 +666,9 @@ def extract_text_from_document(drive_id: str, item_id: str, token: str, file_nam
             "file_size": file_size,
             "extraction_method": extraction_method,
             "content_length": len(text),
-            "content": text[:5000] if len(text) > 5000 else text,  # Limit to first 5000 chars
-            "content_truncated": len(text) > 5000,
-            "full_content_available": len(text) <= 5000
+            "content": text[:max_chars] if len(text) > max_chars else text,
+            "content_truncated": len(text) > max_chars,
+            "full_content_available": len(text) <= max_chars
         }
         
         logger.info(f"Successfully extracted text from {file_name} ({len(text)} chars)")
@@ -700,110 +727,156 @@ def get_folder_by_path(drive_id: str, folder_path: str, token: str) -> Dict:
         }
 
 
-def upload_file(drive_id: str, folder_path: str, file_name: str, file_content: bytes, token: str, overwrite: bool = True) -> Dict:
+def upload_file(
+    drive_id: str, 
+    folder_path: str, 
+    file_name: str, 
+    file_content: bytes, 
+    token: str, 
+    user_email: str = None,
+    file_type: str = None,
+    overwrite: bool = True,
+    max_retries: int = MAX_UPLOAD_RETRIES
+) -> Dict:
     """
-    Upload a file to SharePoint.
+    Upload a file to SharePoint with optional user folder management and retry logic.
+    
+    Pure file upload function - database recording is handled separately via CRUD helpers:
+    - insert_upload_record() for creating initial pending record
+    - update_upload_status() for updating after successful upload
+    - get_upload_record() for retrieving record details
+    
+    Supports:
+    - Basic file uploads to any folder
+    - Document uploads with automatic user folder creation
+    - Automatic retry on failure
     
     Args:
         drive_id: Drive ID
-        folder_path: Path to folder (e.g., "/Documents/Reports" or "root" for root folder)
-        file_name: Name of the file to create/upload
+        folder_path: Path to folder (e.g., "/Documents/Reports")
+        file_name: File name with or without extension
         file_content: File content as bytes
         token: Access token
+        user_email: User email (creates user subfolder if provided)
+        file_type: File extension (pdf, docx, txt, etc.)
         overwrite: Whether to overwrite if file exists (default: True)
+        max_retries: Maximum retry attempts on failure (default: 3)
         
     Returns:
-        Dict: Upload result with file metadata
+        Dict: Upload result with file metadata and status
     """
     try:
-        from urllib.parse import quote
+        # Validate file size early
+        if len(file_content) == 0:
+            raise ValueError("File content is empty")
+        if len(file_content) > MAX_FILE_SIZE_BYTES:
+            raise ValueError(f"File size ({len(file_content)}) exceeds limit ({MAX_FILE_SIZE_BYTES})")
         
-        # Clean folder path
-        folder_path = folder_path.strip('/')
+        last_error = None
         
-        # URL encode file name to handle special characters
-        encoded_file_name = quote(file_name, safe='')
+        # Retry loop
+        for attempt in range(1, max_retries + 1):
+            try:
+                if attempt > 1:
+                    logger.info(f"Retry attempt {attempt}/{max_retries} for {file_name}")
+                    time.sleep(RETRY_DELAY_SECONDS)
         
-        # Determine Content-Type dynamically based on file extension
-        def get_content_type(filename: str) -> str:
-            """Get appropriate Content-Type based on file extension"""
-            ext = filename.lower().split('.')[-1] if '.' in filename else ''
-            
-            content_types = {
-                'txt': 'text/plain',
-                'json': 'application/json',
-                'csv': 'text/csv',
-                'xml': 'application/xml',
-                'pdf': 'application/pdf',
-                'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                'jpg': 'image/jpeg',
-                'jpeg': 'image/jpeg',
-                'png': 'image/png',
-                'gif': 'image/gif',
-                'html': 'text/html',
-                'md': 'text/markdown',
-                'zip': 'application/zip'
-            }
-            return content_types.get(ext, 'application/octet-stream')
+                # ===== Helper: Get Content-Type =====
+                def get_content_type(filename: str) -> str:
+                    ext = filename.lower().split('.')[-1] if '.' in filename else ''
+                    content_types = {
+                        'txt': 'text/plain', 'json': 'application/json', 'csv': 'text/csv',
+                        'xml': 'application/xml', 'pdf': 'application/pdf',
+                        'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                        'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+                        'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif',
+                        'html': 'text/html', 'md': 'text/markdown', 'zip': 'application/zip'
+                    }
+                    return content_types.get(ext, 'application/octet-stream')
+                
+                # ===== Handle Document Upload with User Folder =====
+                final_folder_path = folder_path
+                if user_email:
+                    logger.info(f"[DOC_UPLOAD] User-specific folder upload for: {user_email}")
+                    
+                    # Extract user email prefix (before @)
+                    user_folder = user_email.split('@')[0] if '@' in user_email else user_email
+                    final_folder_path = f"{folder_path.strip('/')}/{user_folder}".strip('/')
+                    
+                    # Create user folder if doesn't exist (only on first attempt)
+                    if attempt == 1:
+                        try:
+                            logger.info(f"[FOLDER] Ensuring user folder exists: {user_folder}")
+                            ensure_user_folder_exists(user_folder, token, drive_id, folder_path.strip('/').split('/')[-1] if folder_path.strip('/') else "User Uploaded Documents")
+                        except Exception as e:
+                            logger.warning(f"[FOLDER_WARNING] Could not ensure folder: {str(e)}")
+                            # Continue anyway, folder might exist
+                
+                # ===== Prepare File Upload =====
+                folder_path_clean = final_folder_path.strip('/')
+                full_file_name = f"{file_name}.{file_type}" if file_type else file_name
+                encoded_file_name = quote(full_file_name, safe='')
+                
+                # Build URL
+                if folder_path_clean:
+                    encoded_folder = '/'.join([quote(part, safe='') for part in folder_path_clean.split('/')])
+                    base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_folder}/{encoded_file_name}:/content"
+                else:
+                    base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_file_name}:/content"
+                
+                conflict = "replace" if overwrite else "fail"
+                upload_url = f"{base_url}?@microsoft.graph.conflictBehavior={conflict}"
+                
+                # Upload file
+                headers = get_auth_headers(token)
+                headers["Content-Type"] = get_content_type(full_file_name)
+                
+                logger.info(f"[UPLOAD] Uploading {full_file_name} ({len(file_content)} bytes) to {folder_path_clean}")
+                response = requests.put(upload_url, data=file_content, headers=headers)
+                response.raise_for_status()
+                
+                file_metadata = response.json()
+                result = {
+                    "status": "success",
+                    "file_name": file_metadata.get('name'),
+                    "file_id": file_metadata.get('id'),
+                    "size": file_metadata.get('size'),
+                    "webUrl": file_metadata.get('webUrl'),
+                    "sharepoint_item_id": file_metadata.get('id'),
+                    "sharepoint_folder_path": folder_path_clean,
+                    "sharepoint_drive_id": drive_id,
+                    "upload_timestamp": datetime.now(timezone.utc).isoformat(),
+                    "attempts": attempt
+                }
+                
+                logger.info(f"[SUCCESS] File uploaded: {full_file_name}")
+                return result
+                    
+            except Exception as e:
+                last_error = str(e)
+                logger.warning(f"[ATTEMPT {attempt}/{max_retries}] Upload failed: {last_error}")
+                
+                if attempt < max_retries:
+                    continue
+                else:
+                    raise
         
-        # Construct upload URL with folder path
-        if folder_path == "root" or not folder_path:
-            # Upload to root
-            base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_file_name}:/content"
-        else:
-            # URL encode folder path as well
-            encoded_folder_path = '/'.join([quote(part, safe='') for part in folder_path.split('/')])
-            # Upload to specific folder
-            base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_folder_path}/{encoded_file_name}:/content"
-        
-        # Add conflict behavior as URL parameter (cleaner approach)
-        conflict_param = "replace" if overwrite else "fail"
-        url = f"{base_url}?@microsoft.graph.conflictBehavior={conflict_param}"
-        
-        # Prepare headers with dynamic Content-Type
-        headers = get_auth_headers(token)
-        content_type = get_content_type(file_name)
-        headers["Content-Type"] = content_type
-        
-        logger.info(f"Uploading file: {file_name} to folder: {folder_path} ({len(file_content)} bytes)")
-        logger.info(f"Content-Type: {content_type}")
-        logger.info(f"Upload URL: {url}")
-        
-        # Upload file
-        response = requests.put(url, data=file_content, headers=headers)
-        response.raise_for_status()
-        
-        file_metadata = response.json()
-        
-        result = {
-            "status": "success",
-            "file_name": file_metadata.get('name'),
-            "file_id": file_metadata.get('id'),
-            "size": file_metadata.get('size'),
-            "webUrl": file_metadata.get('webUrl'),
-            "created": file_metadata.get('createdDateTime'),
-            "modified": file_metadata.get('lastModifiedDateTime')
-        }
-        
-        logger.info(f"[SUCCESS] File uploaded: {file_name} (ID: {file_metadata.get('id')})")
-        return result
+        # All retries exhausted (shouldn't reach here, but just in case)
+        raise Exception(f"Upload failed after {max_retries} attempts: {last_error}")
         
     except Exception as e:
         exc_type = type(e)
         module = exc_type.__module__
         qualname = exc_type.__qualname__
-        if module == "builtins":
-            error_details = f"BUILTIN_ERROR : {qualname}: {e}"
-        else:
-            error_details = f"EXTERNAL_ERROR : {module}.{qualname}: {e}"
+        error_type = "BUILTIN_ERROR" if module == "builtins" else "EXTERNAL_ERROR"
+        error_details = f"{error_type}: {qualname}: {e}"
         
-        logger.error(f"Error uploading file: {error_details}", exc_info=True)
+        logger.error(f"[ERROR] {error_details}", exc_info=True)
         return {
             "status": "error",
             "error": str(e),
-            "file_name": file_name
+            "file_name": file_name if file_name else "unknown"
         }
 
 
@@ -823,8 +896,6 @@ def upload_file_from_path(drive_id: str, folder_path: str, local_file_path: str,
         Dict: Upload result with file metadata
     """
     try:
-        import os
-        
         # Get file name if not provided
         if remote_file_name is None:
             remote_file_name = os.path.basename(local_file_path)
@@ -852,3 +923,437 @@ def upload_file_from_path(drive_id: str, folder_path: str, local_file_path: str,
             "error": str(e),
             "local_file_path": local_file_path
         }
+
+
+def delete_file(drive_id: str, item_id: str, token: str) -> Dict:
+    """
+    Delete a file from SharePoint.
+    
+    Args:
+        drive_id: Drive ID
+        item_id: Item ID to delete
+        token: Access token
+        
+    Returns:
+        Dict: Deletion result
+    """
+    try:
+        url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/items/{item_id}"
+        response = requests.delete(url, headers=get_auth_headers(token))
+        response.raise_for_status()
+        
+        logger.info(f"[SUCCESS] File deleted: {item_id}")
+        return {
+            "status": "success",
+            "deleted": True,
+            "item_id": item_id
+        }
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to delete file: {str(e)}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+            "item_id": item_id
+        }
+
+
+# ============================================================================
+# DOCUMENT MANAGER FUNCTIONS
+# ============================================================================
+
+def get_curr_time():
+    """Get current UTC datetime"""
+    return datetime.now(timezone.utc)
+
+
+def ensure_user_folder_exists(user_id: str, token: str, drive_id: str, 
+                              main_folder: str = SHAREPOINT_MAIN_FOLDER) -> str:
+    """
+    Ensure user-specific folder exists in SharePoint. Creates if missing.
+    
+    Folder structure:
+    /User Uploaded Documents/{user_id}/
+    
+    Args:
+        user_id: Unique user identifier
+        token: SharePoint access token
+        drive_id: SharePoint drive ID
+        main_folder: Main folder name (default: "User Uploaded Documents")
+        
+    Returns:
+        str: Folder path to user's upload directory
+        
+    Raises:
+        Exception: If folder creation fails
+    """
+    try:
+        user_folder_path = f"/{main_folder}/{user_id}"
+        
+        logger.info(f"Checking if user folder exists: {user_folder_path}")
+        
+        # Try to get existing folder
+        try:
+            folder_result = get_folder_by_path(drive_id, user_folder_path, token)
+            if folder_result.get('status') == 'success':
+                logger.info(f"[SUCCESS] User folder already exists: {user_folder_path}")
+                return user_folder_path
+        except:
+            logger.info(f"User folder doesn't exist yet, will create: {user_folder_path}")
+        
+        # Create main folder if it doesn't exist
+        try:
+            main_folder_path = f"/{main_folder}"
+            get_folder_by_path(drive_id, main_folder_path, token)
+        except:
+            # Main folder doesn't exist, create it
+            logger.info(f"Creating main folder: {main_folder}")
+            upload_file(
+                drive_id=drive_id,
+                folder_path="root",
+                file_name=f".{main_folder}/.keep",
+                file_content=b"",
+                token=token,
+                overwrite=True
+            )
+        
+        # Create user-specific folder by uploading a marker file
+        logger.info(f"Creating user folder: {user_folder_path}")
+        user_marker_result = upload_file(
+            drive_id=drive_id,
+            folder_path=main_folder,
+            file_name=f"{user_id}/.keep",
+            file_content=b"",
+            token=token,
+            overwrite=True
+        )
+        
+        if user_marker_result.get('status') == 'success':
+            logger.info(f"[SUCCESS] User folder created: {user_folder_path}")
+            return user_folder_path
+        else:
+            raise Exception(f"Failed to create user folder: {user_marker_result.get('error')}")
+            
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to ensure user folder: {str(e)}", exc_info=True)
+        raise
+
+def insert_upload_record(
+    user_email: str,
+    file_name: str,
+    file_type: str
+) -> bool:
+    """
+    Insert new upload record in DocumentUpload table with Status='pending'
+    
+    Args:
+        user_email: User email address
+        file_name: Original file name
+        file_type: File type/extension
+        
+    Returns:
+        bool: True if insertion successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        query = f"""
+        INSERT INTO {DOC_UPLOAD_TABLE} (
+            FileName, FileType, UserEmail, Status,
+            Timestamp, CreatedTime, UpdatedTime
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """
+        
+        cursor.execute(query, (
+            file_name, file_type, user_email,
+            'pending', curr_time, curr_time, curr_time
+        ))
+        
+        conn.commit()
+        logger.info(f"[SUCCESS] Inserted upload record: file_name={file_name}, user_email={user_email}")
+        
+        cursor.close()
+        conn.close()
+        
+        return True
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to insert upload record: {str(e)}", exc_info=True)
+        raise
+
+
+def update_upload_status(
+    file_name: str,
+    user_email: str,
+    status: str,
+    sharepoint_item_id: Optional[str] = None,
+    sharepoint_folder_path: Optional[str] = None,
+    sharepoint_drive_id: Optional[str] = None,
+    sharepoint_web_url: Optional[str] = None,
+    file_size_bytes: Optional[int] = None,
+    error_message: Optional[str] = None
+) -> bool:
+    """
+    Update upload status in DocumentUpload table
+    
+    Args:
+        file_name: File name
+        user_email: User email address
+        status: New status (pending, uploading, success, failed)
+        sharepoint_item_id: SharePoint file ID
+        sharepoint_folder_path: SharePoint folder path
+        sharepoint_drive_id: SharePoint drive ID
+        sharepoint_web_url: SharePoint web URL
+        file_size_bytes: File size in bytes
+        error_message: Error details if status='failed'
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        # Build dynamic update query
+        updates = ["Status = ?", "UpdatedTime = ?"]
+        params = [status, curr_time]
+        
+        if sharepoint_item_id:
+            updates.append("SharepointItemId = ?")
+            params.append(sharepoint_item_id)
+            
+        if sharepoint_folder_path:
+            updates.append("SharepointFolderPath = ?")
+            params.append(sharepoint_folder_path)
+            
+        if sharepoint_drive_id:
+            updates.append("SharepointDriveId = ?")
+            params.append(sharepoint_drive_id)
+            
+        if sharepoint_web_url:
+            updates.append("SharepointWebUrl = ?")
+            params.append(sharepoint_web_url)
+            
+        if file_size_bytes:
+            updates.append("FileSizeBytes = ?")
+            params.append(file_size_bytes)
+            
+        if error_message:
+            updates.append("ErrorMessage = ?")
+            params.append(error_message)
+        
+        # Add where clause
+        params.append(file_name)
+        params.append(user_email)
+        
+        update_clause = ", ".join(updates)
+        query = f"UPDATE {DOC_UPLOAD_TABLE} SET {update_clause} WHERE FileName = ? AND UserEmail = ?"
+        
+        cursor.execute(query, params)
+        conn.commit()
+        
+        logger.info(f"[SUCCESS] Updated upload status: file_name={file_name}, status={status}")
+        
+        cursor.close()
+        conn.close()
+        
+        return True
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to update upload status: {str(e)}", exc_info=True)
+        raise
+
+
+def get_upload_record(file_name: str, user_email: str) -> Optional[Dict]:
+    """
+    Get upload record by file_name and user_email
+    
+    Args:
+        file_name: File name
+        user_email: User email address
+        
+    Returns:
+        Dict: Upload record or None if not found
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        query = f"""
+        SELECT 
+            DocId, FileName, FileType, UserEmail,
+            SharepointFolderPath, SharepointItemId, SharepointDriveId,
+            SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
+            Timestamp, CreatedTime, UpdatedTime
+        FROM {DOC_UPLOAD_TABLE}
+        WHERE FileName = ? AND UserEmail = ?
+        """
+        
+        cursor.execute(query, (file_name, user_email))
+        row = cursor.fetchone()
+        
+        if not row:
+            return None
+        
+        # Map to dictionary
+        columns = [desc[0] for desc in cursor.description]
+        record = dict(zip(columns, row))
+        
+        cursor.close()
+        conn.close()
+        
+        return record
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to get upload record: {str(e)}", exc_info=True)
+        return None
+
+
+def get_user_uploads(
+    user_email: str,
+    limit: int = 100
+) -> List[Dict]:
+    """
+    Get all uploads for a specific user
+    
+    Args:
+        user_email: User email address
+        limit: Maximum records to return (default: 100)
+        
+    Returns:
+        List[Dict]: List of upload records sorted by UpdatedTime DESC
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        # Ensure limit is a positive integer
+        limit = max(1, min(int(limit), 10000))
+        
+        query = f"""
+        SELECT TOP {limit}
+            DocId, FileName, FileType, UserEmail,
+            SharepointFolderPath, SharepointItemId, SharepointDriveId,
+            SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
+            Timestamp, CreatedTime, UpdatedTime
+        FROM {DOC_UPLOAD_TABLE}
+        WHERE UserEmail = ? AND Status != 'deleted'
+        ORDER BY UpdatedTime DESC
+        """
+        
+        cursor.execute(query, (user_email,))
+        rows = cursor.fetchall()
+        
+        # Map to list of dictionaries
+        columns = [desc[0] for desc in cursor.description]
+        records = [dict(zip(columns, row)) for row in rows]
+        
+        cursor.close()
+        conn.close()
+        
+        logger.info(f"Retrieved {len(records)} uploads for {user_email}")
+        return records
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to get user uploads: {str(e)}", exc_info=True)
+        return []
+
+
+def delete_document_from_sharepoint(
+    sharepoint_item_id: str,
+    drive_id: str,
+    token: str
+) -> bool:
+    """
+    Delete document from SharePoint
+    
+    Args:
+        sharepoint_item_id: SharePoint file item ID
+        drive_id: SharePoint drive ID
+        token: Access token
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        logger.info(f"Deleting document from SharePoint: item_id={sharepoint_item_id}")
+        
+        result = delete_file(drive_id, sharepoint_item_id, token)
+        
+        if result.get('status') == 'success' or result.get('deleted'):
+            logger.info(f"[SUCCESS] Document deleted from SharePoint")
+            return True
+        else:
+            raise Exception(f"Deletion failed: {result.get('error')}")
+            
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to delete document: {str(e)}", exc_info=True)
+        raise
+
+
+def mark_upload_deleted(
+    file_name: str,
+    user_email: str
+) -> bool:
+    """
+    Mark upload as deleted and create audit trail record
+    
+    Args:
+        file_name: File name
+        user_email: User email address
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        # Get original upload record
+        upload_record = get_upload_record(file_name, user_email)
+        if not upload_record:
+            raise ValueError(f"Upload record not found: {file_name}")
+        
+        # Insert into DocumentDelete (audit table)
+        delete_query = f"""
+        INSERT INTO {DOC_DELETE_TABLE} (
+            File_Name, UserEmail, SharepointItemId,
+            OriginalCreatedTime, DeletedTime, Status
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """
+        
+        cursor.execute(delete_query, (
+            file_name,
+            user_email,
+            upload_record.get('SharepointItemId'),
+            upload_record.get('CreatedTime'),
+            curr_time,
+            'deleted'
+        ))
+        
+        # Mark upload as deleted in DocumentUpload table
+        update_query = f"""
+        UPDATE {DOC_UPLOAD_TABLE}
+        SET Status = ?, UpdatedTime = ?
+        WHERE FileName = ? AND UserEmail = ?
+        """
+        
+        cursor.execute(update_query, ('deleted', curr_time, file_name, user_email))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        logger.info(f"[SUCCESS] Marked upload as deleted: file_name={file_name}, user_email={user_email}")
+        return True
+        
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to mark upload deleted: {str(e)}", exc_info=True)
+        raise
