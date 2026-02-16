@@ -1,10 +1,12 @@
 import logging
+import os
 import threading
 import time
 import asyncio
 import json
 from datetime import datetime, timezone
 
+from utils.utils_app import has_valid_response, validate_llm_response, EmptyResponseError
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
         format_conversation,  
@@ -17,6 +19,9 @@ from utils.utils_chat import (
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
 from utils.utils_email import send_email
+
+min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
+
 
 """
 Promptflow Orchestration Module
@@ -239,10 +244,11 @@ def promptflow_local(test_num:int, req):
         if test_flag:
             params = make_payload(params)
 
-        # Convert HTML in query to Markdown
-        params['query'] = convert_html_to_markdown(params['query'])
+        # Store original HTML query for database (params['query'] remains as HTML)
+        # Convert HTML to Markdown only for RAG processing
+        query_markdown = convert_html_to_markdown(params['query'])
 
-        query_with_critical_instructions = prepare_query(params['query'], params['task_type'], params)
+        query_with_critical_instructions = prepare_query(query_markdown, params['task_type'], params)
         logging.info(f"user email:{params['user_email']}")
 
         # Check if this is a multi-audience request
@@ -352,6 +358,9 @@ def promptflow_local(test_num:int, req):
                 )
                 comprehensive_llm_logs["unified_metrics"] = unified_metrics
 
+                # Validate unified response - raises EmptyResponseError if None/empty
+                validate_llm_response(unified_response, context="Unified message (promptflow)")
+
                 # Format the unified response
                 formatted_unified = replace_format_reply(format_reply(unified_response))
 
@@ -406,12 +415,14 @@ def promptflow_local(test_num:int, req):
                 db_update_thread.start()
 
                 # Build output (no similarities/differences for unified message)
+                # is_followup=True if user has previous conversation (asking follow-up question)
                 output = _build_new_response_output(
                     responses=formatted_responses,
                     followup_questions=followup_questions,
                     row_key=params['row_key'],
                     chat_session_id=params['chat_session_id'],
-                    similarities_differences=""
+                    similarities_differences="",
+                    is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
                 )
                 
                 endtime = datetime.now(timezone.utc)
@@ -422,8 +433,11 @@ def promptflow_local(test_num:int, req):
                 output["latency"] = round(elapsed_time_promptflow, 2)
                 output['llm_logs'] = comprehensive_llm_logs
                 
-                if not test_flag:
-                    # Send email
+                # Check if raw LLM response is valid (unified_response is the direct LLM output)
+                is_valid_response = unified_response and unified_response not in [None, "None", "Empty Response"] and len(str(unified_response)) > min_reply_length
+                
+                if not test_flag and is_valid_response:
+                    # Send email only if raw LLM response is valid
                     email_thread = threading.Thread(
                         target=send_email,
                         args=(params['user_email'], params['user_name'], params['query'], 
@@ -431,6 +445,8 @@ def promptflow_local(test_num:int, req):
                             starttime, endtime, formatted_unified, 1, "")
                     )
                     email_thread.start()
+                elif not test_flag:
+                    logging.warning(f"[EMAIL SKIPPED] Unified response_text is None or invalid (raw: '{str(unified_response)[:100] if unified_response else 'None'}'), not sending email to {params['user_email']}")
                 
                 logging.info("=" * 80)
                 logging.info("UNIFIED MESSAGE GENERATION COMPLETED SUCCESSFULLY")
@@ -581,12 +597,14 @@ def promptflow_local(test_num:int, req):
         db_update_thread.start()
 
         # Build new response output
+        # is_followup=True if user has previous conversation (asking follow-up question)
         output = _build_new_response_output(
             responses=formatted_responses,
             followup_questions=followup_questions,
             row_key=params['row_key'],
             chat_session_id=params['chat_session_id'],
-            similarities_differences=similarities_differences
+            similarities_differences=similarities_differences,
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
         )
         
         # Get audience names for email
@@ -601,7 +619,8 @@ def promptflow_local(test_num:int, req):
 
         logging.info(f"Status : {output['status']}; Percentage : {output['status_percentage']}; Latency: {output['latency']}")
 
-        if not test_flag:
+        if not test_flag and has_valid_response(formatted_responses):
+            # Send email only if at least one raw LLM response_text is valid
             email_thread = threading.Thread(
                 target=send_email,
                 args=(params['user_email'], params['user_name'], params['query'], audience_names,
@@ -609,6 +628,9 @@ def promptflow_local(test_num:int, req):
                     similarities_differences)
             )
             email_thread.start()
+        elif not test_flag:
+            invalid_responses = [r.get('reply_unformatted', 'None')[:50] for r in formatted_responses]
+            logging.warning(f"[EMAIL SKIPPED] All response_text values are None or invalid (raw samples: {invalid_responses}), not sending email to {params['user_email']}")
 
         return output, 200
 
@@ -661,7 +683,8 @@ def promptflow_local(test_num:int, req):
             followup_questions=[{"title": "", "Question": ""}] * 3,
             row_key=params.get('row_key', '') if 'params' in locals() else '',
             chat_session_id=params.get('chat_session_id', '') if 'params' in locals() else '',
-            similarities_differences=""
+            similarities_differences="",
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0 if 'trimmed_conversation' in locals() else False
         )
 
         if 'params' in locals() and params.get('row_key'):

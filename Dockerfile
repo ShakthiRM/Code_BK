@@ -28,4 +28,10 @@ RUN --mount=type=secret,id=pip_index_url,required=true \
     && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
   
 #### Copy application files to the working directory  
-COPY . /home/site/wwwroot 
+COPY . /home/site/wwwroot
+
+#### Preload sentence-transformers model during build
+#### This ensures the model is cached and available immediately on startup
+#### without cold-start delays on first requests
+RUN cd /home/site/wwwroot && \
+    python3 scripts/preload_models.py 
