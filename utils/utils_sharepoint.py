@@ -846,6 +846,8 @@ def upload_file(
                     "sharepoint_item_id": file_metadata.get('id'),
                     "sharepoint_folder_path": folder_path_clean,
                     "sharepoint_drive_id": drive_id,
+                    "created": file_metadata.get('createdDateTime'),
+                    "modified": file_metadata.get('lastModifiedDateTime'),
                     "upload_timestamp": datetime.now(timezone.utc).isoformat(),
                     "attempts": attempt
                 }
@@ -1061,7 +1063,7 @@ def insert_upload_record(
         curr_time = get_curr_time()
         
         query = f"""
-        INSERT INTO {DOC_UPLOAD_TABLE} (
+        INSERT INTO staging.{DOC_UPLOAD_TABLE} (
             FileName, FileType, UserEmail, Status,
             Timestamp, CreatedTime, UpdatedTime
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1323,7 +1325,7 @@ def mark_upload_deleted(
         
         # Insert into DocumentDelete (audit table)
         delete_query = f"""
-        INSERT INTO {DOC_DELETE_TABLE} (
+        INSERT INTO staging.{DOC_DELETE_TABLE} (
             File_Name, UserEmail, SharepointItemId,
             OriginalCreatedTime, DeletedTime, Status
         ) VALUES (?, ?, ?, ?, ?, ?)
