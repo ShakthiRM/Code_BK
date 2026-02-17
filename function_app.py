@@ -229,34 +229,32 @@ def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="upload_text_to_sharepoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
     """
-    Upload text content to SharePoint with automatic .docx conversion and SQL table updates.
+    Upload file to SharePoint with SQL table updates.
     
-    This endpoint converts text content into a .docx document and uploads it to SharePoint,
-    then records all metadata in the SQL database.
+    Supports multipart form data with file upload.
+    Supports: PDF, DOCX, XLSX, PPTX, TXT, and other file types.
     
     Request:
         Method: POST
         URL: /api/upload_text_to_sharepoint
-        Headers: Content-Type: application/json
+        Headers: Content-Type: multipart/form-data
         
-        Body:
-        {
-            "Text": "Hi, This is moses",
-            "FolderPath": "User Uploaded Files",
-            "FileName": "Document1.docx",
-            "UserEmail": "v-kmosha@microsoft.com"
-        }
+        Form Data:
+        - file: (binary) The file to upload
+        - user_email: (string) User email address
+        - FolderPath: (string, optional) SharePoint folder path (default: "User Uploaded Documents")
         
     Response:
         Success (HTTP 200):
         {
             "status": "success",
-            "message": "Document uploaded and converted successfully",
-            "file_name": "Document1.docx",
+            "message": "File uploaded successfully",
+            "file_name": "Document1.pdf",
             "file_id": "<sharepoint_file_id>",
-            "size": <file_size_bytes>,
+            "file_type": "pdf",
+            "size": 12345,
             "webUrl": "<sharepoint_url>",
-            "folder_path": "User Uploaded Files",
+            "folder_path": "User Uploaded Documents",
             "created": "<creation_timestamp>",
             "modified": "<modification_timestamp>",
             "upload_record": "Database entry created"
@@ -275,76 +273,77 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         }
     """
     try:
-        logging.info("SharePoint document upload initiated")
+        logging.info("SharePoint file upload initiated")
         
-        # Parse request body
-        try:
-            req_body = req.get_json()
-        except ValueError:
+        # 1. Parse multipart form data
+        form_data = req.form
+        files = req.files
+        
+        # Validate file upload
+        if 'file' not in files:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "message": "Invalid JSON in request body"
+                    "message": "No file uploaded. Please select a file to upload."
                 }),
                 mimetype="application/json",
                 status_code=400
             )
         
-        # Extract parameters from payload
-        text_content = req_body.get('Text', '').strip()
-        folder_path = req_body.get('FolderPath', '').strip()
-        file_name = req_body.get('FileName', '').strip()
-        user_email = req_body.get('UserEmail', '').strip()
+        uploaded_file = files['file']
+        
+        # Validate file name
+        if not uploaded_file.filename or uploaded_file.filename == '':
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "message": "No file selected."
+                }),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        # Get form parameters
+        user_email = (form_data.get('user_email') or '').strip()
+        folder_path = (form_data.get('FolderPath') or 'User Uploaded Documents').strip()
         
         # Validate required parameters
-        if not text_content:
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "message": "Missing required field: Text"
-                }),
-                mimetype="application/json",
-                status_code=400
-            )
-        
         if not user_email:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "message": "Missing required field: UserEmail"
+                    "message": "Missing required field: user_email"
                 }),
                 mimetype="application/json",
                 status_code=400
             )
         
-        if not folder_path:
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "message": "Missing required field: FolderPath"
-                }),
-                mimetype="application/json",
-                status_code=400
-            )
+        # Extract file information
+        file_name = uploaded_file.filename
+        file_size = len(uploaded_file.stream.getvalue()) if hasattr(uploaded_file.stream, 'getvalue') else 0
         
-        if not file_name:
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "message": "Missing required field: FileName"
-                }),
-                mimetype="application/json",
-                status_code=400
-            )
-        
-        # Ensure file has .docx extension
-        if not file_name.endswith('.docx'):
-            file_name = file_name.replace('.txt', '').replace('.docx', '') + '.docx'
-        
+        # Get file extension and type
+        file_ext = os.path.splitext(file_name)[1].lower().lstrip('.')
         file_name_without_ext = os.path.splitext(file_name)[0]
-        file_type = 'docx'
         
-        logging.info(f"Document upload parameters: folder_path={folder_path}, file_name={file_name}, user_email={user_email}, text_length={len(text_content)}")
+        # Map file extensions to types
+        file_type_map = {
+            'pdf': 'pdf',
+            'docx': 'docx',
+            'doc': 'doc',
+            'xlsx': 'xlsx',
+            'xls': 'xls',
+            'pptx': 'pptx',
+            'ppt': 'ppt',
+            'txt': 'txt',
+            'md': 'markdown',
+            'csv': 'csv',
+            'json': 'json',
+            'xml': 'xml'
+        }
+        file_type = file_type_map.get(file_ext, file_ext if file_ext else 'unknown')
+        
+        logging.info(f"File upload parameters: file_name={file_name}, file_type={file_type}, file_size={file_size}, user_email={user_email}, folder_path={folder_path}")
         
         # STEP 1: INSERT INTO DocumentUpload table (Status: pending)
         try:
@@ -370,27 +369,16 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         drive_id = site_drive.get('id')
         logging.info(f"Drive ID retrieved: {drive_id}")
         
-        # STEP 3: Create .docx document from text
+        # STEP 3: Read file content
         try:
-            doc = Document()
-            
-            # Add paragraphs from text (split by newlines)
-            for paragraph_text in text_content.split('\n'):
-                if paragraph_text.strip():
-                    doc.add_paragraph(paragraph_text)
-            
-            # Convert document to bytes
-            doc_stream = io.BytesIO()
-            doc.save(doc_stream)
-            file_content = doc_stream.getvalue()
-            
-            logging.info(f"DOCX file created: {len(file_content)} bytes")
-        except Exception as docx_err:
-            logging.error(f"Error creating DOCX file: {str(docx_err)}", exc_info=True)
+            file_content = uploaded_file.stream.getvalue()
+            logging.info(f"File read successfully: {len(file_content)} bytes")
+        except Exception as file_read_err:
+            logging.error(f"Error reading file: {str(file_read_err)}", exc_info=True)
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "error": f"Failed to create DOCX document: {str(docx_err)}"
+                    "error": f"Failed to read file: {str(file_read_err)}"
                 }),
                 mimetype="application/json",
                 status_code=500
@@ -434,7 +422,7 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     sharepoint_folder_path=folder_path,
                     sharepoint_drive_id=drive_id,
                     sharepoint_web_url=upload_result.get('webUrl'),
-                    file_size_bytes=upload_result.get('size')
+                    file_size_bytes=len(file_content)
                 )
                 logging.info(f"Database record updated with SharePoint metadata for {file_name}")
                 db_update_success = True
@@ -446,15 +434,16 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             if db_update_success:
                 response_body = {
                     "status": "success",
-                    "message": "Document uploaded and converted successfully",
+                    "message": "File uploaded successfully",
                     "file_name": file_name,
+                    "file_type": file_type,
+                    "file_size_bytes": len(file_content),
                     "file_id": upload_result.get('file_id'),
-                    "size": upload_result.get('size'),
                     "webUrl": upload_result.get('webUrl'),
                     "folder_path": folder_path,
                     "created": upload_result.get('created'),
                     "modified": upload_result.get('modified'),
-                    "upload_record": "Database entry updated successfully"
+                    "upload_record": "Database entry created and updated successfully"
                 }
                 return func.HttpResponse(
                     body=json.dumps(response_body),
@@ -466,9 +455,13 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     "status": "error",
                     "message": "File uploaded to SharePoint but failed to update database",
                     "file_name": file_name,
+                    "file_type": file_type,
+                    "file_size_bytes": len(file_content),
                     "file_id": upload_result.get('file_id'),
+                    "webUrl": upload_result.get('webUrl'),
+                    "folder_path": folder_path,
                     "error": db_update_error,
-                    "upload_record": "Database update failed"
+                    "database_error": "Failed to update database table with SharePoint metadata"
                 }
                 return func.HttpResponse(
                     body=json.dumps(response_body),
@@ -492,8 +485,11 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "error": upload_result.get('error'),
-                    "file_name": file_name
+                    "message": "Failed to upload file to SharePoint",
+                    "file_name": file_name,
+                    "file_type": file_type,
+                    "file_size_bytes": len(file_content),
+                    "error": upload_result.get('error')
                 }),
                 mimetype="application/json",
                 status_code=500
@@ -512,21 +508,19 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="ExploreSharePointFolder")
-@app.route(route="explore_folder", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="explore_folder", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
     """
     Explore a SharePoint folder and list all files with details.
+    
+    Request (Query Parameters):
+        GET /api/explore_folder?folder_path=User%20Uploaded%20Documents&drive_id=<drive_id>
     """
     try:
         logging.info("Folder exploration initiated")
         
-        try:
-            req_body = req.get_json()
-            folder_path = req_body.get('folder_path', '')
-            custom_drive_id = req_body.get('drive_id')
-        except ValueError:
-            folder_path = req.params.get('folder_path', '')
-            custom_drive_id = req.params.get('drive_id')
+        folder_path = req.params.get('folder_path', '')
+        custom_drive_id = req.params.get('drive_id')
         
         # Try Workload Identity Federation first if SPN is configured
         if SPN_CLIENT_ID and TENANT_ID:
@@ -2615,513 +2609,513 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
 
 ## Health Check APIs
 
-@app.function_name(name="health_check_critical")
-@app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
-def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
-    """ 
-    Health check endpoint for critical functions: promptflow and generate_followup.
+# @app.function_name(name="health_check_critical")
+# @app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
+# def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
+#     """ 
+#     Health check endpoint for critical functions: promptflow and generate_followup.
 
-    Tests:
-    1. Database connectivity with latency tracking
-    2. All Azure OpenAI instances (LLM + embedding models)
-    3. Promptflow: End-to-end RAG pipeline
-    4. Generate followup: Follow-up question generation
+#     Tests:
+#     1. Database connectivity with latency tracking
+#     2. All Azure OpenAI instances (LLM + embedding models)
+#     3. Promptflow: End-to-end RAG pipeline
+#     4. Generate followup: Follow-up question generation
 
-    Returns comprehensive status report and sends email to configured recipients.
+#     Returns comprehensive status report and sends email to configured recipients.
 
-    Args:
-        req (func.HttpRequest): HTTP GET or POST request object.
-            - No parameters required.
+#     Args:
+#         req (func.HttpRequest): HTTP GET or POST request object.
+#             - No parameters required.
     
-    Request:
-        GET /api/health/critical_functions
-        POST /api/health/critical_functions
-        Body: None
+#     Request:
+#         GET /api/health/critical_functions
+#         POST /api/health/critical_functions
+#         Body: None
     
-    Response:
-        HTTP 200 (healthy):
-            {
-                "overall_status": "healthy",
-                "trigger": "manual",
-                "timestamp": "string",
-                "checks": {
-                    "database": {"status": "healthy", "latency_ms": float},
-                    "azure_openai": {"status": "healthy", "instances": []},
-                    "promptflow": {"status": "healthy", "latency_ms": float},
-                    "generate_followup": {"status": "healthy", "latency_ms": float}
-                }
-            }
+#     Response:
+#         HTTP 200 (healthy):
+#             {
+#                 "overall_status": "healthy",
+#                 "trigger": "manual",
+#                 "timestamp": "string",
+#                 "checks": {
+#                     "database": {"status": "healthy", "latency_ms": float},
+#                     "azure_openai": {"status": "healthy", "instances": []},
+#                     "promptflow": {"status": "healthy", "latency_ms": float},
+#                     "generate_followup": {"status": "healthy", "latency_ms": float}
+#                 }
+#             }
         
-        HTTP 503 (unhealthy):
-            {
-                "overall_status": "unhealthy",
-                "trigger": "manual",
-                "timestamp": "string",
-                "checks": {
-                    "database": {"status": "unhealthy", "error": "string"},
-                    ...
-                }
-            }
+#         HTTP 503 (unhealthy):
+#             {
+#                 "overall_status": "unhealthy",
+#                 "trigger": "manual",
+#                 "timestamp": "string",
+#                 "checks": {
+#                     "database": {"status": "unhealthy", "error": "string"},
+#                     ...
+#                 }
+#             }
     
-    Error:
-        HTTP 503: System unhealthy - one or more critical components failed health check
-    """
-    logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
+#     Error:
+#         HTTP 503: System unhealthy - one or more critical components failed health check
+#     """
+#     logging.info('[HEALTH CHECK] Manual health check initiated via API endpoint.')
 
-    from utils.utils_health import run_all_health_checks
+#     from utils.utils_health import run_all_health_checks
 
-    health_results = run_all_health_checks(trigger="manual")
+#     health_results = run_all_health_checks(trigger="manual")
 
-    # Determine HTTP status code
-    status_code = 200 if health_results["overall_status"] == "healthy" else 503
+#     # Determine HTTP status code
+#     status_code = 200 if health_results["overall_status"] == "healthy" else 503
 
-    logging.info(f"[HEALTH CHECK] Completed. Overall status: {health_results['overall_status']}")
+#     logging.info(f"[HEALTH CHECK] Completed. Overall status: {health_results['overall_status']}")
 
-    return func.HttpResponse(
-        body=json.dumps(health_results, indent=2),
-        status_code=status_code,
-        mimetype="application/json"
-    )
+#     return func.HttpResponse(
+#         body=json.dumps(health_results, indent=2),
+#         status_code=status_code,
+#         mimetype="application/json"
+#     )
 
 
-## Impact Tracker APIs
+# ## Impact Tracker APIs
 
-@app.function_name(name="impacttracker_tasks")
-@app.route(route="impacttracker/tasks", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Retrieves impact tracker tasks for a specific user.
+# @app.function_name(name="impacttracker_tasks")
+# @app.route(route="impacttracker/tasks", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+# def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
+#     """
+#     Retrieves impact tracker tasks for a specific user.
     
-    Args:
-        req (func.HttpRequest): HTTP POST request object.
-            - user_email (str, required): User's email address to filter tasks.
+#     Args:
+#         req (func.HttpRequest): HTTP POST request object.
+#             - user_email (str, required): User's email address to filter tasks.
     
-    Request:
-        POST /api/impacttracker/tasks
-        Headers: x-functions-key (required), Content-Type: application/json
-        Body:
-        {
-            "parameters": {
-                "user_email": "string"
-            }
-        }
+#     Request:
+#         POST /api/impacttracker/tasks
+#         Headers: x-functions-key (required), Content-Type: application/json
+#         Body:
+#         {
+#             "parameters": {
+#                 "user_email": "string"
+#             }
+#         }
     
-    Response:
-        HTTP 200:
-            {
-                "success": true,
-                "data": [{...}],
-                "count": int,
-                "message": "Impact tracker tasks retrieved successfully"
-            }
+#     Response:
+#         HTTP 200:
+#             {
+#                 "success": true,
+#                 "data": [{...}],
+#                 "count": int,
+#                 "message": "Impact tracker tasks retrieved successfully"
+#             }
     
-    Error:
-        HTTP 400: {"error": "User email is required"}
-        HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
-    """
-    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+#     Error:
+#         HTTP 400: {"error": "User email is required"}
+#         HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
+#     """
+#     logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
-    try:
-        req_json = req.get_json()
-        parameters = req_json["parameters"]
+#     try:
+#         req_json = req.get_json()
+#         parameters = req_json["parameters"]
         
-        user_email = parameters.get('user_email')
+#         user_email = parameters.get('user_email')
         
-        if not user_email:
-            return func.HttpResponse(
-                json.dumps({"error": "User email  is required"}),
-                mimetype="application/json",
-                status_code=400
-            )
-        data = get_impact_tracker_tasks(user_email)
+#         if not user_email:
+#             return func.HttpResponse(
+#                 json.dumps({"error": "User email  is required"}),
+#                 mimetype="application/json",
+#                 status_code=400
+#             )
+#         data = get_impact_tracker_tasks(user_email)
         
-        summary_raw = get_impact_submission_summary(user_email)
+#         summary_raw = get_impact_submission_summary(user_email)
 
-        # Aggregate summary data
-        total_tasks_completed = sum(row.get('CountOfTask', 0) or 0 for row in summary_raw)
-        impact_submitted = sum(row.get('ImpactSubmission', 0) or 0 for row in summary_raw)
-        total_cost_avoidance = sum(row.get('TotalCostAvoidance', 0) or 0 for row in summary_raw)
-        total_cost_avoidance_k = int(total_cost_avoidance / 1000) if total_cost_avoidance else 0
-        total_time_saving_days = sum(row.get('TotalTimeSavingDays', 0) or 0 for row in summary_raw)
-        total_time_saving_weeks = total_time_saving_days // 7
+#         # Aggregate summary data
+#         total_tasks_completed = sum(row.get('CountOfTask', 0) or 0 for row in summary_raw)
+#         impact_submitted = sum(row.get('ImpactSubmission', 0) or 0 for row in summary_raw)
+#         total_cost_avoidance = sum(row.get('TotalCostAvoidance', 0) or 0 for row in summary_raw)
+#         total_cost_avoidance_k = int(total_cost_avoidance / 1000) if total_cost_avoidance else 0
+#         total_time_saving_days = sum(row.get('TotalTimeSavingDays', 0) or 0 for row in summary_raw)
+#         total_time_saving_weeks = total_time_saving_days // 7
 
-        summary = {
-            "total_tasks_completed": total_tasks_completed,
-            "impact_submitted": impact_submitted,
-            "impact_yet_to_submit": total_tasks_completed - impact_submitted,
-            "total_cost_avoidance": f"${total_cost_avoidance_k}K" if total_cost_avoidance_k else "$0K",
-            "total_time_saving": f"{total_time_saving_weeks} Weeks" if total_time_saving_weeks else "0 Weeks"
-        }
+#         summary = {
+#             "total_tasks_completed": total_tasks_completed,
+#             "impact_submitted": impact_submitted,
+#             "impact_yet_to_submit": total_tasks_completed - impact_submitted,
+#             "total_cost_avoidance": f"${total_cost_avoidance_k}K" if total_cost_avoidance_k else "$0K",
+#             "total_time_saving": f"{total_time_saving_weeks} Weeks" if total_time_saving_weeks else "0 Weeks"
+#         }
 
-        final_output = {
-            "success": True,
-            "data": data,
-            "summary": summary,
-            "message": "Impact tracker tasks retrieved successfully"
-        } 
+#         final_output = {
+#             "success": True,
+#             "data": data,
+#             "summary": summary,
+#             "message": "Impact tracker tasks retrieved successfully"
+#         } 
 
-        final_output_json = json.dumps(final_output, default=str, indent=4)     
+#         final_output_json = json.dumps(final_output, default=str, indent=4)     
         
     
-        logging.info("Successfully processed and generated task history output.")
+#         logging.info("Successfully processed and generated task history output.")
     
-        return func.HttpResponse(
-            final_output_json,
-            mimetype="application/json",
-            status_code=200
-        )
+#         return func.HttpResponse(
+#             final_output_json,
+#             mimetype="application/json",
+#             status_code=200
+#         )
 
     
-    except Exception as e:
-        logging.exception("An unexpected error occurred in main function.")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
+#     except Exception as e:
+#         logging.exception("An unexpected error occurred in main function.")
+#         return func.HttpResponse(
+#             json.dumps({"error": "Something went wrong.", "details": str(e)}),
+#             mimetype="application/json",
+#             status_code=500
+#         )
         
        
-@app.function_name(name="impacttracker_leaders")
-@app.route(route="impacttracker/leadership", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Retrieves the list of leadership contacts for impact tracker submissions.
+# @app.function_name(name="impacttracker_leaders")
+# @app.route(route="impacttracker/leadership", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+# def impacttracker_leaders(req: func.HttpRequest) -> func.HttpResponse:
+#     """
+#     Retrieves the list of leadership contacts for impact tracker submissions.
     
-    Args:
-        req (func.HttpRequest): HTTP POST request object.
-            - No parameters required.
+#     Args:
+#         req (func.HttpRequest): HTTP POST request object.
+#             - No parameters required.
     
-    Request:
-        POST /api/impacttracker/leadership
-        Headers: x-functions-key (required), Content-Type: application/json
-        Body: {} or {"parameters": {}}
+#     Request:
+#         POST /api/impacttracker/leadership
+#         Headers: x-functions-key (required), Content-Type: application/json
+#         Body: {} or {"parameters": {}}
     
-    Response:
-        HTTP 200:
-            {
-                "success": true,
-                "data": [{...}],
-                "count": int,
-                "message": "Leadership list for Impact tracker retrieved successfully"
-            }
+#     Response:
+#         HTTP 200:
+#             {
+#                 "success": true,
+#                 "data": [{...}],
+#                 "count": int,
+#                 "message": "Leadership list for Impact tracker retrieved successfully"
+#             }
     
-    Error:
-        HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
-    """
-    logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
+#     Error:
+#         HTTP 500: {"error": "Something went wrong.", "details": "<error_message>"}
+#     """
+#     logging.info('Python HTTP trigger function processed a request for Prompt History from AAV2.')
 
-    try:        
-        data = get_impact_leadership()
+#     try:        
+#         data = get_impact_leadership()
 
-        final_output = {
-            "success": True,
-            "data": data,
-            "count": len(data),
-            "message": "Leadership list for Impact tracker retrieved successfully"
-        } 
+#         final_output = {
+#             "success": True,
+#             "data": data,
+#             "count": len(data),
+#             "message": "Leadership list for Impact tracker retrieved successfully"
+#         } 
 
-        final_output_json = json.dumps(final_output, default=str, indent=4)     
+#         final_output_json = json.dumps(final_output, default=str, indent=4)     
         
     
-        logging.info("Successfully processed and generated Leadership list for Impact tracker.")
+#         logging.info("Successfully processed and generated Leadership list for Impact tracker.")
     
-        return func.HttpResponse(
-            final_output_json,
-            mimetype="application/json",
-            status_code=200
-        )
+#         return func.HttpResponse(
+#             final_output_json,
+#             mimetype="application/json",
+#             status_code=200
+#         )
 
     
-    except Exception as e:
-        logging.exception("An unexpected error occurred in main function.")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
+#     except Exception as e:
+#         logging.exception("An unexpected error occurred in main function.")
+#         return func.HttpResponse(
+#             json.dumps({"error": "Something went wrong.", "details": str(e)}),
+#             mimetype="application/json",
+#             status_code=500
+#         )
 
 
 
-@app.function_name(name="impacttracker_update")
-@app.route(route="impacttracker/update", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Submits impact tracker feedback and task submissions for a user.
+# @app.function_name(name="impacttracker_update")
+# @app.route(route="impacttracker/update", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+# def impacttracker_update(req: func.HttpRequest) -> func.HttpResponse:
+#     """
+#     Submits impact tracker feedback and task submissions for a user.
     
-    Args:
-        req (func.HttpRequest): HTTP POST request object.
-            - user_email (str, required): User's email address.
-            - task_submissions (list, required): List of task submission objects with impact data.
+#     Args:
+#         req (func.HttpRequest): HTTP POST request object.
+#             - user_email (str, required): User's email address.
+#             - task_submissions (list, required): List of task submission objects with impact data.
     
-    Request:
-        POST /api/impacttracker/update
-        Headers: x-functions-key (required), Content-Type: application/json
-        Body:
-        {
-            "parameters": {
-                "user_email": "string",
-                "task_submissions": [
-                    {
-                        "task_id": "string",
-                        "impact_description": "string",
-                        "leader_id": "string"
-                    }
-                ]
-            }
-        }
+#     Request:
+#         POST /api/impacttracker/update
+#         Headers: x-functions-key (required), Content-Type: application/json
+#         Body:
+#         {
+#             "parameters": {
+#                 "user_email": "string",
+#                 "task_submissions": [
+#                     {
+#                         "task_id": "string",
+#                         "impact_description": "string",
+#                         "leader_id": "string"
+#                     }
+#                 ]
+#             }
+#         }
     
-    Response:
-        HTTP 200:
-            {
-                "success": true,
-                "data": {
-                    "submission_id": "string",
-                    "submitted_at": "string",
-                    "tasks_submitted": int,
-                    "tasks_not_submitted": int
-                },
-                "message": "Impact feedback submitted successfully"
-            }
+#     Response:
+#         HTTP 200:
+#             {
+#                 "success": true,
+#                 "data": {
+#                     "submission_id": "string",
+#                     "submitted_at": "string",
+#                     "tasks_submitted": int,
+#                     "tasks_not_submitted": int
+#                 },
+#                 "message": "Impact feedback submitted successfully"
+#             }
     
-    Error:
-        HTTP 400: {"error": "User email is required"}
-        HTTP 500: {"error": "Failed to submit impact"} | {"error": "Something went wrong.", "details": "<error_message>"}
-    """
-    logging.info('Python HTTP trigger function processed a request for Impact Tracker Update.')
+#     Error:
+#         HTTP 400: {"error": "User email is required"}
+#         HTTP 500: {"error": "Failed to submit impact"} | {"error": "Something went wrong.", "details": "<error_message>"}
+#     """
+#     logging.info('Python HTTP trigger function processed a request for Impact Tracker Update.')
 
-    try:
-        req_json = req.get_json()
-        parameters = req_json["parameters"]
+#     try:
+#         req_json = req.get_json()
+#         parameters = req_json["parameters"]
 
-        user_email = parameters.get('user_email')
-        task_submissions = parameters.get('task_submissions')
+#         user_email = parameters.get('user_email')
+#         task_submissions = parameters.get('task_submissions')
 
-        if not user_email:
-            return func.HttpResponse(
-                json.dumps({"error": "User email is required"}),
-                mimetype="application/json",
-                status_code=400
-            )
+#         if not user_email:
+#             return func.HttpResponse(
+#                 json.dumps({"error": "User email is required"}),
+#                 mimetype="application/json",
+#                 status_code=400
+#             )
 
-        # Call the utility function to update impact tracker
-        submission_results, inserted_uuid, impact_updated_on = update_impact_tracker(user_email, task_submissions)
+#         # Call the utility function to update impact tracker
+#         submission_results, inserted_uuid, impact_updated_on = update_impact_tracker(user_email, task_submissions)
 
-        if len(submission_results["success"]) == 0:
-            return func.HttpResponse(
-                json.dumps({"error": "Failed to submit impact"}),
-                mimetype="application/json",
-                status_code=500
-            )
+#         if len(submission_results["success"]) == 0:
+#             return func.HttpResponse(
+#                 json.dumps({"error": "Failed to submit impact"}),
+#                 mimetype="application/json",
+#                 status_code=500
+#             )
 
-        final_output = {
-            "success": True,
-            "data": {
-                "submission_id": inserted_uuid,
-                "submitted_at": impact_updated_on,
-                "tasks_submitted": len(submission_results["success"]),
-                "tasks_not_submitted": len(submission_results["failed"])
-            },
-            "message": "Impact feedback submitted successfully"
-        }
+#         final_output = {
+#             "success": True,
+#             "data": {
+#                 "submission_id": inserted_uuid,
+#                 "submitted_at": impact_updated_on,
+#                 "tasks_submitted": len(submission_results["success"]),
+#                 "tasks_not_submitted": len(submission_results["failed"])
+#             },
+#             "message": "Impact feedback submitted successfully"
+#         }
 
-        final_output_json = json.dumps(final_output, default=str, indent=4)
+#         final_output_json = json.dumps(final_output, default=str, indent=4)
 
-        logging.info("Successfully submitted task impact.")
+#         logging.info("Successfully submitted task impact.")
 
-        return func.HttpResponse(
-            final_output_json,
-            mimetype="application/json",
-            status_code=200
-        )
+#         return func.HttpResponse(
+#             final_output_json,
+#             mimetype="application/json",
+#             status_code=200
+#         )
 
-    except Exception as e:
-        logging.exception("An unexpected error occurred in impacttracker_update function.")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
-
-
-
-@app.function_name(name="impacttracker_snooze")
-@app.route(route="impacttracker/snooze", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
-    logging.info('Python HTTP trigger function processed a request for Impact Tracker Snooze.')
-
-    try:
-        req_json = req.get_json()
-        parameters = req_json["parameters"]
-
-        user_email = parameters.get('user_email')
-        snooze_days = parameters.get('snooze_days')
-        reason = parameters.get('snooze_reason')
-
-        if not user_email:
-            return func.HttpResponse(
-                json.dumps({"error": "User email is required"}),
-                mimetype="application/json",
-                status_code=400
-            )
-
-        try:
-            snooze_days = int(snooze_days)
-        except ValueError:
-            return func.HttpResponse(
-                json.dumps({"error": "snooze_days should be a number"}),
-                mimetype="application/json",
-                status_code=400
-            )
-
-        # Call the utility function to snooze impact tracker
-        snooze_until = snooze_impact_tracker(user_email, snooze_days, reason)
-
-        final_output = {
-            "success": True,
-            "data": {
-                "snooze_until": snooze_until
-            },
-            "message": f"Modal snoozed for {snooze_days} days"
-        }
-
-        final_output_json = json.dumps(final_output, default=str, indent=4)
-
-        logging.info("Successfully processed impact tracker snooze.")
-
-        return func.HttpResponse(
-            final_output_json,
-            mimetype="application/json",
-            status_code=200
-        )
-
-    except Exception as e:
-        logging.exception("An unexpected error occurred in impacttracker_snooze function.")
-        return func.HttpResponse(
-            json.dumps({"error": "Something went wrong.", "details": str(e)}),
-            mimetype="application/json",
-            status_code=500
-        )
+#     except Exception as e:
+#         logging.exception("An unexpected error occurred in impacttracker_update function.")
+#         return func.HttpResponse(
+#             json.dumps({"error": "Something went wrong.", "details": str(e)}),
+#             mimetype="application/json",
+#             status_code=500
+#         )
 
 
 
-@app.function_name(name="impacttracker_mail_trigger")
-@app.timer_trigger(schedule="0 0 9 * * 5",arg_name="impact_mail_timer",run_on_startup=False)
-def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
+# @app.function_name(name="impacttracker_snooze")
+# @app.route(route="impacttracker/snooze", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+# def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
+#     logging.info('Python HTTP trigger function processed a request for Impact Tracker Snooze.')
+
+#     try:
+#         req_json = req.get_json()
+#         parameters = req_json["parameters"]
+
+#         user_email = parameters.get('user_email')
+#         snooze_days = parameters.get('snooze_days')
+#         reason = parameters.get('snooze_reason')
+
+#         if not user_email:
+#             return func.HttpResponse(
+#                 json.dumps({"error": "User email is required"}),
+#                 mimetype="application/json",
+#                 status_code=400
+#             )
+
+#         try:
+#             snooze_days = int(snooze_days)
+#         except ValueError:
+#             return func.HttpResponse(
+#                 json.dumps({"error": "snooze_days should be a number"}),
+#                 mimetype="application/json",
+#                 status_code=400
+#             )
+
+#         # Call the utility function to snooze impact tracker
+#         snooze_until = snooze_impact_tracker(user_email, snooze_days, reason)
+
+#         final_output = {
+#             "success": True,
+#             "data": {
+#                 "snooze_until": snooze_until
+#             },
+#             "message": f"Modal snoozed for {snooze_days} days"
+#         }
+
+#         final_output_json = json.dumps(final_output, default=str, indent=4)
+
+#         logging.info("Successfully processed impact tracker snooze.")
+
+#         return func.HttpResponse(
+#             final_output_json,
+#             mimetype="application/json",
+#             status_code=200
+#         )
+
+#     except Exception as e:
+#         logging.exception("An unexpected error occurred in impacttracker_snooze function.")
+#         return func.HttpResponse(
+#             json.dumps({"error": "Something went wrong.", "details": str(e)}),
+#             mimetype="application/json",
+#             status_code=500
+#         )
+
+
+
+# @app.function_name(name="impacttracker_mail_trigger")
+# @app.timer_trigger(schedule="0 0 9 * * 5",arg_name="impact_mail_timer",run_on_startup=False)
+# def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
     
-    if impact_mail_timer.past_due:
-        logging.info('The timer is past due!')
+#     if impact_mail_timer.past_due:
+#         logging.info('The timer is past due!')
 
-    unique_users = get_unique_ama_users()  
+#     unique_users = get_unique_ama_users()  
 
-    if(int(trigger_impact_intercept)==1):  
-        success, response_data = process_impact_tracker_emails(unique_users)
-        utc_timestamp = datetime.now(timezone.utc).isoformat()
+#     if(int(trigger_impact_intercept)==1):  
+#         success, response_data = process_impact_tracker_emails(unique_users)
+#         utc_timestamp = datetime.now(timezone.utc).isoformat()
     
-        logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
-        logging.info('Email sending results: %s', json.dumps(response_data))
-    else:
-        logging.info('Impact Tracker email trigger function skipped at %s as per configuration settings', utc_timestamp)
+#         logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
+#         logging.info('Email sending results: %s', json.dumps(response_data))
+#     else:
+#         logging.info('Impact Tracker email trigger function skipped at %s as per configuration settings', utc_timestamp)
 
 
-@app.function_name(name="impacttracker_mail")
-@app.route(route="impacttracker/mail", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
-    try:
+# @app.function_name(name="impacttracker_mail")
+# @app.route(route="impacttracker/mail", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+# def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
+#     try:
         
-        req_json = req.get_json()
-        parameters = req_json["parameters"]
+#         req_json = req.get_json()
+#         parameters = req_json["parameters"]
         
         
-        user_email = parameters.get('user_email')
+#         user_email = parameters.get('user_email')
         
-        if not user_email:
-            unique_users = get_unique_ama_users()  
-        else:
-            unique_users = [{'user_email':user_email}]      
+#         if not user_email:
+#             unique_users = get_unique_ama_users()  
+#         else:
+#             unique_users = [{'user_email':user_email}]      
        
-        success, response_data = process_impact_tracker_emails(unique_users)
-        utc_timestamp = datetime.now(timezone.utc).isoformat()
+#         success, response_data = process_impact_tracker_emails(unique_users)
+#         utc_timestamp = datetime.now(timezone.utc).isoformat()
     
-        logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
-        logging.info('Email sending results: %s', json.dumps(response_data))
+#         logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
+#         logging.info('Email sending results: %s', json.dumps(response_data))
       
-        return func.HttpResponse(
-            json.dumps(response_data, default=str),
-            mimetype="application/json",
-            status_code=200 if success else 207  # Use 207 Multi-Status when some emails failed
-        )
+#         return func.HttpResponse(
+#             json.dumps(response_data, default=str),
+#             mimetype="application/json",
+#             status_code=200 if success else 207  # Use 207 Multi-Status when some emails failed
+#         )
         
-    except Exception as e:
-        logging.exception("An unexpected error occurred in impacttracker_mail function")
-        return func.HttpResponse(
-            json.dumps({
-                "success": False,
-                "error": "Something went wrong",
-                "details": str(e)
-            }),
-            mimetype="application/json",
-            status_code=500
-        )
+#     except Exception as e:
+#         logging.exception("An unexpected error occurred in impacttracker_mail function")
+#         return func.HttpResponse(
+#             json.dumps({
+#                 "success": False,
+#                 "error": "Something went wrong",
+#                 "details": str(e)
+#             }),
+#             mimetype="application/json",
+#             status_code=500
+#         )
 
 
 
 
-@app.function_name(name="health_check_timer")
-@app.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
-def health_check_timer(health_timer: func.TimerRequest) -> None:
-    """
-    Timer trigger that runs every 1 hour to test critical functions.
+# @app.function_name(name="health_check_timer")
+# @app.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
+# def health_check_timer(health_timer: func.TimerRequest) -> None:
+#     """
+#     Timer trigger that runs every 1 hour to test critical functions.
 
-    """
-    # Check if health check is enabled via environment variable (default: 1 = enabled)
-    run_health_check = int(os.getenv("RUN_HEALTH_CHECK", "1"))
+#     """
+#     # Check if health check is enabled via environment variable (default: 1 = enabled)
+#     run_health_check = int(os.getenv("RUN_HEALTH_CHECK", "1"))
     
-    if run_health_check != 1:
-        logging.info('[HEALTH CHECK] Health check disabled via RUN_HEALTH_CHECK environment variable. Skipping execution.')
-        return
+#     if run_health_check != 1:
+#         logging.info('[HEALTH CHECK] Health check disabled via RUN_HEALTH_CHECK environment variable. Skipping execution.')
+#         return
     
-    if health_timer.past_due:
-        logging.warning('[HEALTH CHECK] Timer is past due!')
+#     if health_timer.past_due:
+#         logging.warning('[HEALTH CHECK] Timer is past due!')
 
-    utc_timestamp = datetime.now(timezone.utc).isoformat()
-    logging.info('='*80)
-    logging.info('[HEALTH CHECK] Timer triggered at %s', utc_timestamp)
-    logging.info('='*80)
+#     utc_timestamp = datetime.now(timezone.utc).isoformat()
+#     logging.info('='*80)
+#     logging.info('[HEALTH CHECK] Timer triggered at %s', utc_timestamp)
+#     logging.info('='*80)
 
-    from utils.utils_health import run_all_health_checks
+#     from utils.utils_health import run_all_health_checks
 
-    health_results = run_all_health_checks(trigger="timer")
+#     health_results = run_all_health_checks(trigger="timer")
 
-    # Summary
-    logging.info('='*80)
-    logging.info('[HEALTH CHECK] SUMMARY')
-    logging.info('='*80)
-    logging.info(f'Overall Status: {health_results["overall_status"].upper()}')
-    logging.info(f'Total Checks: {health_results["summary"]["total_checks"]}')
-    logging.info(f'Passed: {health_results["summary"]["passed"]}')
-    logging.info(f'Failed: {health_results["summary"]["failed"]}')
-    logging.info(f'Avg Latency: {health_results["summary"]["avg_latency"]:.3f}s')
+#     # Summary
+#     logging.info('='*80)
+#     logging.info('[HEALTH CHECK] SUMMARY')
+#     logging.info('='*80)
+#     logging.info(f'Overall Status: {health_results["overall_status"].upper()}')
+#     logging.info(f'Total Checks: {health_results["summary"]["total_checks"]}')
+#     logging.info(f'Passed: {health_results["summary"]["passed"]}')
+#     logging.info(f'Failed: {health_results["summary"]["failed"]}')
+#     logging.info(f'Avg Latency: {health_results["summary"]["avg_latency"]:.3f}s')
 
-    # Log individual check results
-    for check in health_results["checks"]:
-        status_symbol = "OK" if check["status"] == "healthy" else "FAIL"
-        slow_indicator = " SLOW" if check.get("is_slow", False) else ""
-        logging.info(f'{status_symbol}{slow_indicator} {check["category"]} - {check["instance"]}: '
-                    f'{check["latency_seconds"]:.3f}s')
+#     # Log individual check results
+#     for check in health_results["checks"]:
+#         status_symbol = "OK" if check["status"] == "healthy" else "FAIL"
+#         slow_indicator = " SLOW" if check.get("is_slow", False) else ""
+#         logging.info(f'{status_symbol}{slow_indicator} {check["category"]} - {check["instance"]}: '
+#                     f'{check["latency_seconds"]:.3f}s')
 
-    logging.info('='*80)
+#     logging.info('='*80)
 
-    if health_results["overall_status"] == "unhealthy":
-        logging.error('ALERT: Health check detected failures! Please investigate.')
-        logging.error('Failed checks:')
-        for check in health_results["checks"]:
-            if check["status"] != "healthy":
-                logging.error(f'  - {check["category"]} ({check["instance"]}): {check.get("error", "Unknown error")}')
-    else:
-        logging.info('All health checks passed successfully.')
+#     if health_results["overall_status"] == "unhealthy":
+#         logging.error('ALERT: Health check detected failures! Please investigate.')
+#         logging.error('Failed checks:')
+#         for check in health_results["checks"]:
+#             if check["status"] != "healthy":
+#                 logging.error(f'  - {check["category"]} ({check["instance"]}): {check.get("error", "Unknown error")}')
+#     else:
+#         logging.info('All health checks passed successfully.')
 
-    # Log full results as JSON for Application Insights
-    logging.info(f'Health check JSON results: {json.dumps(health_results, indent=2)}')
+#     # Log full results as JSON for Application Insights
+#     logging.info(f'Health check JSON results: {json.dumps(health_results, indent=2)}')
 
 
 #----------- Stress Testing ------------------------------------
@@ -3282,21 +3276,16 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="ListUserDocuments")
-@app.route(route="my_blogs", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="my_blogs", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def my_blogs(req: func.HttpRequest) -> func.HttpResponse:
     """
     Get list of documents uploaded by user
     
-    Request (JSON):
-        {
-            "parameters": {
-                "user_email": "john@company.com"
-            }
-        }
+    Request (Query Parameters):
+        GET /api/my_blogs?user_email=john@company.com
     """
     try:
-        req_json = req.get_json()
-        user_email = req_json.get("parameters", {}).get("user_email")
+        user_email = req.params.get("user_email")
         
         if not user_email:
             return func.HttpResponse(json.dumps({"error": "Missing user_email"}), status_code=400, mimetype="application/json")
@@ -3329,24 +3318,17 @@ def my_blogs(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="PreviewDocument")
-@app.route(route="preview", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="preview", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def preview(req: func.HttpRequest) -> func.HttpResponse:
     """
     Preview document content
     
-    Request (JSON):
-        {
-            "parameters": {
-                "user_email": "john@company.com",
-                "file_name": "document.pdf"
-            }
-        }
+    Request (Query Parameters):
+        GET /api/preview?user_email=john@company.com&file_name=document.pdf
     """
     try:
-        req_json = req.get_json()
-        params = req_json.get("parameters", {})
-        user_email = params.get("user_email")
-        file_name = params.get("file_name")
+        user_email = req.params.get("user_email")
+        file_name = req.params.get("file_name")
         
         if not user_email or not file_name:
             return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
@@ -3391,24 +3373,22 @@ def preview(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="DeleteDocument")
-@app.route(route="delete", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def delete_document_from_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
+@app.route(route="delete", methods=["DELETE"], auth_level=func.AuthLevel.FUNCTION)
+def delete_document_handler(req: func.HttpRequest) -> func.HttpResponse:
     """
-    Delete document
+    Delete document from SharePoint
     
-    Request (JSON):
-        {
-            "parameters": {
-                "user_email": "john@company.com",
-                "file_name": "document.pdf"
-            }
-        }
+    Request (Query Parameters):
+        DELETE /api/delete?file_name=document.pdf&user_email=john@company.com
+    
+    OR with SharePoint IDs (direct):
+        DELETE /api/delete?sharepoint_item_id=<id>&drive_id=<id>&file_name=<name>&user_email=<email>
     """
     try:
-        req_json = req.get_json()
-        params = req_json.get("parameters", {})
-        user_email = params.get("user_email")
-        file_name = params.get("file_name")
+        file_name = req.params.get("file_name")
+        user_email = req.params.get("user_email")
+        sharepoint_item_id = req.params.get("sharepoint_item_id")
+        drive_id = req.params.get("drive_id")
         
         if not user_email or not file_name:
             return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
@@ -3445,5 +3425,5 @@ def delete_document_from_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json"
         )
     except Exception as e:
-        logging.error(f"Error in delete_document_from_sharepoint: {str(e)}", exc_info=True)
+        logging.error(f"Error in delete_document_handler: {str(e)}", exc_info=True)
         return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
