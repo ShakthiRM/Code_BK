@@ -423,6 +423,8 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             logging.info(f"File uploaded successfully to SharePoint: {file_name}")
             
             # STEP 5: UPDATE DocumentUpload table with SharePoint metadata
+            db_update_success = False
+            db_update_error = None
             try:
                 update_upload_status(
                     file_name=file_name,
@@ -435,27 +437,44 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     file_size_bytes=upload_result.get('size')
                 )
                 logging.info(f"Database record updated with SharePoint metadata for {file_name}")
+                db_update_success = True
             except Exception as db_update_err:
-                logging.warning(f"Database update warning: {db_update_err}")
+                db_update_error = str(db_update_err)
+                logging.error(f"Database update error: {db_update_error}")
             
             # STEP 6: Build response
-            response_body = {
-                "status": "success",
-                "message": "Document uploaded and converted successfully",
-                "file_name": file_name,
-                "file_id": upload_result.get('file_id'),
-                "size": upload_result.get('size'),
-                "webUrl": upload_result.get('webUrl'),
-                "folder_path": folder_path,
-                "created": upload_result.get('created'),
-                "modified": upload_result.get('modified'),
-                "upload_record": "Database entry created"
-            }
-            return func.HttpResponse(
-                body=json.dumps(response_body),
-                mimetype="application/json",
-                status_code=200
-            )
+            if db_update_success:
+                response_body = {
+                    "status": "success",
+                    "message": "Document uploaded and converted successfully",
+                    "file_name": file_name,
+                    "file_id": upload_result.get('file_id'),
+                    "size": upload_result.get('size'),
+                    "webUrl": upload_result.get('webUrl'),
+                    "folder_path": folder_path,
+                    "created": upload_result.get('created'),
+                    "modified": upload_result.get('modified'),
+                    "upload_record": "Database entry updated successfully"
+                }
+                return func.HttpResponse(
+                    body=json.dumps(response_body),
+                    mimetype="application/json",
+                    status_code=200
+                )
+            else:
+                response_body = {
+                    "status": "error",
+                    "message": "File uploaded to SharePoint but failed to update database",
+                    "file_name": file_name,
+                    "file_id": upload_result.get('file_id'),
+                    "error": db_update_error,
+                    "upload_record": "Database update failed"
+                }
+                return func.HttpResponse(
+                    body=json.dumps(response_body),
+                    mimetype="application/json",
+                    status_code=500
+                )
         else:
             logging.error(f"File upload failed: {upload_result.get('error')}")
             
