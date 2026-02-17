@@ -1064,13 +1064,13 @@ def insert_upload_record(
         
         query = f"""
         INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-            FileName, FileType, UserEmail, Status,
+            DocId, FileName, FileType, UserEmail, Status,
             Timestamp, CreatedTime, UpdatedTime
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """
         
         cursor.execute(query, (
-            file_name, file_type, user_email,
+            file_name, file_name, file_type, user_email,
             'pending', curr_time, curr_time, curr_time
         ))
         
@@ -1154,7 +1154,7 @@ def update_upload_status(
         params.append(user_email)
         
         update_clause = ", ".join(updates)
-        query = f"UPDATE {DOC_UPLOAD_TABLE} SET {update_clause} WHERE FileName = ? AND UserEmail = ?"
+        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE FileName = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
         conn.commit()
@@ -1192,7 +1192,7 @@ def get_upload_record(file_name: str, user_email: str) -> Optional[Dict]:
             SharepointFolderPath, SharepointItemId, SharepointDriveId,
             SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
             Timestamp, CreatedTime, UpdatedTime
-        FROM {DOC_UPLOAD_TABLE}
+        FROM staging.{DOC_UPLOAD_TABLE}
         WHERE FileName = ? AND UserEmail = ?
         """
         
@@ -1243,7 +1243,7 @@ def get_user_uploads(
             SharepointFolderPath, SharepointItemId, SharepointDriveId,
             SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
             Timestamp, CreatedTime, UpdatedTime
-        FROM {DOC_UPLOAD_TABLE}
+        FROM staging.{DOC_UPLOAD_TABLE}
         WHERE UserEmail = ? AND Status != 'deleted'
         ORDER BY UpdatedTime DESC
         """
@@ -1342,7 +1342,7 @@ def mark_upload_deleted(
         
         # Mark upload as deleted in DocumentUpload table
         update_query = f"""
-        UPDATE {DOC_UPLOAD_TABLE}
+        UPDATE staging.{DOC_UPLOAD_TABLE}
         SET Status = ?, UpdatedTime = ?
         WHERE FileName = ? AND UserEmail = ?
         """
