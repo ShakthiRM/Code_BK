@@ -620,16 +620,6 @@ def extract_text_from_document(
                     logger.warning("python-docx not installed, returning raw content")
                     extraction_method = "raw_binary"
                     text = f"[Binary content: {len(file_content)} bytes]"
-                except Exception as docx_error:
-                    error_str = str(docx_error).lower()
-                    if "not a zip file" in error_str or "bad magic number" in error_str:
-                        logger.error(f"File '{file_name}' is corrupted or not a valid DOCX file: {str(docx_error)}")
-                        extraction_method = "docx_invalid"
-                        text = f"[Error: File is corrupted or not a valid DOCX format. Please re-upload the file. Details: {str(docx_error)}]"
-                    else:
-                        logger.error(f"Error extracting from DOCX: {str(docx_error)}")
-                        extraction_method = "docx_error"
-                        text = f"[Error extracting DOCX content: {str(docx_error)}]"
             
             # Try PDF
             elif lower_name.endswith('.pdf'):
@@ -666,17 +656,9 @@ def extract_text_from_document(
                     text = f"[Binary file: {len(file_content)} bytes - not text extractable]"
         
         except Exception as extract_error:
-            error_str = str(extract_error).lower()
             logger.warning(f"Error extracting text: {str(extract_error)}")
             extraction_method = "error"
-            
-            # Provide specific guidance for common errors
-            if "not a zip file" in error_str or "bad magic number" in error_str:
-                text = f"[Error: File appears to be corrupted or not a valid document format. Please re-upload the file.]"
-            elif "permission" in error_str or "access" in error_str:
-                text = f"[Error: Permission denied when reading file.]"
-            else:
-                text = f"[Error reading file: {str(extract_error)}]"
+            text = f"[Error reading file: {str(extract_error)}]"
         
         result = {
             "status": "success",
@@ -1172,7 +1154,7 @@ def update_upload_status(
         params.append(user_email)
         
         update_clause = ", ".join(updates)
-        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
+        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE FileName = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
         conn.commit()
@@ -1194,7 +1176,7 @@ def get_upload_record(file_name: str, user_email: str) -> Optional[Dict]:
     Get upload record by file_name and user_email
     
     Args:
-        file_name: File name (used as DocId)
+        file_name: File name
         user_email: User email address
         
     Returns:
@@ -1211,7 +1193,7 @@ def get_upload_record(file_name: str, user_email: str) -> Optional[Dict]:
             SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
             Timestamp, CreatedTime, UpdatedTime
         FROM staging.{DOC_UPLOAD_TABLE}
-        WHERE DocId = ? AND UserEmail = ?
+        WHERE FileName = ? AND UserEmail = ?
         """
         
         cursor.execute(query, (file_name, user_email))
@@ -1344,13 +1326,12 @@ def mark_upload_deleted(
         # Insert into DocumentDelete (audit table)
         delete_query = f"""
         INSERT INTO staging.{DOC_DELETE_TABLE} (
-            DocId, File_Name, UserEmail, SharepointItemId,
+            File_Name, UserEmail, SharepointItemId,
             OriginalCreatedTime, DeletedTime, Status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?)
         """
         
         cursor.execute(delete_query, (
-            file_name,
             file_name,
             user_email,
             upload_record.get('SharepointItemId'),
@@ -1359,14 +1340,14 @@ def mark_upload_deleted(
             'deleted'
         ))
         
-        # Also mark the original upload record as deleted
-        update_upload_query = f"""
+        # Mark upload as deleted in DocumentUpload table
+        update_query = f"""
         UPDATE staging.{DOC_UPLOAD_TABLE}
         SET Status = ?, UpdatedTime = ?
-        WHERE DocId = ? AND UserEmail = ?
+        WHERE FileName = ? AND UserEmail = ?
         """
         
-        cursor.execute(update_upload_query, ('deleted', curr_time, file_name, user_email))
+        cursor.execute(update_query, ('deleted', curr_time, file_name, user_email))
         
         conn.commit()
         cursor.close()

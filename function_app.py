@@ -229,32 +229,34 @@ def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="upload_text_to_sharepoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
     """
-    Upload file to SharePoint with SQL table updates.
+    Upload text content to SharePoint with automatic .docx conversion and SQL table updates.
     
-    Supports multipart form data with file upload.
-    Supports: PDF, DOCX, XLSX, PPTX, TXT, and other file types.
+    This endpoint converts text content into a .docx document and uploads it to SharePoint,
+    then records all metadata in the SQL database.
     
     Request:
         Method: POST
         URL: /api/upload_text_to_sharepoint
-        Headers: Content-Type: multipart/form-data
+        Headers: Content-Type: application/json
         
-        Form Data:
-        - file: (binary) The file to upload
-        - user_email: (string) User email address
-        - FolderPath: (string, optional) SharePoint folder path (default: "User Uploaded Documents")
+        Body:
+        {
+            "Text": "Hi, This is moses",
+            "FolderPath": "User Uploaded Files",
+            "FileName": "Document1.docx",
+            "UserEmail": "v-kmosha@microsoft.com"
+        }
         
     Response:
         Success (HTTP 200):
         {
             "status": "success",
-            "message": "File uploaded successfully",
-            "file_name": "Document1.pdf",
+            "message": "Document uploaded and converted successfully",
+            "file_name": "Document1.docx",
             "file_id": "<sharepoint_file_id>",
-            "file_type": "pdf",
-            "size": 12345,
+            "size": <file_size_bytes>,
             "webUrl": "<sharepoint_url>",
-            "folder_path": "User Uploaded Documents",
+            "folder_path": "User Uploaded Files",
             "created": "<creation_timestamp>",
             "modified": "<modification_timestamp>",
             "upload_record": "Database entry created"
@@ -273,77 +275,76 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         }
     """
     try:
-        logging.info("SharePoint file upload initiated")
+        logging.info("SharePoint document upload initiated")
         
-        # 1. Parse multipart form data
-        form_data = req.form
-        files = req.files
-        
-        # Validate file upload
-        if 'file' not in files:
+        # Parse request body
+        try:
+            req_body = req.get_json()
+        except ValueError:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "message": "No file uploaded. Please select a file to upload."
+                    "message": "Invalid JSON in request body"
                 }),
                 mimetype="application/json",
                 status_code=400
             )
         
-        uploaded_file = files['file']
-        
-        # Validate file name
-        if not uploaded_file.filename or uploaded_file.filename == '':
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "message": "No file selected."
-                }),
-                mimetype="application/json",
-                status_code=400
-            )
-        
-        # Get form parameters
-        user_email = (form_data.get('user_email') or '').strip()
-        folder_path = (form_data.get('FolderPath') or 'User Uploaded Documents').strip()
+        # Extract parameters from payload
+        text_content = req_body.get('Text', '').strip()
+        folder_path = req_body.get('FolderPath', '').strip()
+        file_name = req_body.get('FileName', '').strip()
+        user_email = req_body.get('UserEmail', '').strip()
         
         # Validate required parameters
+        if not text_content:
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "message": "Missing required field: Text"
+                }),
+                mimetype="application/json",
+                status_code=400
+            )
+        
         if not user_email:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "message": "Missing required field: user_email"
+                    "message": "Missing required field: UserEmail"
                 }),
                 mimetype="application/json",
                 status_code=400
             )
         
-        # Extract file information
-        file_name = uploaded_file.filename
-        file_size = len(uploaded_file.stream.getvalue()) if hasattr(uploaded_file.stream, 'getvalue') else 0
+        if not folder_path:
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "message": "Missing required field: FolderPath"
+                }),
+                mimetype="application/json",
+                status_code=400
+            )
         
-        # Get file extension and type
-        file_ext = os.path.splitext(file_name)[1].lower().lstrip('.')
+        if not file_name:
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "message": "Missing required field: FileName"
+                }),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        # Ensure file has .docx extension
+        if not file_name.endswith('.docx'):
+            file_name = file_name.replace('.txt', '').replace('.docx', '') + '.docx'
+        
         file_name_without_ext = os.path.splitext(file_name)[0]
+        file_type = 'docx'
         
-        # Map file extensions to types
-        file_type_map = {
-            'pdf': 'pdf',
-            'docx': 'docx',
-            'doc': 'doc',
-            'xlsx': 'xlsx',
-            'xls': 'xls',
-            'pptx': 'pptx',
-            'ppt': 'ppt',
-            'txt': 'txt',
-            'md': 'markdown',
-            'csv': 'csv',
-            'json': 'json',
-            'xml': 'xml'
-        }
-        file_type = file_type_map.get(file_ext, file_ext if file_ext else 'unknown')
-        
-        logging.info(f"File upload parameters: file_name={file_name}, file_type={file_type}, file_size={file_size}, user_email={user_email}, folder_path={folder_path}")
+        logging.info(f"Document upload parameters: folder_path={folder_path}, file_name={file_name}, user_email={user_email}, text_length={len(text_content)}")
         
         # STEP 1: INSERT INTO DocumentUpload table (Status: pending)
         try:
@@ -369,16 +370,27 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         drive_id = site_drive.get('id')
         logging.info(f"Drive ID retrieved: {drive_id}")
         
-        # STEP 3: Read file content
+        # STEP 3: Create .docx document from text
         try:
-            file_content = uploaded_file.stream.getvalue()
-            logging.info(f"File read successfully: {len(file_content)} bytes")
-        except Exception as file_read_err:
-            logging.error(f"Error reading file: {str(file_read_err)}", exc_info=True)
+            doc = Document()
+            
+            # Add paragraphs from text (split by newlines)
+            for paragraph_text in text_content.split('\n'):
+                if paragraph_text.strip():
+                    doc.add_paragraph(paragraph_text)
+            
+            # Convert document to bytes
+            doc_stream = io.BytesIO()
+            doc.save(doc_stream)
+            file_content = doc_stream.getvalue()
+            
+            logging.info(f"DOCX file created: {len(file_content)} bytes")
+        except Exception as docx_err:
+            logging.error(f"Error creating DOCX file: {str(docx_err)}", exc_info=True)
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "error": f"Failed to read file: {str(file_read_err)}"
+                    "error": f"Failed to create DOCX document: {str(docx_err)}"
                 }),
                 mimetype="application/json",
                 status_code=500
@@ -422,7 +434,7 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     sharepoint_folder_path=folder_path,
                     sharepoint_drive_id=drive_id,
                     sharepoint_web_url=upload_result.get('webUrl'),
-                    file_size_bytes=len(file_content)
+                    file_size_bytes=upload_result.get('size')
                 )
                 logging.info(f"Database record updated with SharePoint metadata for {file_name}")
                 db_update_success = True
@@ -434,16 +446,15 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             if db_update_success:
                 response_body = {
                     "status": "success",
-                    "message": "File uploaded successfully",
+                    "message": "Document uploaded and converted successfully",
                     "file_name": file_name,
-                    "file_type": file_type,
-                    "file_size_bytes": len(file_content),
                     "file_id": upload_result.get('file_id'),
+                    "size": upload_result.get('size'),
                     "webUrl": upload_result.get('webUrl'),
                     "folder_path": folder_path,
                     "created": upload_result.get('created'),
                     "modified": upload_result.get('modified'),
-                    "upload_record": "Database entry created and updated successfully"
+                    "upload_record": "Database entry updated successfully"
                 }
                 return func.HttpResponse(
                     body=json.dumps(response_body),
@@ -455,13 +466,9 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     "status": "error",
                     "message": "File uploaded to SharePoint but failed to update database",
                     "file_name": file_name,
-                    "file_type": file_type,
-                    "file_size_bytes": len(file_content),
                     "file_id": upload_result.get('file_id'),
-                    "webUrl": upload_result.get('webUrl'),
-                    "folder_path": folder_path,
                     "error": db_update_error,
-                    "database_error": "Failed to update database table with SharePoint metadata"
+                    "upload_record": "Database update failed"
                 }
                 return func.HttpResponse(
                     body=json.dumps(response_body),
@@ -485,11 +492,8 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "message": "Failed to upload file to SharePoint",
-                    "file_name": file_name,
-                    "file_type": file_type,
-                    "file_size_bytes": len(file_content),
-                    "error": upload_result.get('error')
+                    "error": upload_result.get('error'),
+                    "file_name": file_name
                 }),
                 mimetype="application/json",
                 status_code=500
@@ -508,19 +512,21 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="ExploreSharePointFolder")
-@app.route(route="explore_folder", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="explore_folder", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
     """
     Explore a SharePoint folder and list all files with details.
-    
-    Request (Query Parameters):
-        GET /api/explore_folder?folder_path=User%20Uploaded%20Documents&drive_id=<drive_id>
     """
     try:
         logging.info("Folder exploration initiated")
         
-        folder_path = req.params.get('folder_path', '')
-        custom_drive_id = req.params.get('drive_id')
+        try:
+            req_body = req.get_json()
+            folder_path = req_body.get('folder_path', '')
+            custom_drive_id = req_body.get('drive_id')
+        except ValueError:
+            folder_path = req.params.get('folder_path', '')
+            custom_drive_id = req.params.get('drive_id')
         
         # Try Workload Identity Federation first if SPN is configured
         if SPN_CLIENT_ID and TENANT_ID:
@@ -3276,16 +3282,21 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="ListUserDocuments")
-@app.route(route="my_blogs", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="my_blogs", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def my_blogs(req: func.HttpRequest) -> func.HttpResponse:
     """
     Get list of documents uploaded by user
     
-    Request (Query Parameters):
-        GET /api/my_blogs?user_email=john@company.com
+    Request (JSON):
+        {
+            "parameters": {
+                "user_email": "john@company.com"
+            }
+        }
     """
     try:
-        user_email = req.params.get("user_email")
+        req_json = req.get_json()
+        user_email = req_json.get("parameters", {}).get("user_email")
         
         if not user_email:
             return func.HttpResponse(json.dumps({"error": "Missing user_email"}), status_code=400, mimetype="application/json")
@@ -3318,17 +3329,24 @@ def my_blogs(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="PreviewDocument")
-@app.route(route="preview", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+@app.route(route="preview", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def preview(req: func.HttpRequest) -> func.HttpResponse:
     """
     Preview document content
     
-    Request (Query Parameters):
-        GET /api/preview?user_email=john@company.com&file_name=document.pdf
+    Request (JSON):
+        {
+            "parameters": {
+                "user_email": "john@company.com",
+                "file_name": "document.pdf"
+            }
+        }
     """
     try:
-        user_email = req.params.get("user_email")
-        file_name = req.params.get("file_name")
+        req_json = req.get_json()
+        params = req_json.get("parameters", {})
+        user_email = params.get("user_email")
+        file_name = params.get("file_name")
         
         if not user_email or not file_name:
             return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
@@ -3373,22 +3391,24 @@ def preview(req: func.HttpRequest) -> func.HttpResponse:
 
 
 @app.function_name(name="DeleteDocument")
-@app.route(route="delete", methods=["DELETE"], auth_level=func.AuthLevel.FUNCTION)
-def delete_document_handler(req: func.HttpRequest) -> func.HttpResponse:
+@app.route(route="delete", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def delete_document_from_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
     """
-    Delete document from SharePoint
+    Delete document
     
-    Request (Query Parameters):
-        DELETE /api/delete?file_name=document.pdf&user_email=john@company.com
-    
-    OR with SharePoint IDs (direct):
-        DELETE /api/delete?sharepoint_item_id=<id>&drive_id=<id>&file_name=<name>&user_email=<email>
+    Request (JSON):
+        {
+            "parameters": {
+                "user_email": "john@company.com",
+                "file_name": "document.pdf"
+            }
+        }
     """
     try:
-        file_name = req.params.get("file_name")
-        user_email = req.params.get("user_email")
-        sharepoint_item_id = req.params.get("sharepoint_item_id")
-        drive_id = req.params.get("drive_id")
+        req_json = req.get_json()
+        params = req_json.get("parameters", {})
+        user_email = params.get("user_email")
+        file_name = params.get("file_name")
         
         if not user_email or not file_name:
             return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
@@ -3425,5 +3445,5 @@ def delete_document_handler(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json"
         )
     except Exception as e:
-        logging.error(f"Error in delete_document_handler: {str(e)}", exc_info=True)
+        logging.error(f"Error in delete_document_from_sharepoint: {str(e)}", exc_info=True)
         return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
