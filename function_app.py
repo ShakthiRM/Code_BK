@@ -753,7 +753,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             "BDM": ["BDM"],
             "Developers": ["Developers Overall", "AI Developer", "Developer Decision Maker", "Enterprise Developer", "ISV/SDC Developer"],
             "Gaming": ["General Gamers", "Xbox Gamers"],
-            "Individual Buyers": ["Ambitious Iworker"],
+            "Individual Buyers": ["Ambitious Iworker","Self-Employed Professional"],
             "ITDM": ["ITDM"],
             "iWorker":["iWorker"],
             "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
