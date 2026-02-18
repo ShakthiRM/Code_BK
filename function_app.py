@@ -241,7 +241,7 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         
         Form Fields:
         - file: The file to upload (required)
-        - dock_id: Document Identifier (required)
+        - doc_id: Document Identifier (required)
         - user_email: User's email address (required)
         
     Response:
@@ -272,177 +272,63 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         }
     """
     try:
-        logging.info("=" * 80)
-        logging.info("[UPLOAD_API] SharePoint document upload initiated")
-        logging.info("=" * 80)
+        # Parse multipart form data
+        form_data = req.form
+        files = req.files
         
-        # ===== STEP 1: Parse multipart form data =====
-        logging.info("[STEP 1] Parsing multipart form data...")
-        try:
-            form_data = req.form
-            files = req.files
-            logging.info(f"[STEP 1] Form fields received: {list(form_data.keys())}")
-            logging.info(f"[STEP 1] Files received: {list(files.keys())}")
-        except Exception as parse_err:
-            logging.error(f"[STEP 1] FAILED - Error parsing form data: {str(parse_err)}", exc_info=True)
-            return func.HttpResponse(
-                f"[STEP 1] Failed to parse multipart form data: {str(parse_err)}",
-                status_code=400
-            )
-        
-        # ===== STEP 2: Validate file upload =====
-        logging.info("[STEP 2] Validating file upload...")
+        # Validate file upload
         if 'file' not in files:
-            logging.warning("[STEP 2] FAILED - 'file' field not found in request")
-            logging.warning(f"[STEP 2] Available fields: {list(files.keys())}")
             return func.HttpResponse("No file uploaded. Please select a file to upload.", status_code=400)
         
         uploaded_file = files['file']
-        logging.info(f"[STEP 2] File received: {uploaded_file}")
-        
-        # ===== STEP 3: Validate file name =====
-        logging.info("[STEP 3] Validating file name...")
+
+        # Validate file name
         if not uploaded_file.filename or uploaded_file.filename == '':
-            logging.error("[STEP 3] FAILED - File name is empty or None")
             return func.HttpResponse("No file selected.", status_code=400)
-        
-        file_name = uploaded_file.filename
-        logging.info(f"[STEP 3] File name validated: {file_name}")
-        
-        # ===== STEP 4: Extract form fields =====
-        logging.info("[STEP 4] Extracting form fields (dock_id, user_email)...")
-        dock_id = form_data.get("dock_id")
+
+        # Get form fields
+        doc_id = form_data.get("doc_id")
         user_email = form_data.get("user_email")
-        file_type = "document"
         
-        logging.info(f"[STEP 4] dock_id: {dock_id}")
-        logging.info(f"[STEP 4] user_email: {user_email}")
-        logging.info(f"[STEP 4] file_type: {file_type}")
-        
-        # ===== STEP 5: Validate required fields =====
-        logging.info("[STEP 5] Validating required fields...")
-        if not dock_id:
-            logging.error("[STEP 5] FAILED - dock_id is missing or empty")
-            return func.HttpResponse("Missing required field: dock_id", status_code=400)
-        
-        if not user_email:
-            logging.error("[STEP 5] FAILED - user_email is missing or empty")
-            return func.HttpResponse("Missing required field: user_email", status_code=400)
-        
-        logging.info(f"[STEP 5] Both required fields validated successfully")
-        
-        # ===== STEP 6: Read file content =====
-        logging.info("[STEP 6] Reading file content from uploaded file...")
-        try:
-            file_content_bytes = uploaded_file.read()
-            logging.info(f"[STEP 6] File content read successfully: {len(file_content_bytes)} bytes")
-        except Exception as read_err:
-            logging.error(f"[STEP 6] FAILED - Error reading file content: {str(read_err)}", exc_info=True)
-            return func.HttpResponse(f"Failed to read file content: {str(read_err)}", status_code=400)
-        
-        # ===== STEP 7: Validate file content not empty =====
-        logging.info("[STEP 7] Validating file content is not empty...")
+        # Validate required fields
+        if not all([doc_id, user_email]):
+            return func.HttpResponse("Missing required fields: doc_id, user_email", status_code=400)
+
+        # Get file content and metadata
+        file_name = uploaded_file.filename
+        file_content_bytes = uploaded_file.read()
+       
+        # Validate file content
         if len(file_content_bytes) == 0:
-            logging.error("[STEP 7] FAILED - Uploaded file is empty (0 bytes)")
             return func.HttpResponse("Uploaded file is empty.", status_code=400)
         
-        logging.info(f"[STEP 7] File content validated - Size: {len(file_content_bytes)} bytes")
+        # Extract file extension from the original filename
+        file_extension = os.path.splitext(file_name)[1].lstrip('.')
         
-        # ===== STEP 8: Extract file type =====
-        logging.info("[STEP 8] Extracting file type from file name...")
-        try:
-            file_name_without_ext = os.path.splitext(file_name)[0]
-            file_ext = os.path.splitext(file_name)[1].lstrip('.')
-            logging.info(f"[STEP 8] File name without extension: {file_name_without_ext}")
-            logging.info(f"[STEP 8] File extension: {file_ext if file_ext else 'No extension'}")
-        except Exception as ext_err:
-            logging.warning(f"[STEP 8] WARNING - Error extracting file extension: {str(ext_err)}")
-            file_name_without_ext = file_name
-            file_ext = file_type
+        # Get access token
+        if SPN_CLIENT_ID and TENANT_ID:
+            token = get_access_token_via_workload_identity_federation()
+        else:
+            token = get_access_token_managed_identity()
         
-        # ===== STEP 9: Log summary of upload request =====
-        logging.info("-" * 80)
-        logging.info("[UPLOAD_SUMMARY] Request Summary:")
-        logging.info(f"  File Name: {file_name}")
-        logging.info(f"  File Size: {len(file_content_bytes)} bytes")
-        logging.info(f"  Document ID: {dock_id}")
-        logging.info(f"  User Email: {user_email}")
-        logging.info(f"  Target Folder: {SHAREPOINT_MAIN_FOLDER}")
-        logging.info("-" * 80)
+        # Get drive information
+        site_drive = get_site_drive_info(SITE_ID, token)
+        drive_id = site_drive.get('id')
         
-        # ===== STEP 10: Get access token =====
-        logging.info("[STEP 10] Acquiring SharePoint access token...")
-        try:
-            if SPN_CLIENT_ID and TENANT_ID:
-                logging.info(f"[STEP 10] Using Workload Identity Federation - SPN: {SPN_CLIENT_ID}")
-                token = get_access_token_via_workload_identity_federation()
-            else:
-                logging.info("[STEP 10] Using Managed Identity (direct)")
-                token = get_access_token_managed_identity()
-            
-            logging.info("[STEP 10] Access token acquired successfully")
-            logging.info(f"[STEP 10] Token length: {len(token)} characters")
-        except Exception as token_err:
-            logging.error(f"[STEP 10] FAILED - Error acquiring access token: {str(token_err)}", exc_info=True)
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": f"Failed to acquire access token: {str(token_err)}"
-                }),
-                mimetype="application/json",
-                status_code=500
-            )
-        
-        # ===== STEP 11: Get SharePoint site drive info =====
-        logging.info("[STEP 11] Retrieving SharePoint site drive information...")
-        try:
-            logging.info(f"[STEP 11] Site ID: {SITE_ID}")
-            site_drive = get_site_drive_info(SITE_ID, token)
-            drive_id = site_drive.get('id')
-            
-            if not drive_id:
-                logging.error("[STEP 11] FAILED - No drive ID returned from site")
-                logging.error(f"[STEP 11] Response: {site_drive}")
-                raise ValueError("Drive ID not found in response")
-            
-            logging.info(f"[STEP 11] Drive ID retrieved: {drive_id}")
-            logging.info(f"[STEP 11] Drive name: {site_drive.get('name', 'Unknown')}")
-        except Exception as drive_err:
-            logging.error(f"[STEP 11] FAILED - Error getting drive info: {str(drive_err)}", exc_info=True)
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": f"Failed to retrieve drive information: {str(drive_err)}"
-                }),
-                mimetype="application/json",
-                status_code=500
-            )
-        
-        # ===== STEP 12: Upload file to SharePoint =====
-        logging.info("[STEP 12] Uploading file to SharePoint...")
-        logging.info(f"[STEP 12] Upload parameters:")
-        logging.info(f"  - Drive ID: {drive_id}")
-        logging.info(f"  - Folder Path: {SHAREPOINT_MAIN_FOLDER}")
-        logging.info(f"  - File Name: {file_name_without_ext}")
-        logging.info(f"  - File Type: {file_type}")
-        logging.info(f"  - User Email: {user_email}")
-        logging.info(f"  - Content Size: {len(file_content_bytes)} bytes")
-        
+        # Upload file to SharePoint
         try:
             upload_result = upload_file(
                 drive_id=drive_id,
                 folder_path=SHAREPOINT_MAIN_FOLDER,
-                file_name=file_name_without_ext,
+                file_name=file_name,
                 file_content=file_content_bytes,
                 token=token,
                 user_email=user_email,
-                file_type=file_type,
+                file_type=None,
                 overwrite=True
             )
-            logging.info(f"[STEP 12] upload_file() returned with status: {upload_result.get('status')}")
         except Exception as upload_err:
-            logging.error(f"[STEP 12] FAILED - Error uploading to SharePoint: {str(upload_err)}", exc_info=True)
-            logging.error(f"[STEP 12] Exception type: {type(upload_err).__name__}")
+            logging.error(f"Error uploading to SharePoint: {str(upload_err)}", exc_info=True)
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
@@ -452,16 +338,7 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=500
             )
         
-        # ===== STEP 13: Check upload result status =====
-        logging.info("[STEP 13] Checking upload result status...")
         if upload_result.get("status") == "success":
-            logging.info("[STEP 13] Upload status: SUCCESS")
-            logging.info(f"[STEP 13] File ID: {upload_result.get('file_id')}")
-            logging.info(f"[STEP 13] File size: {upload_result.get('size')} bytes")
-            logging.info(f"[STEP 13] Web URL: {upload_result.get('webUrl')}")
-            
-            # ===== STEP 14: Build and return success response =====
-            logging.info("[STEP 14] Building success response...")
             response_body = {
                 "status": "success",
                 "message": "File uploaded successfully",
@@ -473,25 +350,17 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 "created": upload_result.get('created'),
                 "modified": upload_result.get('modified')
             }
-            
-            logging.info("=" * 80)
-            logging.info("[SUCCESS] File uploaded to SharePoint successfully!")
-            logging.info("=" * 80)
-            
             return func.HttpResponse(
                 body=json.dumps(response_body),
                 mimetype="application/json",
                 status_code=200
             )
         else:
-            logging.error(f"[STEP 13] Upload status: FAILED")
-            logging.error(f"[STEP 13] Error from upload_file: {upload_result.get('error')}")
-            logging.error(f"[STEP 13] Full upload result: {json.dumps(upload_result)}")
-            
+            logging.error(f"File upload failed: {upload_result.get('error')}")
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "error": upload_result.get('error', 'Unknown upload error'),
+                    "error": upload_result.get('error'),
                     "file_name": file_name
                 }),
                 mimetype="application/json",
@@ -499,18 +368,11 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             )
     
     except Exception as e:
-        logging.error("=" * 80)
-        logging.error("[FATAL_ERROR] Unexpected error in upload_text_to_sharepoint")
-        logging.error("=" * 80)
-        logging.error(f"[FATAL_ERROR] Exception type: {type(e).__name__}")
-        logging.error(f"[FATAL_ERROR] Exception message: {str(e)}", exc_info=True)
-        logging.error("=" * 80)
-        
+        logging.error(f"Unexpected error in upload_text_to_sharepoint: {str(e)}", exc_info=True)
         return func.HttpResponse(
             body=json.dumps({
                 "status": "error",
-                "error": f"Unexpected error: {str(e)}",
-                "error_type": type(e).__name__
+                "error": str(e)
             }),
             mimetype="application/json",
             status_code=500
@@ -585,7 +447,54 @@ def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="read_document", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def read_document(req: func.HttpRequest) -> func.HttpResponse:
     """
-    Read and extract text from a SharePoint document.
+    Read and extract structured content from SharePoint documents using Azure Document Intelligence.
+    
+    Uses Azure Document Intelligence for intelligent document analysis with support for:
+    - Any document format (PDF, DOCX, XLSX, CSV, TXT, Images, etc.)
+    - Structured extraction: Paragraphs with roles, tables, key-value pairs
+    - Markdown conversion for readable output
+    - Fallback to basic extraction if Document Intelligence is unavailable
+    
+    Request:
+        Method: POST
+        URL: /api/read_document
+        Content-Type: application/json
+        
+        Body:
+        {
+            "item_id": "<sharepoint_item_id>",  # Required
+            "drive_id": "<custom_drive_id>"     # Optional
+        }
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "file_name": "<filename>",
+            "file_size": <bytes>,
+            "extraction_method": "azure-document-intelligence",
+            "markdown_content": "<markdown_formatted_content>",
+            "content_length": <chars>,
+            "content_truncated": false,
+            "structured_data": {
+                "paragraphs": [
+                    {"content": "text", "role": "title|section|paragraph"},
+                    ...
+                ],
+                "tables": [
+                    {"table_number": 1, "rows": {...}},
+                    ...
+                ],
+                "key_value_pairs": [...]
+            },
+            "content": "<content_preview>"
+        }
+        
+        Error (HTTP 400/500):
+        {
+            "status": "error",
+            "error": "<error_message>"
+        }
     """
     try:
         logging.info("Document reading initiated")
@@ -623,7 +532,7 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
         result = extract_text_from_document(drive_id, item_id, token)
         
         status_code = 200 if result.get("status") == "success" else 500
-        logging.info(f"Document reading completed: {result.get('file_name')}")
+        logging.info(f"Document reading completed: {result.get('file_name')} using {result.get('extraction_method')}")
         return func.HttpResponse(
             body=json.dumps(result, indent=2),
             mimetype="application/json",

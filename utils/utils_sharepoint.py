@@ -11,9 +11,14 @@ import time
 import json
 from datetime import datetime, timezone
 from urllib.parse import quote
-from azure.identity import ManagedIdentityCredential, ClientAssertionCredential
+from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
 from pprint import pprint
 from typing import List, Dict, Optional, Tuple
+from io import BytesIO
+
+# Azure Document Intelligence imports
+from azure.ai.documentintelligence import DocumentIntelligenceClient
+from azure.ai.documentintelligence.models import DocumentContentFormat
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +29,9 @@ MANAGED_IDENTITY_CLIENT_ID = os.getenv('MANAGED_IDENTITY_CLIENT_ID')
 
 # Workload Identity Federation configuration
 SPN_CLIENT_ID = os.getenv('SPN_CLIENT_ID')
+
+# Azure Document Intelligence configuration
+DOCUMENTINTELLIGENCE_ENDPOINT = os.getenv('DOCUMENTINTELLIGENCE_ENDPOINT', 'https://cap-dev-dms-di.cognitiveservices.azure.com/')
 
 GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
 
@@ -567,17 +575,112 @@ def explore_folder_with_details(drive_id: str, item_id: str, token: str, folder_
         }
 
 
+
+
+# ============================================================================
+# AZURE DOCUMENT INTELLIGENCE HELPER
+# ============================================================================
+
+def extract_content_with_document_intelligence(file_content: bytes, file_name: str) -> Dict:
+    """
+    Extract structured content from documents using Azure Document Intelligence.
+    
+    Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other formats.
+    Uses prebuilt-layout model for structured content extraction.
+    
+    Args:
+        file_content: File content as bytes
+        file_name: File name (for logging)
+        
+    Returns:
+        Dict: Structured extraction result with paragraphs, tables, content
+    """
+    try:
+        logger.info(f"[DOC_INTELLIGENCE] Extracting from {file_name} using Document Intelligence...")
+        
+        credential = DefaultAzureCredential(require_envvar=True)
+        client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
+        
+        # Use prebuilt-layout model for comprehensive document analysis
+        logger.info(f"[DOC_INTELLIGENCE] Sending {len(file_content)} bytes to Document Intelligence...")
+        
+        poller = client.begin_analyze_document(
+            "prebuilt-layout",
+            body=BytesIO(file_content),
+            output_content_format=DocumentContentFormat.MARKDOWN
+        )
+        
+        logger.info("[DOC_INTELLIGENCE] Waiting for analysis result...")
+        result = poller.result()
+        
+        logger.info("[DOC_INTELLIGENCE] Analysis completed successfully")
+        
+        # Extract markdown content
+        markdown_content = result.content or ""
+        
+        # Extract structured data if available
+        structured_data = {
+            "paragraphs": [],
+            "tables": [],
+            "key_value_pairs": []
+        }
+        
+        # Parse analyze result if available
+        if hasattr(result, 'paragraphs') and result.paragraphs:
+            for para in result.paragraphs:
+                structured_data["paragraphs"].append({
+                    "content": para.content if hasattr(para, 'content') else "",
+                    "role": para.role if hasattr(para, 'role') else "paragraph"
+                })
+        
+        if hasattr(result, 'tables') and result.tables:
+            for table_idx, table in enumerate(result.tables):
+                cells = table.cells if hasattr(table, 'cells') else []
+                rows_data = {}
+                for cell in cells:
+                    row_idx = cell.row_index if hasattr(cell, 'row_index') else 0
+                    col_idx = cell.column_index if hasattr(cell, 'column_index') else 0
+                    content = cell.content if hasattr(cell, 'content') else ""
+                    if row_idx not in rows_data:
+                        rows_data[row_idx] = {}
+                    rows_data[row_idx][col_idx] = content
+                
+                structured_data["tables"].append({
+                    "table_number": table_idx + 1,
+                    "rows": rows_data
+                })
+        
+        return {
+            "status": "success",
+            "extraction_method": "azure-document-intelligence",
+            "markdown_content": markdown_content,
+            "structured_data": structured_data,
+            "content_length": len(markdown_content),
+            "file_name": file_name
+        }
+        
+    except Exception as e:
+        logger.error(f"[DOC_INTELLIGENCE] Error: {str(e)}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+            "file_name": file_name
+        }
+
+
 def extract_text_from_document(
     drive_id: str, 
     item_id: str, 
     token: str, 
     file_name: str = "", 
-    max_chars: int = 5000
+    max_chars: int = 5000,
+    use_doc_intelligence: bool = True
 ) -> Dict:
     """
-    Extract text content from Word documents, PDFs, or text files.
+    Extract text content from documents with Azure Document Intelligence for structured output.
     
-    Supports: .docx (Word), .pdf, .txt, .md, .json, .csv, .xml, and attempts decode on others.
+    Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other document formats.
+    Uses Azure Document Intelligence by default for best results across all file types.
     
     Args:
         drive_id: Drive ID
@@ -585,9 +688,25 @@ def extract_text_from_document(
         token: Access token
         file_name: Name of the file (for logging)
         max_chars: Maximum characters to return (default: 5000)
+        use_doc_intelligence: Use Azure Document Intelligence for extraction (default: True)
         
     Returns:
-        Dict: File metadata and extracted text content
+        Dict: File metadata and extracted content
+            With Document Intelligence:
+            {
+                "status": "success",
+                "file_name": "<name>",
+                "file_size": <size>,
+                "extraction_method": "azure-document-intelligence",
+                "markdown_content": "<markdown>",
+                "structured_data": {
+                    "paragraphs": [...],
+                    "tables": [...],
+                    "key_value_pairs": [...]
+                },
+                "content_length": <length>,
+                "content_truncated": bool
+            }
     """
     try:
         
@@ -601,7 +720,35 @@ def extract_text_from_document(
         # Download file content
         file_content = download_file(drive_id, item_id, token)
         
-        # Try to extract text based on file type
+        # ===== USE DOCUMENT INTELLIGENCE =====
+        if use_doc_intelligence:
+            logger.info(f"[EXTRACT] Using Azure Document Intelligence for {file_name}")
+            result = extract_content_with_document_intelligence(file_content, file_name)
+            
+            if result.get("status") == "success":
+                markdown_content = result.get("markdown_content", "")
+                structured_data = result.get("structured_data", {})
+                
+                return {
+                    "status": "success",
+                    "file_name": file_name,
+                    "file_size": file_size,
+                    "extraction_method": "azure-document-intelligence",
+                    "markdown_content": markdown_content[:max_chars] if len(markdown_content) > max_chars else markdown_content,
+                    "content_length": len(markdown_content),
+                    "content_truncated": len(markdown_content) > max_chars,
+                    "structured_data": structured_data,
+                    "paragraphs": structured_data.get("paragraphs", []),
+                    "tables": structured_data.get("tables", []),
+                    "content": markdown_content[:max_chars] if len(markdown_content) > max_chars else markdown_content
+                }
+            else:
+                logger.warning(f"Document Intelligence failed: {result.get('error')}, falling back to basic extraction")
+                # Fall through to basic extraction
+        
+        # ===== FALLBACK: BASIC EXTRACTION =====
+        logger.info(f"[EXTRACT] Using basic extraction for {file_name}")
+        
         text = ""
         extraction_method = "unknown"
         
@@ -637,6 +784,25 @@ def extract_text_from_document(
                     extraction_method = "raw_binary"
                     text = f"[Binary content: {len(file_content)} bytes]"
             
+            # Try Excel file
+            elif lower_name.endswith(('.xlsx', '.xls')):
+                try:
+                    import pandas as pd
+                    bio = io.BytesIO(file_content)
+                    # Read all sheets with pandas
+                    xls = pd.ExcelFile(bio)
+                    text_parts = []
+                    for sheet in xls.sheet_names:
+                        df = pd.read_excel(bio, sheet_name=sheet)
+                        text_parts.append(f"===== Sheet: {sheet} =====")
+                        text_parts.append(df.to_string())
+                    text = "\n".join(text_parts)
+                    extraction_method = "pandas-excel"
+                except Exception as e:
+                    logger.warning(f"Excel extraction failed: {e}")
+                    extraction_method = "text_decode_with_errors"
+                    text = file_content.decode('utf-8', errors='ignore')
+            
             # Try text file
             elif lower_name.endswith(('.txt', '.md', '.json', '.csv', '.xml')):
                 try:
@@ -671,11 +837,11 @@ def extract_text_from_document(
             "full_content_available": len(text) <= max_chars
         }
         
-        logger.info(f"Successfully extracted text from {file_name} ({len(text)} chars)")
+        logger.info(f"Successfully extracted text from {file_name} ({len(text)} chars) using {extraction_method}")
         return result
         
     except Exception as e:
-        logger.error(f"Error reading document: {str(e)}")
+        logger.error(f"Error reading document: {str(e)}", exc_info=True)
         return {
             "status": "error",
             "error": str(e),
