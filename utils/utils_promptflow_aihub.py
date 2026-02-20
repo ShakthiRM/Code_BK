@@ -8,7 +8,7 @@ import os
 # enter details of your Azure Machine Learning workspace
 AI_HUB_ENDPOINT_URL = os.getenv("AML_ENDPOINT_URL", "https://ama-staging.westus2.inference.ml.azure.com/score")
 AI_HUB_DEPLOYMENT_NAME = os.getenv("AML_DEPLOYMENT_NAME", "ama-deploy-staging-latest")
-Timeout_Seconds = 300  # seconds
+Timeout_Seconds = int(os.getenv("TIMEOUT_SECONDS", "300")) # seconds
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
 error_status_code = int(os.getenv("error_status_code", "500"))  # Status code for error handling
 
