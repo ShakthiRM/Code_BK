@@ -339,24 +339,73 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             )
         
         if upload_result.get("status") == "success":
-            response_body = {
-                "status": "success",
-                "message": "File uploaded successfully",
-                "file_name": file_name,
-                "file_id": upload_result.get('file_id'),
-                "size": upload_result.get('size'),
-                "webUrl": upload_result.get('webUrl'),
-                "folder_path": SHAREPOINT_MAIN_FOLDER,
-                "created": upload_result.get('created'),
-                "modified": upload_result.get('modified')
-            }
-            return func.HttpResponse(
-                body=json.dumps(response_body),
-                mimetype="application/json",
-                status_code=200
-            )
+            # STEP 5: UPDATE DocumentUpload table with SharePoint metadata
+            db_update_success = False
+            db_update_error = None
+            try:
+                update_upload_status(
+                    doc_id=doc_id,
+                    file_name=file_name,
+                    user_email=user_email,
+                    status='success',
+                    sharepoint_item_id=upload_result.get('file_id'),
+                    sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
+                    sharepoint_drive_id=drive_id,
+                    sharepoint_web_url=upload_result.get('webUrl'),
+                    file_size_bytes=upload_result.get('size')
+                )
+                logging.info(f"Database record updated with SharePoint metadata for {file_name}")
+                db_update_success = True
+            except Exception as db_update_err:
+                db_update_error = str(db_update_err)
+                logging.error(f"Database update error: {db_update_error}")
+            
+            # STEP 6: Build response
+            if db_update_success:
+                response_body = {
+                    "status": "success",
+                    "message": "Document uploadedsuccessfully",
+                    "file_name": file_name,
+                    "size": upload_result.get('size'),
+                    "webUrl": upload_result.get('webUrl'),
+                    "folder_path": SHAREPOINT_MAIN_FOLDER,
+                    "created": upload_result.get('created'),
+                    "modified": upload_result.get('modified'),
+                    "upload_record": "Database entry updated successfully"
+                }
+                return func.HttpResponse(
+                    body=json.dumps(response_body),
+                    mimetype="application/json",
+                    status_code=200
+                )
+            else:
+                response_body = {
+                    "status": "error",
+                    "message": "File uploaded to SharePoint but failed to update database",
+                    "file_name": file_name,
+                    "error": db_update_error,
+                    "upload_record": "Database update failed"
+                }
+                return func.HttpResponse(
+                    body=json.dumps(response_body),
+                    mimetype="application/json",
+                    status_code=500
+                )
         else:
             logging.error(f"File upload failed: {upload_result.get('error')}")
+            
+            # Update database with error status
+            try:
+                update_upload_status(
+                    doc_id=doc_id,
+                    file_name=file_name,
+                    user_email=user_email,
+                    status='failed',
+                    error_message=upload_result.get('error')
+                )
+            except Exception as db_err:
+                logging.warning(f"Database error status update warning: {db_err}")
+            
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
@@ -377,7 +426,6 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=500
         )
-
 
 @app.function_name(name="ExploreSharePointFolder")
 @app.route(route="explore_folder", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)

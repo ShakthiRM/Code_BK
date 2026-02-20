@@ -588,12 +588,49 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
     Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other formats.
     Uses prebuilt-layout model for structured content extraction.
     
+    PAGE LIMIT: Maximum 10 pages per document
+    Documents exceeding 10 pages will be rejected and not processed.
+    
+    Organizes paragraphs into hierarchical sections and subsections:
+    - Sections created from headings (title, sectionHeading, heading)
+    - Subsections nested under parent sections based on heading level hierarchy
+    - Paragraphs grouped under their respective sections/subsections
+    - Tables assigned to their containing sections
+    
+    Heading levels:
+    - 0 (title): Top-level document title
+    - 1 (sectionHeading): Main sections
+    - 2 (heading): Subsections (can nest under sections)
+    
     Args:
         file_content: File content as bytes
         file_name: File name (for logging)
         
     Returns:
-        Dict: Structured extraction result with paragraphs, tables, content
+        Dict: Structured extraction result with hierarchical sections
+            
+            On success:
+            {
+                "status": "success",
+                "extraction_method": "azure-document-intelligence",
+                "page_count": <pages>,
+                "sections": [...],
+                "tables": [...],
+                "section_count": <count>,
+                "total_paragraphs": <count>,
+                "total_tables": <count>,
+                "markdown_content": "..."
+            }
+            
+            On page limit exceeded:
+            {
+                "status": "error",
+                "error_type": "page_limit_exceeded",
+                "error": "Document exceeds maximum page limit (10 pages). Current document has {X} pages...",
+                "page_count": <actual_pages>,
+                "max_pages": 10,
+                "file_name": "<name>"
+            }
     """
     try:
         logger.info(f"[DOC_INTELLIGENCE] Extracting from {file_name} using Document Intelligence...")
@@ -615,24 +652,102 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
         
         logger.info("[DOC_INTELLIGENCE] Analysis completed successfully")
         
+        # Check page count - reject documents with more than 10 pages
+        page_count = 0
+        if hasattr(result, 'pages') and result.pages:
+            page_count = len(result.pages)
+        
+        logger.info(f"[DOC_INTELLIGENCE] Document page count: {page_count}")
+        
+        if page_count > 10:
+            error_msg = f"Document exceeds maximum page limit (10 pages). Current document has {page_count} pages. Please upload documents with a maximum of 10 pages."
+            logger.warning(f"[DOC_INTELLIGENCE] {error_msg}")
+            return {
+                "status": "error",
+                "error": error_msg,
+                "error_type": "page_limit_exceeded",
+                "page_count": page_count,
+                "max_pages": 10,
+                "file_name": file_name
+            }
+        
         # Extract markdown content
         markdown_content = result.content or ""
         
-        # Extract structured data if available
-        structured_data = {
-            "paragraphs": [],
-            "tables": [],
-            "key_value_pairs": []
-        }
+        # Extract structured data organized by sections with proper nesting
+        sections = []
+        section_stack = []  # Stack to track open sections for proper hierarchy
+        all_tables = []
         
-        # Parse analyze result if available
+        # Heading roles that indicate section boundaries
+        heading_roles = {'title', 'sectionHeading', 'heading'}
+        
+        # Parse analyze result - organize paragraphs into hierarchical sections
         if hasattr(result, 'paragraphs') and result.paragraphs:
             for para in result.paragraphs:
-                structured_data["paragraphs"].append({
-                    "content": para.content if hasattr(para, 'content') else "",
-                    "role": para.role if hasattr(para, 'role') else "paragraph"
-                })
+                role = para.role if hasattr(para, 'role') else "paragraph"
+                content = para.content if hasattr(para, 'content') else ""
+                
+                # Check if this paragraph is a heading (section marker)
+                if role in heading_roles:
+                    # Determine heading level for hierarchy
+                    if role == 'title':
+                        heading_level = 0
+                    elif role == 'sectionHeading':
+                        heading_level = 1
+                    else:  # 'heading'
+                        heading_level = 2
+                    
+                    # Create new section
+                    new_section = {
+                        "heading": content,
+                        "heading_role": role,
+                        "heading_level": heading_level,
+                        "paragraphs": [],
+                        "subsections": []
+                    }
+                    
+                    # Pop stack until we find the parent level
+                    # (remove all sections at same or deeper level)
+                    while section_stack and section_stack[-1]["heading_level"] >= heading_level:
+                        section_stack.pop()
+                    
+                    # Add to appropriate parent
+                    if section_stack:
+                        # Add as subsection to the current top of stack
+                        section_stack[-1]["subsections"].append(new_section)
+                    else:
+                        # Add as top-level section
+                        sections.append(new_section)
+                    
+                    # Push this section onto stack for future subsections
+                    section_stack.append(new_section)
+                else:
+                    # Regular paragraph - add to current section
+                    if section_stack:
+                        section_stack[-1]["paragraphs"].append({
+                            "content": content,
+                            "role": role
+                        })
+                    else:
+                        # No section opened yet - create default Introduction section
+                        if not sections or sections[-1].get("heading") != "Introduction":
+                            intro = {
+                                "heading": "Introduction",
+                                "heading_role": "default",
+                                "heading_level": -1,
+                                "paragraphs": [],
+                                "subsections": []
+                            }
+                            sections.append(intro)
+                            section_stack.append(intro)
+                        
+                        section_stack[-1]["paragraphs"].append({
+                            "content": content,
+                            "role": role
+                        })
         
+        # Parse tables and assign to the current deepest section
         if hasattr(result, 'tables') and result.tables:
             for table_idx, table in enumerate(result.tables):
                 cells = table.cells if hasattr(table, 'cells') else []
@@ -645,14 +760,51 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                         rows_data[row_idx] = {}
                     rows_data[row_idx][col_idx] = content
                 
-                structured_data["tables"].append({
+                table_info = {
                     "table_number": table_idx + 1,
                     "rows": rows_data
-                })
+                }
+                
+                # Add to current section if exists (from stack)
+                if section_stack:
+                    current_section = section_stack[-1]
+                    if "tables" not in current_section:
+                        current_section["tables"] = []
+                    current_section["tables"].append(table_info)
+                
+                # Also keep in all_tables list for reference
+                all_tables.append(table_info)
+        
+        # Helper function to count all paragraphs recursively
+        def count_all_paragraphs(section_list):
+            count = 0
+            for section in section_list:
+                count += len(section.get("paragraphs", []))
+                if section.get("subsections"):
+                    count += count_all_paragraphs(section["subsections"])
+            return count
+        
+        # Helper function to count all tables recursively
+        def count_all_tables_in_sections(section_list):
+            count = 0
+            for section in section_list:
+                count += len(section.get("tables", []))
+                if section.get("subsections"):
+                    count += count_all_tables_in_sections(section["subsections"])
+            return count
+        
+        structured_data = {
+            "sections": sections,
+            "tables": all_tables,
+            "section_count": len(sections),
+            "total_paragraphs": count_all_paragraphs(sections),
+            "total_tables": count_all_tables_in_sections(sections)
+        }
         
         return {
             "status": "success",
             "extraction_method": "azure-document-intelligence",
+            "page_count": page_count,
             "markdown_content": markdown_content,
             "structured_data": structured_data,
             "content_length": len(markdown_content),
@@ -682,6 +834,15 @@ def extract_text_from_document(
     Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other document formats.
     Uses Azure Document Intelligence by default for best results across all file types.
     
+    PAGE LIMIT: Maximum 10 pages per document
+    Documents exceeding 10 pages will be rejected and not processed.
+    
+    Content is organized hierarchically:
+    - Sections created from main headings
+    - Subsections nested under parent sections based on heading hierarchy
+    - Paragraphs grouped under their respective sections/subsections
+    - Tables assigned to their containing sections
+    
     Args:
         drive_id: Drive ID
         item_id: File Item ID
@@ -692,20 +853,33 @@ def extract_text_from_document(
         
     Returns:
         Dict: File metadata and extracted content
-            With Document Intelligence:
+            
+            On success (with Document Intelligence):
             {
                 "status": "success",
                 "file_name": "<name>",
                 "file_size": <size>,
+                "page_count": <pages>,
                 "extraction_method": "azure-document-intelligence",
                 "markdown_content": "<markdown>",
-                "structured_data": {
-                    "paragraphs": [...],
-                    "tables": [...],
-                    "key_value_pairs": [...]
-                },
                 "content_length": <length>,
-                "content_truncated": bool
+                "content_truncated": bool,
+                "section_count": <count>,
+                "total_paragraphs": <count>,
+                "total_tables": <count>,
+                "sections": [...],
+                "tables": [...]
+            }
+            
+            On page limit exceeded:
+            {
+                "status": "error",
+                "error_type": "page_limit_exceeded",
+                "error": "Document exceeds maximum page limit (10 pages). Current document has {X} pages. Please upload documents with a maximum of 10 pages.",
+                "page_count": <actual_pages>,
+                "max_pages": 10,
+                "file_name": "<name>",
+                "file_size": <size>
             }
     """
     try:
@@ -725,21 +899,39 @@ def extract_text_from_document(
             logger.info(f"[EXTRACT] Using Azure Document Intelligence for {file_name}")
             result = extract_content_with_document_intelligence(file_content, file_name)
             
+            # Check for page limit exceeded error
+            if result.get("error_type") == "page_limit_exceeded":
+                logger.warning(f"[EXTRACT] Page limit exceeded: {result.get('error')}")
+                return {
+                    "status": "error",
+                    "error_type": "page_limit_exceeded",
+                    "error": result.get("error"),
+                    "page_count": result.get("page_count"),
+                    "max_pages": result.get("max_pages"),
+                    "file_name": file_name,
+                    "file_size": file_size
+                }
+            
             if result.get("status") == "success":
                 markdown_content = result.get("markdown_content", "")
                 structured_data = result.get("structured_data", {})
+                page_count = result.get("page_count", 0)
                 
                 return {
                     "status": "success",
                     "file_name": file_name,
                     "file_size": file_size,
+                    "page_count": page_count,
                     "extraction_method": "azure-document-intelligence",
                     "markdown_content": markdown_content[:max_chars] if len(markdown_content) > max_chars else markdown_content,
                     "content_length": len(markdown_content),
                     "content_truncated": len(markdown_content) > max_chars,
                     "structured_data": structured_data,
-                    "paragraphs": structured_data.get("paragraphs", []),
+                    "sections": structured_data.get("sections", []),
+                    "section_count": structured_data.get("section_count", 0),
+                    "total_paragraphs": structured_data.get("total_paragraphs", 0),
                     "tables": structured_data.get("tables", []),
+                    "total_tables": structured_data.get("total_tables", 0),
                     "content": markdown_content[:max_chars] if len(markdown_content) > max_chars else markdown_content
                 }
             else:
@@ -1207,6 +1399,7 @@ def ensure_user_folder_exists(user_id: str, token: str, drive_id: str,
         raise
 
 def insert_upload_record(
+    doc_id: str,
     user_email: str,
     file_name: str,
     file_type: str
@@ -1215,6 +1408,7 @@ def insert_upload_record(
     Insert new upload record in DocumentUpload table with Status='pending'
     
     Args:
+        doc_id: Document ID (from form input)
         user_email: User email address
         file_name: Original file name
         file_type: File type/extension
@@ -1236,7 +1430,7 @@ def insert_upload_record(
         """
         
         cursor.execute(query, (
-            file_name, file_name, file_type, user_email,
+            doc_id, file_name, file_type, user_email,
             'pending', curr_time, curr_time, curr_time
         ))
         
@@ -1254,6 +1448,7 @@ def insert_upload_record(
 
 
 def update_upload_status(
+    doc_id: str,
     file_name: str,
     user_email: str,
     status: str,
@@ -1268,6 +1463,7 @@ def update_upload_status(
     Update upload status in DocumentUpload table
     
     Args:
+        doc_id: Document ID from input form (maps to DocId column in database)
         file_name: File name
         user_email: User email address
         status: New status (pending, uploading, success, failed)
@@ -1315,17 +1511,17 @@ def update_upload_status(
             updates.append("ErrorMessage = ?")
             params.append(error_message)
         
-        # Add where clause
-        params.append(file_name)
+        # Add where clause - map doc_id parameter to DocId column
+        params.append(doc_id)
         params.append(user_email)
         
         update_clause = ", ".join(updates)
-        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE FileName = ? AND UserEmail = ?"
+        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
         conn.commit()
         
-        logger.info(f"[SUCCESS] Updated upload status: file_name={file_name}, status={status}")
+        logger.info(f"[SUCCESS] Updated upload status: doc_id={doc_id}, status={status}")
         
         cursor.close()
         conn.close()
@@ -1337,32 +1533,57 @@ def update_upload_status(
         raise
 
 
-def get_upload_record(file_name: str, user_email: str) -> Optional[Dict]:
+def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str = None) -> Optional[Dict]:
     """
-    Get upload record by file_name and user_email
+    Get upload record by doc_id and user_email, or by file_name and user_email
     
     Args:
-        file_name: File name
+        doc_id: Document ID (primary key for lookup)
+        file_name: File name (alternative lookup key if doc_id not provided)
         user_email: User email address
         
     Returns:
         Dict: Upload record or None if not found
     """
     try:
+        # Must have user_email
+        if not user_email:
+            logger.error("Missing required parameter: user_email")
+            return None
+        
+        # Use doc_id if provided, otherwise use file_name
+        if not doc_id and not file_name:
+            logger.error("Missing lookup key: either doc_id or file_name required")
+            return None
+        
         conn = get_sql_connection()
         cursor = conn.cursor()
         
-        query = f"""
-        SELECT 
-            DocId, FileName, FileType, UserEmail,
-            SharepointFolderPath, SharepointItemId, SharepointDriveId,
-            SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
-            Timestamp, CreatedTime, UpdatedTime
-        FROM staging.{DOC_UPLOAD_TABLE}
-        WHERE FileName = ? AND UserEmail = ?
-        """
+        # Build query based on what lookup key is provided
+        if doc_id:
+            query = f"""
+            SELECT 
+                DocId, FileName, FileType, UserEmail,
+                SharepointFolderPath, SharepointItemId, SharepointDriveId,
+                SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
+                Timestamp, CreatedTime, UpdatedTime
+            FROM staging.{DOC_UPLOAD_TABLE}
+            WHERE DocId = ? AND UserEmail = ?
+            """
+            cursor.execute(query, (doc_id, user_email))
+        else:
+            # Look up by file_name if doc_id not provided
+            query = f"""
+            SELECT 
+                DocId, FileName, FileType, UserEmail,
+                SharepointFolderPath, SharepointItemId, SharepointDriveId,
+                SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
+                Timestamp, CreatedTime, UpdatedTime
+            FROM staging.{DOC_UPLOAD_TABLE}
+            WHERE FileName = ? AND UserEmail = ?
+            """
+            cursor.execute(query, (file_name, user_email))
         
-        cursor.execute(query, (file_name, user_email))
         row = cursor.fetchone()
         
         if not row:
@@ -1465,29 +1686,42 @@ def delete_document_from_sharepoint(
 
 
 def mark_upload_deleted(
-    file_name: str,
-    user_email: str
+    doc_id: str = None,
+    file_name: str = None,
+    user_email: str = None
 ) -> bool:
     """
     Mark upload as deleted and create audit trail record
     
     Args:
-        file_name: File name
+        doc_id: Document ID (primary key) - OR file_name if doc_id not provided
+        file_name: File name - OR user_email if using positional args
         user_email: User email address
         
     Returns:
         bool: True if successful
     """
     try:
+        # Must have user_email
+        if not user_email:
+            raise ValueError("Missing required parameter: user_email")
+        
+        # Need either doc_id or file_name for lookup
+        if not doc_id and not file_name:
+            raise ValueError("Missing lookup key: either doc_id or file_name required")
+        
         conn = get_sql_connection()
         cursor = conn.cursor()
         
         curr_time = get_curr_time()
         
         # Get original upload record
-        upload_record = get_upload_record(file_name, user_email)
+        upload_record = get_upload_record(doc_id=doc_id, file_name=file_name, user_email=user_email)
         if not upload_record:
-            raise ValueError(f"Upload record not found: {file_name}")
+            raise ValueError(f"Upload record not found")
+        
+        # Get the actual doc_id from the record
+        actual_doc_id = upload_record.get('DocId')
         
         # Insert into DocumentDelete (audit table)
         delete_query = f"""
@@ -1498,7 +1732,7 @@ def mark_upload_deleted(
         """
         
         cursor.execute(delete_query, (
-            file_name,
+            upload_record.get('FileName'),
             user_email,
             upload_record.get('SharepointItemId'),
             upload_record.get('CreatedTime'),
@@ -1506,20 +1740,20 @@ def mark_upload_deleted(
             'deleted'
         ))
         
-        # Mark upload as deleted in DocumentUpload table
+        # Mark upload as deleted in DocumentUpload table using DocId
         update_query = f"""
         UPDATE staging.{DOC_UPLOAD_TABLE}
         SET Status = ?, UpdatedTime = ?
-        WHERE FileName = ? AND UserEmail = ?
+        WHERE DocId = ? AND UserEmail = ?
         """
         
-        cursor.execute(update_query, ('deleted', curr_time, file_name, user_email))
+        cursor.execute(update_query, ('deleted', curr_time, actual_doc_id, user_email))
         
         conn.commit()
         cursor.close()
         conn.close()
         
-        logger.info(f"[SUCCESS] Marked upload as deleted: file_name={file_name}, user_email={user_email}")
+        logger.info(f"[SUCCESS] Marked upload as deleted: doc_id={actual_doc_id}, user_email={user_email}")
         return True
         
     except Exception as e:
