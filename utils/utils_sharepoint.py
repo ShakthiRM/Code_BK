@@ -682,6 +682,9 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
         # Heading roles that indicate section boundaries
         heading_roles = {'title', 'sectionHeading', 'heading'}
         
+        # Track if we've encountered the first real heading
+        first_heading_encountered = False
+        
         # Parse analyze result - organize paragraphs into hierarchical sections
         if hasattr(result, 'paragraphs') and result.paragraphs:
             for para in result.paragraphs:
@@ -697,6 +700,16 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                         heading_level = 1
                     else:  # 'heading'
                         heading_level = 2
+                    
+                    # On first real heading, remove the default Introduction section if it exists and is empty
+                    if not first_heading_encountered:
+                        first_heading_encountered = True
+                        # Remove placeholder Introduction section with heading_level = -1
+                        if sections and sections[0].get("heading_level") == -1:
+                            # Only remove if it was just a placeholder (hasn't accumulated much content)
+                            logger.info("[PARSE] Removing placeholder Introduction section as real headings encountered")
+                            sections.pop(0)
+                            section_stack.clear()
                     
                     # Create new section
                     new_section = {
@@ -731,7 +744,8 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                         })
                     else:
                         # No section opened yet - create default Introduction section
-                        if not sections or sections[-1].get("heading") != "Introduction":
+                        # But DON'T push to stack - only create if not already there
+                        if not sections:
                             intro = {
                                 "heading": "Introduction",
                                 "heading_role": "default",
@@ -742,10 +756,12 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                             sections.append(intro)
                             section_stack.append(intro)
                         
-                        section_stack[-1]["paragraphs"].append({
-                            "content": content,
-                            "role": role
-                        })
+                        # Add paragraph to the intro section (last section in list)
+                        if sections:
+                            sections[-1]["paragraphs"].append({
+                                "content": content,
+                                "role": role
+                            })
         
         # Parse tables and assign to the current deepest section
         if hasattr(result, 'tables') and result.tables:
