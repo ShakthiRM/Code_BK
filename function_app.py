@@ -26,7 +26,7 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks,get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
+from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
 from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
@@ -2588,11 +2588,29 @@ def impacttracker_tasks(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=400
             )
         data = get_impact_tracker_tasks(user_email)
+        
+        summary_raw = get_impact_submission_summary(user_email)
+
+        # Aggregate summary data
+        total_tasks_completed = sum(row.get('CountOfTask', 0) or 0 for row in summary_raw)
+        impact_submitted = sum(row.get('ImpactSubmission', 0) or 0 for row in summary_raw)
+        total_cost_avoidance = sum(row.get('TotalCostAvoidance', 0) or 0 for row in summary_raw)
+        total_cost_avoidance_k = int(total_cost_avoidance / 1000) if total_cost_avoidance else 0
+        total_time_saving_days = sum(row.get('TotalTimeSavingDays', 0) or 0 for row in summary_raw)
+        total_time_saving_weeks = total_time_saving_days // 7
+
+        summary = {
+            "total_tasks_completed": total_tasks_completed,
+            "impact_submitted": impact_submitted,
+            "impact_yet_to_submit": total_tasks_completed - impact_submitted,
+            "total_cost_avoidance": f"${total_cost_avoidance_k}K" if total_cost_avoidance_k else "$0K",
+            "total_time_saving": f"{total_time_saving_weeks} Weeks" if total_time_saving_weeks else "0 Weeks"
+        }
 
         final_output = {
             "success": True,
             "data": data,
-            "count": len(data),
+            "summary": summary,
             "message": "Impact tracker tasks retrieved successfully"
         } 
 
