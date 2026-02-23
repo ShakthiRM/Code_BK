@@ -1150,16 +1150,16 @@ def extract_text_from_document(
             # Try PDF
             elif lower_name.endswith('.pdf'):
                 try:
-                    from PyPDF2 import PdfReader
+                    from pypdf import PdfReader
                     bio = io.BytesIO(file_content)
                     reader = PdfReader(bio)
                     pages = []
                     for page in reader.pages:
                         pages.append(page.extract_text() or "")
                     text = "\n".join(pages)
-                    extraction_method = "PyPDF2"
+                    extraction_method = "pypdf"
                 except ImportError:
-                    logger.warning("PyPDF2 not installed, returning raw content")
+                    logger.warning("pypdf not installed, returning raw content")
                     extraction_method = "raw_binary"
                     text = f"[Binary content: {len(file_content)} bytes]"
             
