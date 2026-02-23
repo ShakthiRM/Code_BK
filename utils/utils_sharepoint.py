@@ -8,12 +8,11 @@ import io
 import logging
 import requests
 import time
-import json
+import zipfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
-from pprint import pprint
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 from io import BytesIO
 
 # Azure Document Intelligence imports
@@ -581,6 +580,187 @@ def explore_folder_with_details(drive_id: str, item_id: str, token: str, folder_
 # AZURE DOCUMENT INTELLIGENCE HELPER
 # ============================================================================
 
+def format_to_json_response(file_name: str, structured_data: Dict, page_count: int = 0) -> Dict:
+    """
+    Convert structured data to JSON format with Title, Headlines (HTML), and Content.
+    Simplified format for UI - just headline and content text.
+    
+    Args:
+        file_name: Name of the document
+        structured_data: Structured sections and tables
+        page_count: Number of pages
+        
+    Returns:
+        Dict: Formatted JSON response with Title, Headlines (HTML), and content
+    """
+    try:
+        # Extract title from first section or use filename
+        title = file_name.replace('.pdf', '').replace('.docx', '').replace('.txt', '')
+        
+        # Build JSON response with proper structure
+        json_response = {
+            "title": title,
+            "file_name": file_name,
+            "page_count": page_count,
+            "sections": []
+        }
+        
+        # Helper function to convert section to JSON with HTML headings
+        def process_section(section: Dict, heading_level: int = 1) -> Dict:
+            # Map heading levels (0, 1, 2) to HTML heading tags (h1, h2, h3)
+            h_tag = f"h{min(heading_level + 1, 6)}"  # h1-h6, cap at h6
+            
+            section_json = {
+                "headline": f"<{h_tag}>{section.get('heading', '')}</{h_tag}>",
+                "content": [],
+                "subsections": [],
+                "tables": []
+            }
+            
+            # Add paragraphs as simple text content (combine all paragraphs)
+            paragraph_texts = []
+            for para in section.get('paragraphs', []):
+                text = para.get('content', '')
+                if text.strip():
+                    paragraph_texts.append(text)
+            
+            # Join all paragraphs as content array
+            section_json["content"] = paragraph_texts
+            
+            # Add tables
+            for table in section.get('tables', []):
+                table_json = {
+                    "table_number": table.get('table_number', 0),
+                    "rows": table.get('rows', {})
+                }
+                section_json["tables"].append(table_json)
+            
+            # Recursively process subsections
+            for subsection in section.get('subsections', []):
+                subsection_json = process_section(subsection, heading_level + 1)
+                section_json["subsections"].append(subsection_json)
+            
+            return section_json
+        
+        # Process all sections
+        for section in structured_data.get('sections', []):
+            section_json = process_section(section, heading_level=1)
+            json_response["sections"].append(section_json)
+        
+        # Add summary metadata
+        json_response["metadata"] = {
+            "total_sections": structured_data.get('section_count', 0),
+            "total_paragraphs": structured_data.get('total_paragraphs', 0),
+            "total_tables": structured_data.get('total_tables', 0)
+        }
+        
+        return json_response
+        
+    except Exception as e:
+        logger.error(f"Error formatting JSON response: {str(e)}", exc_info=True)
+        return {
+            "title": file_name,
+            "error": f"Failed to format response: {str(e)}",
+            "sections": []
+        }
+
+
+def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10) -> Dict:
+    """
+    Lightweight page count validation without full document extraction.
+    Returns immediately upon page limit detection to save API costs.
+    
+    Args:
+        file_content: File content as bytes
+        file_name: File name (for logging and format detection)
+        max_pages: Maximum allowed pages (default: 10)
+        
+    Returns:
+        Dict: Validation result
+            On valid page count:
+            {
+                "status": "valid",
+                "page_count": <pages>,
+                "max_pages": 10,
+                "file_name": "<name>"
+            }
+            
+            On page limit exceeded:
+            {
+                "status": "invalid",
+                "error_type": "page_limit_exceeded",
+                "error": "Document exceeds maximum page limit...",
+                "page_count": <actual_pages>,
+                "max_pages": 10,
+                "file_name": "<name>"
+            }
+            
+            On error:
+            {
+                "status": "error",
+                "error": "<error_message>",
+                "file_name": "<name>"
+            }
+    """
+    try:
+        logger.info(f"[PAGE_VALIDATION] Validating page count for: {file_name}")
+        
+        credential = DefaultAzureCredential(require_envvar=True)
+        client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
+        
+        # Analyze document with prebuilt-layout (this is the fastest option)
+        logger.info(f"[PAGE_VALIDATION] Sending {len(file_content)} bytes to Document Intelligence for page count check...")
+        
+        poller = client.begin_analyze_document(
+            "prebuilt-layout",
+            body=BytesIO(file_content),
+            output_content_format=DocumentContentFormat.MARKDOWN
+        )
+        
+        logger.info("[PAGE_VALIDATION] Waiting for page count analysis...")
+        result = poller.result()
+        
+        # Check page count - this is the ONLY thing we care about for validation
+        page_count = 0
+        if hasattr(result, 'pages') and result.pages:
+            page_count = len(result.pages)
+        
+        logger.info(f"[PAGE_VALIDATION] Document page count: {page_count}")
+        
+        # Return immediately if page limit exceeded
+        if page_count > max_pages:
+            error_msg = f"Document exceeds maximum page limit ({max_pages} pages). Current document has {page_count} pages. Please upload documents with a maximum of {max_pages} pages."
+            logger.warning(f"[PAGE_VALIDATION] {error_msg}")
+            return {
+                "status": "invalid",
+                "error_type": "page_limit_exceeded",
+                "error": error_msg,
+                "page_count": page_count,
+                "max_pages": max_pages,
+                "file_name": file_name
+            }
+        
+        # Page count is valid
+        logger.info(f"[PAGE_VALIDATION] Document is valid: {page_count} pages (max: {max_pages})")
+        return {
+            "status": "valid",
+            "page_count": page_count,
+            "max_pages": max_pages,
+            "file_name": file_name
+        }
+        
+    except Exception as e:
+        error_msg = str(e)
+        error_type = type(e).__name__
+        logger.error(f"[PAGE_VALIDATION] Error during validation ({error_type}): {error_msg}", exc_info=True)
+        return {
+            "status": "error",
+            "error": error_msg,
+            "error_type": error_type,
+            "file_name": file_name
+        }
+
+
 def extract_content_with_document_intelligence(file_content: bytes, file_name: str) -> Dict:
     """
     Extract structured content from documents using Azure Document Intelligence.
@@ -614,12 +794,8 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                 "status": "success",
                 "extraction_method": "azure-document-intelligence",
                 "page_count": <pages>,
-                "sections": [...],
-                "tables": [...],
-                "section_count": <count>,
-                "total_paragraphs": <count>,
-                "total_tables": <count>,
-                "markdown_content": "..."
+                "file_name": "<name>",
+                "json_data": {...hierarchical JSON with sections and tables...}
             }
             
             On page limit exceeded:
@@ -634,17 +810,17 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
     """
     try:
         logger.info(f"[DOC_INTELLIGENCE] Extracting from {file_name} using Document Intelligence...")
+        logger.info(f"[DOC_INTELLIGENCE] File size: {len(file_content)} bytes, Format: {file_name.split('.')[-1].upper()}")
         
         credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         
         # Use prebuilt-layout model for comprehensive document analysis
-        logger.info(f"[DOC_INTELLIGENCE] Sending {len(file_content)} bytes to Document Intelligence...")
+        logger.info(f"[DOC_INTELLIGENCE] Sending {len(file_content)} bytes to Document Intelligence (prebuilt-layout model)...")
         
         poller = client.begin_analyze_document(
             "prebuilt-layout",
-            body=BytesIO(file_content),
-            output_content_format=DocumentContentFormat.MARKDOWN
+            body=BytesIO(file_content)
         )
         
         logger.info("[DOC_INTELLIGENCE] Waiting for analysis result...")
@@ -670,9 +846,6 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                 "max_pages": 10,
                 "file_name": file_name
             }
-        
-        # Extract markdown content
-        markdown_content = result.content or ""
         
         # Extract structured data organized by sections with proper nesting
         sections = []
@@ -817,21 +990,26 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
             "total_tables": count_all_tables_in_sections(sections)
         }
         
+        # Format response as JSON with HTML headings
+        json_formatted = format_to_json_response(file_name, structured_data, page_count)
+        
         return {
             "status": "success",
             "extraction_method": "azure-document-intelligence",
             "page_count": page_count,
-            "markdown_content": markdown_content,
-            "structured_data": structured_data,
-            "content_length": len(markdown_content),
-            "file_name": file_name
+            "file_name": file_name,
+            "json_data": json_formatted
         }
         
     except Exception as e:
-        logger.error(f"[DOC_INTELLIGENCE] Error: {str(e)}", exc_info=True)
+        error_msg = str(e)
+        error_type = type(e).__name__
+        logger.error(f"[DOC_INTELLIGENCE] Error ({error_type}): {error_msg}", exc_info=True)
+        logger.warning(f"[DOC_INTELLIGENCE] Document Intelligence failed - will use fallback extraction for {file_name}")
         return {
             "status": "error",
-            "error": str(e),
+            "error": error_msg,
+            "error_type": error_type,
             "file_name": file_name
         }
 
@@ -877,14 +1055,7 @@ def extract_text_from_document(
                 "file_size": <size>,
                 "page_count": <pages>,
                 "extraction_method": "azure-document-intelligence",
-                "markdown_content": "<markdown>",
-                "content_length": <length>,
-                "content_truncated": bool,
-                "section_count": <count>,
-                "total_paragraphs": <count>,
-                "total_tables": <count>,
-                "sections": [...],
-                "tables": [...]
+                "json_data": {...hierarchical JSON with sections, tables...}
             }
             
             On page limit exceeded:
@@ -929,8 +1100,7 @@ def extract_text_from_document(
                 }
             
             if result.get("status") == "success":
-                markdown_content = result.get("markdown_content", "")
-                structured_data = result.get("structured_data", {})
+                json_formatted = result.get("json_data", {})
                 page_count = result.get("page_count", 0)
                 
                 return {
@@ -939,16 +1109,7 @@ def extract_text_from_document(
                     "file_size": file_size,
                     "page_count": page_count,
                     "extraction_method": "azure-document-intelligence",
-                    "markdown_content": markdown_content[:max_chars] if len(markdown_content) > max_chars else markdown_content,
-                    "content_length": len(markdown_content),
-                    "content_truncated": len(markdown_content) > max_chars,
-                    "structured_data": structured_data,
-                    "sections": structured_data.get("sections", []),
-                    "section_count": structured_data.get("section_count", 0),
-                    "total_paragraphs": structured_data.get("total_paragraphs", 0),
-                    "tables": structured_data.get("tables", []),
-                    "total_tables": structured_data.get("total_tables", 0),
-                    "content": markdown_content[:max_chars] if len(markdown_content) > max_chars else markdown_content
+                    "json_data": json_formatted
                 }
             else:
                 logger.warning(f"Document Intelligence failed: {result.get('error')}, falling back to basic extraction")
@@ -971,10 +1132,20 @@ def extract_text_from_document(
                     doc = Document(bio)
                     text = "\n".join([p.text for p in doc.paragraphs])
                     extraction_method = "python-docx"
+                    logger.info(f"Successfully extracted DOCX using python-docx: {len(text)} chars")
                 except ImportError:
                     logger.warning("python-docx not installed, returning raw content")
                     extraction_method = "raw_binary"
-                    text = f"[Binary content: {len(file_content)} bytes]"
+                    text = f"[python-docx library not installed. Binary content: {len(file_content)} bytes]"
+                except (zipfile.BadZipFile, OSError) as ze:
+                    logger.warning(f"DOCX file appears corrupted or not a valid ZIP: {str(ze)}")
+                    logger.warning(f"File size: {len(file_content)} bytes. First 100 bytes: {file_content[:100]}")
+                    extraction_method = "docx_error_corrupted"
+                    text = f"[DOCX file appears corrupted - File is not a valid ZIP archive. Size: {len(file_content)} bytes. Document Intelligence also failed to process this file. Please try re-uploading the file.]"
+                except Exception as de:
+                    logger.warning(f"Error reading DOCX with python-docx: {str(de)}")
+                    extraction_method = "docx_error"
+                    text = f"[Error reading DOCX file: {str(de)}]"
             
             # Try PDF
             elif lower_name.endswith('.pdf'):
@@ -1034,18 +1205,43 @@ def extract_text_from_document(
             extraction_method = "error"
             text = f"[Error reading file: {str(extract_error)}]"
         
+        # Convert fallback extraction to JSON format (simplified)
+        json_formatted = {
+            "title": file_name.split('.')[0],
+            "file_name": file_name,
+            "page_count": 0,
+            "sections": [
+                {
+                    "headline": "<h1>Content</h1>",
+                    "content": [text[:max_chars] if len(text) > max_chars else text],
+                    "subsections": [],
+                    "tables": []
+                }
+            ],
+            "metadata": {
+                "total_sections": 1,
+                "total_paragraphs": 1,
+                "total_tables": 0,
+                "extraction_method": extraction_method
+            }
+        }
+        
         result = {
             "status": "success",
             "file_name": file_name,
             "file_size": file_size,
             "extraction_method": extraction_method,
             "content_length": len(text),
-            "content": text[:max_chars] if len(text) > max_chars else text,
-            "content_truncated": len(text) > max_chars,
-            "full_content_available": len(text) <= max_chars
+            "json_data": json_formatted
         }
         
-        logger.info(f"Successfully extracted text from {file_name} ({len(text)} chars) using {extraction_method}")
+        if extraction_method == "error":
+            logger.warning(f"EXTRACTION FAILED: {file_name} - Fallback extraction also failed. Reason: {text}")
+        elif extraction_method.startswith("docx_error"):
+            logger.warning(f"DOCX ISSUE: {file_name} - {extraction_method}. Try: 1) Re-download file 2) Convert DOCX to PDF 3) Update DOCX in Office and re-upload")
+        else:
+            logger.info(f"Successfully extracted {len(text)} chars from {file_name} using {extraction_method}")
+        
         return result
         
     except Exception as e:
@@ -1450,8 +1646,10 @@ def insert_upload_record(
             'pending', curr_time, curr_time, curr_time
         ))
         
+        rows_inserted = cursor.rowcount
         conn.commit()
-        logger.info(f"[SUCCESS] Inserted upload record: file_name={file_name}, user_email={user_email}")
+        
+        logger.info(f"[SUCCESS] Inserted upload record: file_name={file_name}, user_email={user_email}, rows_inserted={rows_inserted}")
         
         cursor.close()
         conn.close()
@@ -1535,9 +1733,14 @@ def update_upload_status(
         query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
+        rows_affected = cursor.rowcount
+        
+        if rows_affected == 0:
+            logger.warning(f"[WARNING] No rows updated for doc_id={doc_id}, user_email={user_email}. Record may not exist.")
+        
         conn.commit()
         
-        logger.info(f"[SUCCESS] Updated upload status: doc_id={doc_id}, status={status}")
+        logger.info(f"[SUCCESS] Updated upload status: doc_id={doc_id}, status={status}, rows_affected={rows_affected}")
         
         cursor.close()
         conn.close()

@@ -300,7 +300,42 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
        
         # Validate file content
         if len(file_content_bytes) == 0:
-            return func.HttpResponse("Uploaded file is empty.", status_code=400)
+            return func.HttpResponse("Uploaded file is empty.", status_code=422)
+        
+        # Validate page count - lightweight validation without full extraction
+        logging.info(f"Validating page count for file: {file_name}")
+        from utils.utils_sharepoint import validate_page_count
+        validation_result = validate_page_count(file_content_bytes, file_name, max_pages=10)
+        
+        if validation_result.get("status") == "invalid":
+            logging.warning(f"Document exceeds page limit during upload: {validation_result.get('error')}")
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "error_type": "page_limit_exceeded",
+                    "error": validation_result.get('error'),
+                    "page_count": validation_result.get('page_count'),
+                    "max_pages": validation_result.get('max_pages'),
+                    "file_name": file_name,
+                    "file_size": len(file_content_bytes)
+                }),
+                mimetype="application/json",
+                status_code=413
+            )
+        
+        if validation_result.get("status") == "error":
+            logging.error(f"Page count validation error: {validation_result.get('error')}")
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "error": f"Failed to validate document: {validation_result.get('error')}",
+                    "file_name": file_name
+                }),
+                mimetype="application/json",
+                status_code=400
+            )
+        
+        logging.info(f"Page count validation passed: {validation_result.get('page_count')} pages")
         
         # Extract file extension from the original filename
         file_extension = os.path.splitext(file_name)[1].lstrip('.')
@@ -580,7 +615,7 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
         result = extract_text_from_document(drive_id, item_id, token)
         
         status_code = 200 if result.get("status") == "success" else 500
-        logging.info(f"Document reading completed: {result.get('file_name')} using {result.get('extraction_method')}")
+        logging.info(f"Document reading completed: {result.get('file_name')} using {result.get('extraction_method', 'unknown')}")
         return func.HttpResponse(
             body=json.dumps(result, indent=2),
             mimetype="application/json",
