@@ -47,6 +47,8 @@ from utils.utils_sharepoint import (
     get_folder_by_path, 
     upload_file,
     delete_file,
+    validate_file_has_content,
+    validate_page_count,
     SPN_CLIENT_ID, 
     TENANT_ID, 
     SITE_ID,
@@ -298,6 +300,22 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         # Get file content and metadata
         file_name = uploaded_file.filename
         file_content_bytes = uploaded_file.read()
+        
+        # Extract file extension from the original filename
+        file_extension = os.path.splitext(file_name)[1].lstrip('.')
+        
+        # Create initial database record BEFORE validation
+        try:
+            insert_upload_record(
+                doc_id=doc_id,
+                user_email=user_email,
+                file_name=file_name,
+                file_type=file_extension
+            )
+            logging.info(f"Initial database record created for doc_id={doc_id}")
+        except Exception as db_insert_err:
+            logging.error(f"Warning: Failed to create initial upload record: {db_insert_err}")
+            # Continue with validation anyway - we'll still try to update
        
         # Validate file content (checks for actual content, not just metadata)
         is_valid, error_msg = validate_file_has_content(file_content_bytes, file_name)
@@ -314,7 +332,6 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         
         # Validate page count - lightweight validation without full extraction
         logging.info(f"Validating page count for file: {file_name}")
-        from utils.utils_sharepoint import validate_page_count
         validation_result = validate_page_count(file_content_bytes, file_name, max_pages=10)
         
         if validation_result.get("status") == "invalid":
@@ -347,9 +364,6 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         
         logging.info(f"Page count validation passed: {validation_result.get('page_count')} pages")
         
-        # Extract file extension from the original filename
-        file_extension = os.path.splitext(file_name)[1].lstrip('.')
-        
         # Get access token
         if SPN_CLIENT_ID and TENANT_ID:
             token = get_access_token_via_workload_identity_federation()
@@ -359,19 +373,6 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         # Get drive information
         site_drive = get_site_drive_info(SITE_ID, token)
         drive_id = site_drive.get('id')
-        
-        # Create initial database record
-        try:
-            insert_upload_record(
-                doc_id=doc_id,
-                user_email=user_email,
-                file_name=file_name,
-                file_type=file_extension
-            )
-            logging.info(f"Initial database record created for doc_id={doc_id}")
-        except Exception as db_insert_err:
-            logging.error(f"Warning: Failed to create initial upload record: {db_insert_err}")
-            # Continue with upload anyway - we'll still try to update
         
         # Upload file to SharePoint
         try:
