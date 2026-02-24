@@ -25,7 +25,8 @@ RUN --mount=type=secret,id=pip_index_url,required=true \
     UV_INDEX_CAP_USERNAME="$(cat /run/secrets/uv_index_cap_username)" \
     UV_INDEX_CAP_PASSWORD="$(cat /run/secrets/uv_index_cap_password)" \
     && pip3 install --upgrade pip setuptools wheel \
-    && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
+    && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt \
+    && pip3 uninstall -y nltk
   
 #### Copy application files to the working directory  
 COPY . /home/site/wwwroot

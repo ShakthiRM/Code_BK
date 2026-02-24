@@ -1173,6 +1173,7 @@ def extract_text_from_document(
             # Try PDF
             elif lower_name.endswith('.pdf'):
                 try:
+                    from pypdf import PdfReader
                     bio = io.BytesIO(file_content)
                     reader = pypdf.PdfReader(bio)
                     pages = []

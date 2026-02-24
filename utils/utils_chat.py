@@ -1139,48 +1139,82 @@ async def _execute_query_with_retry(
         Exception: Re-raises any exception after all retry attempts exhausted.
     """
     try:
-        # Get persona details using params
-        _, index_name, metadata_string_column, persona_odata_filter, audience_name, audience_description_frontend, audience_description_backend = get_persona_details(params.audience_row_key)
+        _, index_name, metadata_string_column, persona_odata_filter, \
+        audience_name, audience_description_frontend, audience_description_backend = \
+            get_persona_details(params.audience_row_key)
+
         metadata_fields = get_metadata_filter_cols(index_name)
 
         from utils.utils_openai import topK
 
-        if params.task=="follow_up":
+        if params.task == "follow_up":
             topK = 1
 
         logging.info(f"Task: {params.task}")
-        logging.info(f"Retriever Type: {params.retriever_type}")  # NEW LOG
+        logging.info(f"Retriever Type: {params.retriever_type}")
         logging.info(f"Vector Store TopK: {topK}")
 
-        if RAG_TYPE == "azure_ml_endpoint":
-            # Call Azure ML Endpoint for RAG:
-            response_text, metrics = call_azure_ml_endpoint(
-                data = {
-                    "query": params.query,
-                    "index_name": index_name,
-                    "metadata_string_column": metadata_string_column,
-                    "metadata_fields": metadata_fields,
-                    "iteration": iteration,
-                    "prompt_version": DEFAULT_PROMPT_VERSION,
-                    "persona_odata_filter": persona_odata_filter,
-                    "topK": topK,
-                    "task": params.task,
-                    "retriever_type": params.retriever_type,
-                    "metrics": metrics,
-                    "audience_name": audience_name,
-                    "conversation": params.conversation,
-                    "audience_description_frontend": audience_description_frontend,
-                    "audience_description_backend": audience_description_backend
-                }
-            )
+        MAX_ML_RETRIES = 2
+        metrics = []   
+        start_time = time.time()
+        response_text = None
+        execution_rag_type = RAG_TYPE
 
-            return response_text, metrics
+        if execution_rag_type == "azure_ml_endpoint":
 
-        else:
+            ml_error = None
+
+            for attempt in range(1, MAX_ML_RETRIES + 1):
+                try:
+                    logging.info(f"[Iteration {iteration}] ML Attempt {attempt}")
+
+                    response_text, ml_metrics = call_azure_ml_endpoint(
+                        data={
+                            "query": params.query,
+                            "index_name": index_name,
+                            "metadata_string_column": metadata_string_column,
+                            "metadata_fields": metadata_fields,
+                            "iteration": iteration,
+                            "prompt_version": DEFAULT_PROMPT_VERSION,
+                            "persona_odata_filter": persona_odata_filter,
+                            "topK": topK,
+                            "task": params.task,
+                            "retriever_type": params.retriever_type,
+                            "metrics": [],
+                            "audience_name": audience_name,
+                            "conversation": params.conversation,
+                            "audience_description_frontend": audience_description_frontend,
+                            "audience_description_backend": audience_description_backend
+                        }
+                    )
+
+                    response_text = validate_llm_response(
+                        response_text,
+                        context=f"ML endpoint iteration {iteration}"
+                    )
+
+                    metrics.extend(ml_metrics)
+
+                    logging.info("ML Endpoint Success")
+                    return response_text, metrics
+
+                except TimeoutError as te:
+                    ml_error = f"Timeout attempt {attempt}: {str(te)}"
+                    logging.error(ml_error)
+
+                except Exception as e:
+                    ml_error = f"ML failure attempt {attempt}: {str(e)}"
+                    logging.error(ml_error)
+
+            # 🔁 FALLBACK
+            logging.warning("ML Endpoint failed. Falling back to Azure Function RAG.")
+            execution_rag_type = "azure_function"
+
+        if execution_rag_type == "azure_function":
+
             if params.task == "follow_up":
                 qa_prompt = None
-            else:     
-                # Initialize prompt
+            else:
                 qa_prompt = initialize_prompt_simplify(
                     audience_name=audience_name,
                     conversation=params.conversation,
@@ -1189,121 +1223,86 @@ async def _execute_query_with_retry(
                     prompt_version=params.prompt_version
                 )
 
-            start_time = time.time()
-            error_details = ""
-
-            # Get LLM and embed model
             llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=params.task)
             embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
 
-            # Create TokenCountingHandler to track ACTUAL token usage (system + RAG + query)
             token_counter = TokenCountingHandler(
                 tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
             )
 
-            # Attach token counter to Settings for tracking
             Settings.llm = llm
             Settings.embed_model = embed_model
-            Settings.callback_manager = CallbackManager([token_counter,llama_debug])
+            Settings.callback_manager = CallbackManager([token_counter, llama_debug])
 
-            # Initialize vector store
             vector_store_curr = get_ai_search_vector_store(
                 index_name=index_name,
                 metadata_fields=metadata_fields,
                 metadata_string=metadata_string_column
             )
-            vector_store_index_curr = VectorStoreIndex.from_vector_store(vector_store=vector_store_curr)
 
-            # Create query engine with specified retriever type
+            vector_store_index_curr = VectorStoreIndex.from_vector_store(
+                vector_store=vector_store_curr
+            )
+
             query_engine = marketingMessageRetriever(
                 vector_store_index_curr=vector_store_index_curr,
                 qa_prompt=qa_prompt,
                 topK=topK,
                 pop_filter=persona_odata_filter,
                 retriever_type=params.retriever_type,
-                llm=llm  # Pass LLM for multi-step retriever
+                llm=llm
             )
 
-            logging.info(f"Iteration {iteration}: Starting query execution")
-            logging.info(f"Using LLM: {aoai_endpoint}, Embedding: {aoai_embed_endpoint}")
+            token_counter.reset_counts()
 
-            try:
-                # Reset token counter before query
-                token_counter.reset_counts()
+            response = query_engine.query(params.query)
+            response_text = str(response.response)
 
-                # Execute query
-                response = query_engine.query(params.query)
-                response_text = str(response.response)
+            response_text = validate_llm_response(
+                response_text,
+                context=f"Function RAG iteration {iteration}"
+            )
 
-                # Validate response - raises EmptyResponseError if None/empty
-                response_text = validate_llm_response(
-                    response_text, 
-                    context=f"RAG query engine (iteration {iteration})"
-                )
+            actual_prompt_tokens = token_counter.prompt_llm_token_count
+            actual_completion_tokens = token_counter.completion_llm_token_count
 
-                # Get ACTUAL token usage from LLM API (includes system prompt + RAG + query)
-                actual_prompt_tokens = token_counter.prompt_llm_token_count
-                actual_completion_tokens = token_counter.completion_llm_token_count
+            current_llm_metrics = _collect_llm_metrics(
+                start_time=start_time,
+                llm_endpoint=aoai_endpoint,
+                llm_deployment_name=deployment_name_chat,
+                embed_endpoint=aoai_embed_endpoint,
+                embed_deployment_name=deployment_name_embed,
+                query=params.query,
+                response=response_text,
+                actual_prompt_tokens=actual_prompt_tokens,
+                actual_completion_tokens=actual_completion_tokens,
+                attempt_number=1,
+                success=True
+            )
 
-                current_llm_metrics = _collect_llm_metrics(
-                    start_time=start_time,
-                    llm_endpoint=aoai_endpoint,
-                    llm_deployment_name=deployment_name_chat,
-                    embed_endpoint=aoai_embed_endpoint,
-                    embed_deployment_name=deployment_name_embed,
-                    query=params.query,
-                    response=response_text,
-                    actual_prompt_tokens=actual_prompt_tokens,
-                    actual_completion_tokens=actual_completion_tokens,
-                    attempt_number=len(metrics) + 1,
-                    success=True
-                )
+            metrics.append(current_llm_metrics)
 
-                # Collect metrics for successful query with ACTUAL tokens
-                metrics.append(current_llm_metrics)
+            logging.info("Azure Function RAG Success")
+            return response_text, metrics
+    except Exception as outer_error:
 
-                logging.info(f"Iteration {iteration}: Completed successfully in {current_llm_metrics['response_latency_seconds']}s")
-                logging.info(f"Iteration {iteration}: Token usage - Prompt: {actual_prompt_tokens}, Completion: {actual_completion_tokens}, Total: {actual_prompt_tokens + actual_completion_tokens}")
-                return response_text, metrics
+        error_details = f"{type(outer_error).__name__}: {outer_error}"
+        logging.error(f"[Iteration {iteration}] Fatal error: {error_details}", exc_info=True)
 
-            except Exception as e:
-                # Sanitize error details for metrics while still logging full traceback
-                exc_type = type(e)
-                module = exc_type.__module__
-                qualname = exc_type.__qualname__
-                if module == "builtins":
-                    error_details = f"Iteration {iteration}: {qualname}: {e}"
-                else:
-                    error_details = f"Iteration {iteration}: {module}.{qualname}: {e}"
-                logging.error(error_details, exc_info=True)
+        metrics.append(_collect_llm_metrics(
+            start_time=start_time if 'start_time' in locals() else time.time(),
+            llm_endpoint="unknown",
+            llm_deployment_name="unknown",
+            embed_endpoint="unknown",
+            embed_deployment_name="unknown",
+            query=params.query if 'params' in locals() else "",
+            response="",
+            attempt_number=1,
+            success=False,
+            error_details=error_details
+        ))
 
-                metrics.append(_collect_llm_metrics(
-                    start_time=start_time,
-                    llm_endpoint=aoai_endpoint,
-                    llm_deployment_name=deployment_name_chat,
-                    embed_endpoint=aoai_embed_endpoint,
-                    embed_deployment_name=deployment_name_embed,
-                    query=params.query,
-                    response="",
-                    attempt_number=len(metrics) + 1,
-                    success=False,
-                    error_details=error_details
-                ))
-
-                raise
-
-    except Exception as e:
-        # Sanitize error details for metrics while still logging full traceback
-        exc_type = type(e)
-        module = exc_type.__module__
-        qualname = exc_type.__qualname__
-        if module == "builtins":
-            error_details = f"Error during query execution: {qualname}: {e}"
-        else:
-            error_details = f"Error during query execution: {module}.{qualname}: {e}"
-        logging.error(error_details, exc_info=True)
-        
-        raise
+        return None, metrics
 
 async def _run_parallel_queries(
     params: RAGExecutionParams,
