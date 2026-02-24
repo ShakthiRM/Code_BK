@@ -17,6 +17,7 @@ from pprint import pformat
 import json
 import requests
 from docx import Document
+from PIL import Image
 # from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
@@ -298,9 +299,18 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         file_name = uploaded_file.filename
         file_content_bytes = uploaded_file.read()
        
-        # Validate file content
-        if len(file_content_bytes) == 0:
-            return func.HttpResponse("Uploaded file is empty.", status_code=422)
+        # Validate file content (checks for actual content, not just metadata)
+        is_valid, error_msg = validate_file_has_content(file_content_bytes, file_name)
+        if not is_valid:
+            return func.HttpResponse(error_msg, status_code=422)
+        
+        # Validate file size
+        MAX_FILE_SIZE_BYTES = 10485760  # 10MB
+        if len(file_content_bytes) > MAX_FILE_SIZE_BYTES:
+            return func.HttpResponse(
+                f"File size exceeds limit ({MAX_FILE_SIZE_BYTES} bytes).", 
+                status_code=413
+            )
         
         # Validate page count - lightweight validation without full extraction
         logging.info(f"Validating page count for file: {file_name}")
@@ -350,6 +360,19 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         site_drive = get_site_drive_info(SITE_ID, token)
         drive_id = site_drive.get('id')
         
+        # Create initial database record
+        try:
+            insert_upload_record(
+                doc_id=doc_id,
+                user_email=user_email,
+                file_name=file_name,
+                file_type=file_extension
+            )
+            logging.info(f"Initial database record created for doc_id={doc_id}")
+        except Exception as db_insert_err:
+            logging.error(f"Warning: Failed to create initial upload record: {db_insert_err}")
+            # Continue with upload anyway - we'll still try to update
+        
         # Upload file to SharePoint
         try:
             upload_result = upload_file(
@@ -359,7 +382,6 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 file_content=file_content_bytes,
                 token=token,
                 user_email=user_email,
-                file_type=None,
                 overwrite=True
             )
         except Exception as upload_err:
@@ -1869,7 +1891,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         file_name = uploaded_file.filename
         file_content_bytes = uploaded_file.read()
         file_content = base64.b64encode(file_content_bytes).decode("utf-8")
-       
+        
         # Validate file content
         if len(file_content_bytes) == 0:
             return func.HttpResponse("Uploaded file is empty.", status_code=400)

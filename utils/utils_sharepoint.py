@@ -14,6 +14,10 @@ from urllib.parse import quote
 from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
 from typing import List, Dict, Optional
 from io import BytesIO
+from docx import Document
+from PIL import Image
+import pypdf
+import pandas as pd
 
 # Azure Document Intelligence imports
 from azure.ai.documentintelligence import DocumentIntelligenceClient
@@ -42,13 +46,179 @@ from utils.utils_connections import get_sql_connection
 
 # Configuration
 SHAREPOINT_MAIN_FOLDER = os.getenv("SHAREPOINT_MAIN_FOLDER", "User Uploaded Documents")
-MAX_FILE_SIZE_BYTES = int(os.getenv("MAX_FILE_SIZE_BYTES", 52428800))  # 50MB default
 MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
 
 # SQL Table Names
 DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
 DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
+
+
+def _estimate_page_count(text_length):
+    """
+    Estimate page count based on text character length.
+    
+    Estimation: ~1300 characters ≈ 1 page
+    - Average: 250-300 words per page
+    - Average word length: 5 characters
+    - Total: 1250-1500 chars/page (using 1300 as baseline)
+    
+    Args:
+        text_length: Length of extracted text in characters
+        
+    Returns:
+        int: Estimated page count
+    """
+    CHARS_PER_PAGE = 1300
+    return max(1, text_length // CHARS_PER_PAGE)
+
+
+def validate_file_has_content(file_content_bytes, file_name, max_pages=10):
+    """
+    Comprehensive validation to check if a file has actual content (not just metadata).
+    Works with: PDF, DOCX, Images (JPG, PNG, GIF, BMP), and Text files.
+    
+    Validates:
+    1. File has readable content (not empty/corrupted)
+    2. Content doesn't exceed approximate page limit based on character count
+    
+    Args:
+        file_content_bytes: Raw file bytes
+        file_name: File name with extension
+        max_pages: Maximum allowed pages (default: 10)
+    
+    Returns: (is_valid, error_message)
+        - is_valid (bool): True if file has content and within limits, False otherwise
+        - error_message (str): Description of the issue if invalid
+    """
+    try:
+        file_ext = file_name.lower().split('.')[-1] if '.' in file_name else ''
+        MAX_CHARS = max_pages * 1300  # ~13,000 chars for 10 pages
+        
+        # ===== PDF Files =====
+        if file_ext == 'pdf':
+            try:
+                reader = pypdf.PdfReader(io.BytesIO(file_content_bytes))
+                
+                # Check if PDF has pages
+                if len(reader.pages) == 0:
+                    return False, "PDF has no pages"
+                
+                # Extract text from all pages
+                text = ''
+                for page in reader.pages:
+                    text += page.extract_text()
+                
+                if len(text.strip()) == 0:
+                    return False, "PDF contains no readable text content"
+                
+                # Check estimated page count
+                text_length = len(text)
+                estimated_pages = _estimate_page_count(text_length)
+                if text_length > MAX_CHARS:
+                    return False, f"PDF exceeds {max_pages}-page limit (estimated {estimated_pages} pages)"
+                
+                return True, None
+            except Exception as e:
+                return False, f"Failed to read PDF: {str(e)}"
+        
+        # ===== DOCX Files =====
+        elif file_ext == 'docx':
+            try:
+                doc = Document(io.BytesIO(file_content_bytes))
+                
+                # Extract text from paragraphs
+                text = '\n'.join([p.text for p in doc.paragraphs])
+                
+                # Also check tables for content
+                for table in doc.tables:
+                    for row in table.rows:
+                        for cell in row.cells:
+                            text += cell.text
+                
+                if len(text.strip()) == 0:
+                    return False, "DOCX document contains no readable text content"
+                
+                # Check estimated page count
+                text_length = len(text)
+                estimated_pages = _estimate_page_count(text_length)
+                if text_length > MAX_CHARS:
+                    return False, f"DOCX exceeds {max_pages}-page limit (estimated {estimated_pages} pages)"
+                
+                return True, None
+            except Exception as e:
+                return False, f"Failed to read DOCX: {str(e)}"
+        
+        # ===== Image Files =====
+        elif file_ext in ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'tiff']:
+            try:
+                img = Image.open(io.BytesIO(file_content_bytes))
+                
+                # Check if image has valid dimensions
+                width, height = img.size
+                if width == 0 or height == 0:
+                    return False, "Image has invalid dimensions (0x0)"
+                
+                # Images don't have "pages" so just validate dimensions
+                return True, None
+            except Exception as e:
+                return False, f"Invalid image file: {str(e)}"
+        
+        # ===== Text Files =====
+        elif file_ext in ['txt', 'log', 'csv', 'json', 'xml', 'md']:
+            try:
+                # Try UTF-8 first, fall back to other encodings
+                try:
+                    text = file_content_bytes.decode('utf-8')
+                except UnicodeDecodeError:
+                    text = file_content_bytes.decode('latin-1', errors='ignore')
+                
+                if len(text.strip()) == 0:
+                    return False, "Uploaded file is empty."
+                
+                # Check estimated page count
+                text_length = len(text)
+                estimated_pages = _estimate_page_count(text_length)
+                if text_length > MAX_CHARS:
+                    return False, f"Text exceeds {max_pages}-page limit (estimated {estimated_pages} pages)"
+                
+                return True, None
+            except Exception as e:
+                return False, f"Failed to read text file: {str(e)}"
+        
+        # ===== Unknown file type =====
+        else:
+            # For unknown types, just check if file has some bytes
+            if len(file_content_bytes) == 0:
+                return False, "File is empty"
+            if len(file_content_bytes) < 10:
+                return False, "File is too small to contain meaningful content"
+            
+            return True, None
+    
+    except Exception as e:
+        logger.error(f"Error validating file content: {str(e)}")
+        return False, f"Error validating file: {str(e)}"
+
+
+def _format_exception_error(e: Exception) -> str:
+    """
+    Format exception details with type and module information.
+    
+    Standardizes exception formatting across the codebase to identify
+    built-in vs external exceptions.
+    
+    Args:
+        e: The exception to format
+        
+    Returns:
+        str: Formatted error string with exception type and module info
+    """
+    exc_type = type(e)
+    module = exc_type.__module__
+    qualname = exc_type.__qualname__
+    error_type = "BUILTIN_ERROR" if module == "builtins" else "EXTERNAL_ERROR"
+    return f"{error_type}: {qualname}: {e}"
 
 
 def get_assertion() -> str:
@@ -249,20 +419,8 @@ def get_site_drive_info(site_id: str, token: str) -> Dict:
         return response.json()
         
     except Exception as e:
-        # Extract exception details for better error tracking
-        exception_type = type(e)
-        exception_module = exception_type.__module__
-        exception_class_name = exception_type.__qualname__
-        
-        # Format error message with exception type and module
-        if exception_module == "builtins":
-            # Built-in exceptions like ValueError, TypeError, etc.
-            formatted_error = f"BUILTIN_ERROR : {exception_class_name}: {e}"
-        else:
-            # Custom/third-party exceptions like requests.RequestException
-            formatted_error = f"EXTERNAL_ERROR : {exception_module}.{exception_class_name}: {e}"
-        
-        logging.error(formatted_error, exc_info=True)
+        error_details = _format_exception_error(e)
+        logging.error(error_details, exc_info=True)
         raise
 
 
@@ -286,17 +444,8 @@ def list_all_drives(site_id: str, token: str) -> List[Dict]:
         return drives
         
     except Exception as e:
-        # Extract exception details for better error tracking
-        exception_type = type(e)
-        exception_module = exception_type.__module__
-        exception_class_name = exception_type.__qualname__
-        
-        if exception_module == "builtins":
-            formatted_error = f"BUILTIN_ERROR : {exception_class_name}: {e}"
-        else:
-            formatted_error = f"EXTERNAL_ERROR : {exception_module}.{exception_class_name}: {e}"
-        
-        logging.error(formatted_error, exc_info=True)
+        error_details = _format_exception_error(e)
+        logging.error(error_details, exc_info=True)
         raise
 
 
@@ -321,17 +470,8 @@ def list_root_children(site_id: str, token: str, drive_id: str) -> List[Dict]:
         return items
         
     except Exception as e:
-        # Extract exception details for better error tracking
-        exception_type = type(e)
-        exception_module = exception_type.__module__
-        exception_class_name = exception_type.__qualname__
-        
-        if exception_module == "builtins":
-            formatted_error = f"BUILTIN_ERROR : {exception_class_name}: {e}"
-        else:
-            formatted_error = f"EXTERNAL_ERROR : {exception_module}.{exception_class_name}: {e}"
-        
-        logging.error(formatted_error, exc_info=True)
+        error_details = _format_exception_error(e)
+        logging.error(error_details, exc_info=True)
         raise
 
 
@@ -356,17 +496,8 @@ def get_folder_children(drive_id: str, item_id: str, token: str) -> List[Dict]:
         return items
         
     except Exception as e:
-        # Extract exception details for better error tracking
-        exception_type = type(e)
-        exception_module = exception_type.__module__
-        exception_class_name = exception_type.__qualname__
-        
-        if exception_module == "builtins":
-            formatted_error = f"BUILTIN_ERROR : {exception_class_name}: {e}"
-        else:
-            formatted_error = f"EXTERNAL_ERROR : {exception_module}.{exception_class_name}: {e}"
-        
-        logging.error(formatted_error, exc_info=True)
+        error_details = _format_exception_error(e)
+        logging.error(error_details, exc_info=True)
         raise 
 
 
@@ -390,17 +521,8 @@ def get_item_metadata(drive_id: str, item_id: str, token: str) -> Dict:
         return response.json()
         
     except Exception as e:
-        # Extract exception details for better error tracking
-        exception_type = type(e)
-        exception_module = exception_type.__module__
-        exception_class_name = exception_type.__qualname__
-        
-        if exception_module == "builtins":
-            formatted_error = f"BUILTIN_ERROR : {exception_class_name}: {e}"
-        else:
-            formatted_error = f"EXTERNAL_ERROR : {exception_module}.{exception_class_name}: {e}"
-        
-        logging.error(formatted_error, exc_info=True)
+        error_details = _format_exception_error(e)
+        logging.error(error_details, exc_info=True)
         raise
 
 
@@ -431,13 +553,7 @@ def download_file(drive_id: str, item_id: str, token: str) -> bytes:
         return file_content
         
     except Exception as e:
-        exc_type = type(e)
-        module = exc_type.__module__
-        qualname = exc_type.__qualname__
-        if module == "builtins":
-            error_details = f"BUILTIN_ERROR : {qualname}: {e}"
-        else:
-            error_details = f" : {module}.{qualname}: {e}"
+        error_details = _format_exception_error(e)
         logging.error(error_details, exc_info=True)
         raise
 
@@ -582,8 +698,7 @@ def explore_folder_with_details(drive_id: str, item_id: str, token: str, folder_
 
 def format_to_json_response(file_name: str, structured_data: Dict, page_count: int = 0) -> Dict:
     """
-    Convert structured data to JSON format with Title, Headlines (HTML), and Content.
-    Simplified format for UI - just headline and content text.
+    Convert structured data to JSON format with Headlines (HTML) and Content.
     
     Args:
         file_name: Name of the document
@@ -591,15 +706,11 @@ def format_to_json_response(file_name: str, structured_data: Dict, page_count: i
         page_count: Number of pages
         
     Returns:
-        Dict: Formatted JSON response with Title, Headlines (HTML), and content
+        Dict: Formatted JSON response with Headlines (HTML) and content
     """
     try:
-        # Extract title from first section or use filename
-        title = file_name.replace('.pdf', '').replace('.docx', '').replace('.txt', '')
-        
         # Build JSON response with proper structure
         json_response = {
-            "title": title,
             "file_name": file_name,
             "page_count": page_count,
             "sections": []
@@ -659,7 +770,6 @@ def format_to_json_response(file_name: str, structured_data: Dict, page_count: i
     except Exception as e:
         logger.error(f"Error formatting JSON response: {str(e)}", exc_info=True)
         return {
-            "title": file_name,
             "error": f"Failed to format response: {str(e)}",
             "sections": []
         }
@@ -667,12 +777,14 @@ def format_to_json_response(file_name: str, structured_data: Dict, page_count: i
 
 def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10) -> Dict:
     """
-    Lightweight page count validation without full document extraction.
-    Returns immediately upon page limit detection to save API costs.
+    Validates page count for files using Azure Document Intelligence.
+    
+    Uses Document Intelligence API for ALL file types (PDF, DOCX, XLSX, TXT, Images, etc.)
+    for consistent and accurate page count validation.
     
     Args:
         file_content: File content as bytes
-        file_name: File name (for logging and format detection)
+        file_name: File name (for logging)
         max_pages: Maximum allowed pages (default: 10)
         
     Returns:
@@ -704,13 +816,12 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
     """
     try:
         logger.info(f"[PAGE_VALIDATION] Validating page count for: {file_name}")
+        logger.info(f"[PAGE_VALIDATION] Sending {len(file_content)} bytes to Document Intelligence for page count check...")
         
         credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         
-        # Analyze document with prebuilt-layout (this is the fastest option)
-        logger.info(f"[PAGE_VALIDATION] Sending {len(file_content)} bytes to Document Intelligence for page count check...")
-        
+        # Analyze document with prebuilt-layout (supports all file types)
         poller = client.begin_analyze_document(
             "prebuilt-layout",
             body=BytesIO(file_content),
@@ -720,7 +831,7 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
         logger.info("[PAGE_VALIDATION] Waiting for page count analysis...")
         result = poller.result()
         
-        # Check page count - this is the ONLY thing we care about for validation
+        # Get actual page count from Document Intelligence
         page_count = 0
         if hasattr(result, 'pages') and result.pages:
             page_count = len(result.pages)
@@ -729,7 +840,7 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
         
         # Return immediately if page limit exceeded
         if page_count > max_pages:
-            error_msg = f"Document exceeds maximum page limit ({max_pages} pages). Current document has {page_count} pages. Please upload documents with a maximum of {max_pages} pages."
+            error_msg = f"Document has {page_count} pages, exceeds limit of {max_pages}. Please reduce the document size and try again."
             logger.warning(f"[PAGE_VALIDATION] {error_msg}")
             return {
                 "status": "invalid",
@@ -772,15 +883,14 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
     Documents exceeding 10 pages will be rejected and not processed.
     
     Organizes paragraphs into hierarchical sections and subsections:
-    - Sections created from headings (title, sectionHeading, heading)
+    - Sections created from headings (sectionHeading, heading)
     - Subsections nested under parent sections based on heading level hierarchy
     - Paragraphs grouped under their respective sections/subsections
     - Tables assigned to their containing sections
     
     Heading levels:
-    - 0 (title): Top-level document title
-    - 1 (sectionHeading): Main sections
-    - 2 (heading): Subsections (can nest under sections)
+    - 0 (sectionHeading): Main sections
+    - 1 (heading): Subsections (can nest under sections)
     
     Args:
         file_content: File content as bytes
@@ -802,10 +912,10 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
             {
                 "status": "error",
                 "error_type": "page_limit_exceeded",
-                "error": "Document exceeds maximum page limit (10 pages). Current document has {X} pages...",
-                "page_count": <actual_pages>,
-                "max_pages": 10,
-                "file_name": "<name>"
+                "error": f"Document has {page_count} pages, exceeds limit of {max_pages}. Please reduce the document size and try again.",
+                "page_count": page_count,
+                "max_pages": max_pages,
+                "file_name": file_name
             }
     """
     try:
@@ -823,40 +933,23 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
             body=BytesIO(file_content)
         )
         
-        logger.info("[DOC_INTELLIGENCE] Waiting for analysis result...")
         result = poller.result()
         
         logger.info("[DOC_INTELLIGENCE] Analysis completed successfully")
         
-        # Check page count - reject documents with more than 10 pages
+        # Get page count for metadata
         page_count = 0
         if hasattr(result, 'pages') and result.pages:
             page_count = len(result.pages)
-        
         logger.info(f"[DOC_INTELLIGENCE] Document page count: {page_count}")
-        
-        if page_count > 10:
-            error_msg = f"Document exceeds maximum page limit (10 pages). Current document has {page_count} pages. Please upload documents with a maximum of 10 pages."
-            logger.warning(f"[DOC_INTELLIGENCE] {error_msg}")
-            return {
-                "status": "error",
-                "error": error_msg,
-                "error_type": "page_limit_exceeded",
-                "page_count": page_count,
-                "max_pages": 10,
-                "file_name": file_name
-            }
         
         # Extract structured data organized by sections with proper nesting
         sections = []
-        section_stack = []  # Stack to track open sections for proper hierarchy
+        section_stack = []
         all_tables = []
         
         # Heading roles that indicate section boundaries
-        heading_roles = {'title', 'sectionHeading', 'heading'}
-        
-        # Track if we've encountered the first real heading
-        first_heading_encountered = False
+        heading_roles = {'sectionHeading', 'heading'}
         
         # Parse analyze result - organize paragraphs into hierarchical sections
         if hasattr(result, 'paragraphs') and result.paragraphs:
@@ -867,22 +960,10 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                 # Check if this paragraph is a heading (section marker)
                 if role in heading_roles:
                     # Determine heading level for hierarchy
-                    if role == 'title':
+                    if role == 'sectionHeading':
                         heading_level = 0
-                    elif role == 'sectionHeading':
-                        heading_level = 1
                     else:  # 'heading'
-                        heading_level = 2
-                    
-                    # On first real heading, remove the default Introduction section if it exists and is empty
-                    if not first_heading_encountered:
-                        first_heading_encountered = True
-                        # Remove placeholder Introduction section with heading_level = -1
-                        if sections and sections[0].get("heading_level") == -1:
-                            # Only remove if it was just a placeholder (hasn't accumulated much content)
-                            logger.info("[PARSE] Removing placeholder Introduction section as real headings encountered")
-                            sections.pop(0)
-                            section_stack.clear()
+                        heading_level = 1
                     
                     # Create new section
                     new_section = {
@@ -894,47 +975,22 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                     }
                     
                     # Pop stack until we find the parent level
-                    # (remove all sections at same or deeper level)
                     while section_stack and section_stack[-1]["heading_level"] >= heading_level:
                         section_stack.pop()
                     
                     # Add to appropriate parent
                     if section_stack:
-                        # Add as subsection to the current top of stack
                         section_stack[-1]["subsections"].append(new_section)
                     else:
-                        # Add as top-level section
                         sections.append(new_section)
-                    
-                    # Push this section onto stack for future subsections
                     section_stack.append(new_section)
                 else:
-                    # Regular paragraph - add to current section
+                    # Regular paragraph - add to current section only if a section is open
                     if section_stack:
                         section_stack[-1]["paragraphs"].append({
                             "content": content,
                             "role": role
                         })
-                    else:
-                        # No section opened yet - create default Introduction section
-                        # But DON'T push to stack - only create if not already there
-                        if not sections:
-                            intro = {
-                                "heading": "Introduction",
-                                "heading_role": "default",
-                                "heading_level": -1,
-                                "paragraphs": [],
-                                "subsections": []
-                            }
-                            sections.append(intro)
-                            section_stack.append(intro)
-                        
-                        # Add paragraph to the intro section (last section in list)
-                        if sections:
-                            sections[-1]["paragraphs"].append({
-                                "content": content,
-                                "role": role
-                            })
         
         # Parse tables and assign to the current deepest section
         if hasattr(result, 'tables') and result.tables:
@@ -1023,51 +1079,23 @@ def extract_text_from_document(
     use_doc_intelligence: bool = True
 ) -> Dict:
     """
-    Extract text content from documents with Azure Document Intelligence for structured output.
+    Extract content from a file in SharePoint using Document Intelligence (with fallback).
     
-    Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other document formats.
-    Uses Azure Document Intelligence by default for best results across all file types.
-    
-    PAGE LIMIT: Maximum 10 pages per document
-    Documents exceeding 10 pages will be rejected and not processed.
-    
-    Content is organized hierarchically:
-    - Sections created from main headings
-    - Subsections nested under parent sections based on heading hierarchy
-    - Paragraphs grouped under their respective sections/subsections
-    - Tables assigned to their containing sections
+    Workflow:
+    1. Download file from SharePoint
+    2. Try Azure Document Intelligence extraction (see extract_content_with_document_intelligence for details)
+    3. Fallback to basic text extraction if Document Intelligence fails
     
     Args:
-        drive_id: Drive ID
+        drive_id: SharePoint Drive ID
         item_id: File Item ID
         token: Access token
-        file_name: Name of the file (for logging)
-        max_chars: Maximum characters to return (default: 5000)
-        use_doc_intelligence: Use Azure Document Intelligence for extraction (default: True)
+        file_name: File name (for logging)
+        max_chars: Max chars for fallback extraction (default: 5000)
+        use_doc_intelligence: Use Document Intelligence (default: True)
         
     Returns:
-        Dict: File metadata and extracted content
-            
-            On success (with Document Intelligence):
-            {
-                "status": "success",
-                "file_name": "<name>",
-                "file_size": <size>,
-                "page_count": <pages>,
-                "extraction_method": "azure-document-intelligence",
-                "json_data": {...hierarchical JSON with sections, tables...}
-            }
-            
-            On page limit exceeded:
-            {
-                "status": "error",
-                "error_type": "page_limit_exceeded",
-                "error": "Document exceeds maximum page limit (10 pages). Current document has {X} pages. Please upload documents with a maximum of 10 pages.",
-                "page_count": <actual_pages>,
-                "max_pages": 10,
-                "file_name": "<name>",
-                "file_size": <size>
-            }
+        Dict: Extracted content with file metadata and extraction method
     """
     try:
         
@@ -1081,23 +1109,19 @@ def extract_text_from_document(
         # Download file content
         file_content = download_file(drive_id, item_id, token)
         
+        # Validate file content is not empty
+        if len(file_content) == 0:
+            logger.error(f"File content is empty for: {file_name}")
+            return {
+                "status": "error",
+                "error": "Uploaded file is empty",
+                "file_name": file_name
+            }
+        
         # ===== USE DOCUMENT INTELLIGENCE =====
         if use_doc_intelligence:
             logger.info(f"[EXTRACT] Using Azure Document Intelligence for {file_name}")
             result = extract_content_with_document_intelligence(file_content, file_name)
-            
-            # Check for page limit exceeded error
-            if result.get("error_type") == "page_limit_exceeded":
-                logger.warning(f"[EXTRACT] Page limit exceeded: {result.get('error')}")
-                return {
-                    "status": "error",
-                    "error_type": "page_limit_exceeded",
-                    "error": result.get("error"),
-                    "page_count": result.get("page_count"),
-                    "max_pages": result.get("max_pages"),
-                    "file_name": file_name,
-                    "file_size": file_size
-                }
             
             if result.get("status") == "success":
                 json_formatted = result.get("json_data", {})
@@ -1127,7 +1151,6 @@ def extract_text_from_document(
             # Try Word document
             if lower_name.endswith('.docx'):
                 try:
-                    from docx import Document
                     bio = io.BytesIO(file_content)
                     doc = Document(bio)
                     text = "\n".join([p.text for p in doc.paragraphs])
@@ -1150,23 +1173,21 @@ def extract_text_from_document(
             # Try PDF
             elif lower_name.endswith('.pdf'):
                 try:
-                    from PyPDF2 import PdfReader
                     bio = io.BytesIO(file_content)
-                    reader = PdfReader(bio)
+                    reader = pypdf.PdfReader(bio)
                     pages = []
                     for page in reader.pages:
                         pages.append(page.extract_text() or "")
                     text = "\n".join(pages)
-                    extraction_method = "PyPDF2"
+                    extraction_method = "pypdf"
                 except ImportError:
-                    logger.warning("PyPDF2 not installed, returning raw content")
+                    logger.warning("pypdf not installed, returning raw content")
                     extraction_method = "raw_binary"
                     text = f"[Binary content: {len(file_content)} bytes]"
             
             # Try Excel file
             elif lower_name.endswith(('.xlsx', '.xls')):
                 try:
-                    import pandas as pd
                     bio = io.BytesIO(file_content)
                     # Read all sheets with pandas
                     xls = pd.ExcelFile(bio)
@@ -1187,7 +1208,7 @@ def extract_text_from_document(
                 try:
                     text = file_content.decode('utf-8')
                     extraction_method = "text_decode"
-                except:
+                except UnicodeDecodeError:
                     text = file_content.decode('utf-8', errors='ignore')
                     extraction_method = "text_decode_with_errors"
             
@@ -1196,7 +1217,7 @@ def extract_text_from_document(
                 try:
                     text = file_content.decode('utf-8')
                     extraction_method = "text_decode"
-                except:
+                except UnicodeDecodeError:
                     extraction_method = "binary_file"
                     text = f"[Binary file: {len(file_content)} bytes - not text extractable]"
         
@@ -1207,7 +1228,6 @@ def extract_text_from_document(
         
         # Convert fallback extraction to JSON format (simplified)
         json_formatted = {
-            "title": file_name.split('.')[0],
             "file_name": file_name,
             "page_count": 0,
             "sections": [
@@ -1229,7 +1249,6 @@ def extract_text_from_document(
         result = {
             "status": "success",
             "file_name": file_name,
-            "file_size": file_size,
             "extraction_method": extraction_method,
             "content_length": len(text),
             "json_data": json_formatted
@@ -1297,6 +1316,41 @@ def get_folder_by_path(drive_id: str, folder_path: str, token: str) -> Dict:
         }
 
 
+def _get_content_type(filename: str) -> str:
+    """
+    Get the appropriate Content-Type header for a file based on its extension.
+    
+    This is a module-level helper function to avoid recreating it on every
+    upload attempt. Supports common file types including office documents,
+    images, and text formats.
+    
+    Args:
+        filename: File name with extension
+        
+    Returns:
+        str: MIME type for the file, defaults to 'application/octet-stream'
+    """
+    ext = filename.lower().split('.')[-1] if '.' in filename else ''
+    content_types = {
+        'txt': 'text/plain',
+        'json': 'application/json',
+        'csv': 'text/csv',
+        'xml': 'application/xml',
+        'pdf': 'application/pdf',
+        'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+        'gif': 'image/gif',
+        'html': 'text/html',
+        'md': 'text/markdown',
+        'zip': 'application/zip'
+    }
+    return content_types.get(ext, 'application/octet-stream')
+
+
 def upload_file(
     drive_id: str, 
     folder_path: str, 
@@ -1304,43 +1358,42 @@ def upload_file(
     file_content: bytes, 
     token: str, 
     user_email: str = None,
-    file_type: str = None,
     overwrite: bool = True,
     max_retries: int = MAX_UPLOAD_RETRIES
 ) -> Dict:
     """
-    Upload a file to SharePoint with optional user folder management and retry logic.
+    Upload a file to SharePoint with automatic user folder creation (implicit via SharePoint).
+    
+    When user_email is provided, the file is uploaded to: {folder_path}/{user_email_prefix}/{file_name}
+    SharePoint automatically creates intermediate folders for nested paths.
     
     Pure file upload function - database recording is handled separately via CRUD helpers:
     - insert_upload_record() for creating initial pending record
     - update_upload_status() for updating after successful upload
     - get_upload_record() for retrieving record details
     
-    Supports:
-    - Basic file uploads to any folder
-    - Document uploads with automatic user folder creation
-    - Automatic retry on failure
-    
     Args:
-        drive_id: Drive ID
-        folder_path: Path to folder (e.g., "/Documents/Reports")
-        file_name: File name with or without extension
-        file_content: File content as bytes
-        token: Access token
-        user_email: User email (creates user subfolder if provided)
-        file_type: File extension (pdf, docx, txt, etc.)
-        overwrite: Whether to overwrite if file exists (default: True)
+        drive_id: SharePoint drive ID
+        folder_path: Path to folder (e.g., "/User Uploaded Documents")
+        file_name: File name with extension (e.g., "document.docx")
+        file_content: File content as bytes (must not be empty)
+        token: SharePoint access token
+        user_email: User email - creates subfolder like {folder_path}/{user_prefix}/ (optional)
+        overwrite: Whether to overwrite existing file (default: True)
         max_retries: Maximum retry attempts on failure (default: 3)
         
     Returns:
         Dict: Upload result with file metadata and status
     """
     try:
-        # Validate file size early
-        if len(file_content) == 0:
-            raise ValueError("File content is empty")
-        if len(file_content) > MAX_FILE_SIZE_BYTES:
-            raise ValueError(f"File size ({len(file_content)}) exceeds limit ({MAX_FILE_SIZE_BYTES})")
+        # Validate file content (must not be empty)
+        if not file_content:
+            logger.error("File content is empty")
+            return {
+                "status": "error",
+                "error": "File content is empty",
+                "file_name": file_name if file_name else "unknown"
+            }
         
         last_error = None
         
@@ -1350,45 +1403,20 @@ def upload_file(
                 if attempt > 1:
                     logger.info(f"Retry attempt {attempt}/{max_retries} for {file_name}")
                     time.sleep(RETRY_DELAY_SECONDS)
-        
-                # ===== Helper: Get Content-Type =====
-                def get_content_type(filename: str) -> str:
-                    ext = filename.lower().split('.')[-1] if '.' in filename else ''
-                    content_types = {
-                        'txt': 'text/plain', 'json': 'application/json', 'csv': 'text/csv',
-                        'xml': 'application/xml', 'pdf': 'application/pdf',
-                        'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                        'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                        'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                        'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'gif': 'image/gif',
-                        'html': 'text/html', 'md': 'text/markdown', 'zip': 'application/zip'
-                    }
-                    return content_types.get(ext, 'application/octet-stream')
                 
-                # ===== Handle Document Upload with User Folder =====
+                # ===== Build folder path with user folder if provided =====
                 final_folder_path = folder_path
                 if user_email:
                     logger.info(f"[DOC_UPLOAD] User-specific folder upload for: {user_email}")
-                    
-                    # Extract user email prefix (before @)
+                    # Extract user email prefix (before @) and create nested path
                     user_folder = user_email.split('@')[0] if '@' in user_email else user_email
                     final_folder_path = f"{folder_path.strip('/')}/{user_folder}".strip('/')
-                    
-                    # Create user folder if doesn't exist (only on first attempt)
-                    if attempt == 1:
-                        try:
-                            logger.info(f"[FOLDER] Ensuring user folder exists: {user_folder}")
-                            ensure_user_folder_exists(user_folder, token, drive_id, folder_path.strip('/').split('/')[-1] if folder_path.strip('/') else "User Uploaded Documents")
-                        except Exception as e:
-                            logger.warning(f"[FOLDER_WARNING] Could not ensure folder: {str(e)}")
-                            # Continue anyway, folder might exist
                 
-                # ===== Prepare File Upload =====
+                # ===== Prepare file upload URL =====
                 folder_path_clean = final_folder_path.strip('/')
-                full_file_name = f"{file_name}.{file_type}" if file_type else file_name
-                encoded_file_name = quote(full_file_name, safe='')
+                encoded_file_name = quote(file_name, safe='')
                 
-                # Build URL
+                # Build URL with nested path (SharePoint will create folders implicitly)
                 if folder_path_clean:
                     encoded_folder = '/'.join([quote(part, safe='') for part in folder_path_clean.split('/')])
                     base_url = f"{GRAPH_ENDPOINT}/drives/{drive_id}/root:/{encoded_folder}/{encoded_file_name}:/content"
@@ -1398,11 +1426,11 @@ def upload_file(
                 conflict = "replace" if overwrite else "fail"
                 upload_url = f"{base_url}?@microsoft.graph.conflictBehavior={conflict}"
                 
-                # Upload file
+                # ===== Upload file =====
                 headers = get_auth_headers(token)
-                headers["Content-Type"] = get_content_type(full_file_name)
+                headers["Content-Type"] = _get_content_type(file_name)
                 
-                logger.info(f"[UPLOAD] Uploading {full_file_name} ({len(file_content)} bytes) to {folder_path_clean}")
+                logger.info(f"[UPLOAD] Uploading {file_name} ({len(file_content)} bytes) to {folder_path_clean}")
                 response = requests.put(upload_url, data=file_content, headers=headers)
                 response.raise_for_status()
                 
@@ -1422,7 +1450,7 @@ def upload_file(
                     "attempts": attempt
                 }
                 
-                logger.info(f"[SUCCESS] File uploaded: {full_file_name}")
+                logger.info(f"[SUCCESS] File uploaded: {file_name}")
                 return result
                     
             except Exception as e:
@@ -1434,66 +1462,15 @@ def upload_file(
                 else:
                     raise
         
-        # All retries exhausted (shouldn't reach here, but just in case)
         raise Exception(f"Upload failed after {max_retries} attempts: {last_error}")
         
     except Exception as e:
-        exc_type = type(e)
-        module = exc_type.__module__
-        qualname = exc_type.__qualname__
-        error_type = "BUILTIN_ERROR" if module == "builtins" else "EXTERNAL_ERROR"
-        error_details = f"{error_type}: {qualname}: {e}"
-        
+        error_details = _format_exception_error(e)
         logger.error(f"[ERROR] {error_details}", exc_info=True)
         return {
             "status": "error",
             "error": str(e),
             "file_name": file_name if file_name else "unknown"
-        }
-
-
-def upload_file_from_path(drive_id: str, folder_path: str, local_file_path: str, token: str, remote_file_name: str = None, overwrite: bool = True) -> Dict:
-    """
-    Upload a file to SharePoint from a local file path.
-    
-    Args:
-        drive_id: Drive ID
-        folder_path: Path to folder in SharePoint
-        local_file_path: Path to local file to upload
-        token: Access token
-        remote_file_name: Name for the file in SharePoint (defaults to local file name)
-        overwrite: Whether to overwrite if file exists (default: True)
-        
-    Returns:
-        Dict: Upload result with file metadata
-    """
-    try:
-        # Get file name if not provided
-        if remote_file_name is None:
-            remote_file_name = os.path.basename(local_file_path)
-        
-        # Read file content
-        with open(local_file_path, 'rb') as f:
-            file_content = f.read()
-        
-        logger.info(f"Reading local file: {local_file_path} ({len(file_content)} bytes)")
-        
-        # Upload using upload_file function
-        return upload_file(drive_id, folder_path, remote_file_name, file_content, token, overwrite)
-        
-    except FileNotFoundError as e:
-        logger.error(f"Local file not found: {local_file_path}")
-        return {
-            "status": "error",
-            "error": f"File not found: {local_file_path}",
-            "local_file_path": local_file_path
-        }
-    except Exception as e:
-        logger.error(f"Error uploading file from path: {str(e)}", exc_info=True)
-        return {
-            "status": "error",
-            "error": str(e),
-            "local_file_path": local_file_path
         }
 
 
@@ -1539,76 +1516,6 @@ def get_curr_time():
     return datetime.now(timezone.utc)
 
 
-def ensure_user_folder_exists(user_id: str, token: str, drive_id: str, 
-                              main_folder: str = SHAREPOINT_MAIN_FOLDER) -> str:
-    """
-    Ensure user-specific folder exists in SharePoint. Creates if missing.
-    
-    Folder structure:
-    /User Uploaded Documents/{user_id}/
-    
-    Args:
-        user_id: Unique user identifier
-        token: SharePoint access token
-        drive_id: SharePoint drive ID
-        main_folder: Main folder name (default: "User Uploaded Documents")
-        
-    Returns:
-        str: Folder path to user's upload directory
-        
-    Raises:
-        Exception: If folder creation fails
-    """
-    try:
-        user_folder_path = f"/{main_folder}/{user_id}"
-        
-        logger.info(f"Checking if user folder exists: {user_folder_path}")
-        
-        # Try to get existing folder
-        try:
-            folder_result = get_folder_by_path(drive_id, user_folder_path, token)
-            if folder_result.get('status') == 'success':
-                logger.info(f"[SUCCESS] User folder already exists: {user_folder_path}")
-                return user_folder_path
-        except:
-            logger.info(f"User folder doesn't exist yet, will create: {user_folder_path}")
-        
-        # Create main folder if it doesn't exist
-        try:
-            main_folder_path = f"/{main_folder}"
-            get_folder_by_path(drive_id, main_folder_path, token)
-        except:
-            # Main folder doesn't exist, create it
-            logger.info(f"Creating main folder: {main_folder}")
-            upload_file(
-                drive_id=drive_id,
-                folder_path="root",
-                file_name=f".{main_folder}/.keep",
-                file_content=b"",
-                token=token,
-                overwrite=True
-            )
-        
-        # Create user-specific folder by uploading a marker file
-        logger.info(f"Creating user folder: {user_folder_path}")
-        user_marker_result = upload_file(
-            drive_id=drive_id,
-            folder_path=main_folder,
-            file_name=f"{user_id}/.keep",
-            file_content=b"",
-            token=token,
-            overwrite=True
-        )
-        
-        if user_marker_result.get('status') == 'success':
-            logger.info(f"[SUCCESS] User folder created: {user_folder_path}")
-            return user_folder_path
-        else:
-            raise Exception(f"Failed to create user folder: {user_marker_result.get('error')}")
-            
-    except Exception as e:
-        logger.error(f"[ERROR] Failed to ensure user folder: {str(e)}", exc_info=True)
-        raise
 
 def insert_upload_record(
     doc_id: str,
