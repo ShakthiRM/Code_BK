@@ -1204,7 +1204,7 @@ async def _execute_query_with_retry(
                     ml_error = f"ML failure attempt {attempt}: {str(e)}"
                     logging.error(ml_error)
 
-            # 🔁 FALLBACK
+            # FALLBACK
             logging.warning("ML Endpoint failed. Falling back to Azure Function RAG.")
             execution_rag_type = "azure_function"
 
