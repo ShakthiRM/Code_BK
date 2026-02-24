@@ -107,7 +107,7 @@ def validate_file_has_content(file_content_bytes, file_name, max_pages=10):
                 # Extract text from all pages
                 text = ''
                 for page in reader.pages:
-                    text += page.extract_text()
+                    text += page.extract_text() or ""
                 
                 if len(text.strip()) == 0:
                     return False, "PDF contains no readable text content"

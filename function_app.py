@@ -320,27 +320,38 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         # Validate file content (checks for actual content, not just metadata)
         is_valid, error_msg = validate_file_has_content(file_content_bytes, file_name)
         if not is_valid:
+            try:
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+            except Exception as db_err:
+                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
             return func.HttpResponse(error_msg, status_code=422)
         
         # Validate file size
         MAX_FILE_SIZE_BYTES = 10485760  # 10MB
         if len(file_content_bytes) > MAX_FILE_SIZE_BYTES:
-            return func.HttpResponse(
-                f"File size exceeds limit ({MAX_FILE_SIZE_BYTES} bytes).", 
-                status_code=413
-            )
+            error_msg = f"File size exceeds limit ({MAX_FILE_SIZE_BYTES} bytes)."
+            try:
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+            except Exception as db_err:
+                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
+            return func.HttpResponse(error_msg, status_code=413)
         
         # Validate page count - lightweight validation without full extraction
         logging.info(f"Validating page count for file: {file_name}")
         validation_result = validate_page_count(file_content_bytes, file_name, max_pages=10)
         
         if validation_result.get("status") == "invalid":
-            logging.warning(f"Document exceeds page limit during upload: {validation_result.get('error')}")
+            error_msg = validation_result.get('error')
+            logging.warning(f"Document exceeds page limit during upload: {error_msg}")
+            try:
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+            except Exception as db_err:
+                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
                     "error_type": "page_limit_exceeded",
-                    "error": validation_result.get('error'),
+                    "error": error_msg,
                     "page_count": validation_result.get('page_count'),
                     "max_pages": validation_result.get('max_pages'),
                     "file_name": file_name,
@@ -351,11 +362,16 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             )
         
         if validation_result.get("status") == "error":
-            logging.error(f"Page count validation error: {validation_result.get('error')}")
+            error_msg = f"Failed to validate document: {validation_result.get('error')}"
+            logging.error(f"Page count validation error: {error_msg}")
+            try:
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+            except Exception as db_err:
+                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "error": f"Failed to validate document: {validation_result.get('error')}",
+                    "error": error_msg,
                     "file_name": file_name
                 }),
                 mimetype="application/json",
