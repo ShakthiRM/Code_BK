@@ -700,6 +700,11 @@ def format_to_json_response(file_name: str, structured_data: Dict, page_count: i
     """
     Convert structured data to JSON format with Headlines (HTML) and Content.
     
+    Handles special formatting for:
+    - "Unnamed Section" for leading text before first heading
+    - Hierarchical section nesting with proper heading levels
+    - Tables and their associated content
+    
     Args:
         file_name: Name of the document
         structured_data: Structured sections and tables
@@ -718,11 +723,15 @@ def format_to_json_response(file_name: str, structured_data: Dict, page_count: i
         
         # Helper function to convert section to JSON with HTML headings
         def process_section(section: Dict, heading_level: int = 1) -> Dict:
+            heading = section.get('heading', '')
+            heading_role = section.get('heading_role', 'heading')
+            
             # Map heading levels (0, 1, 2) to HTML heading tags (h1, h2, h3)
+            # All sections including "Unnamed Section" use the same heading tag logic
             h_tag = f"h{min(heading_level + 1, 6)}"  # h1-h6, cap at h6
             
             section_json = {
-                "headline": f"<{h_tag}>{section.get('heading', '')}</{h_tag}>",
+                "headline": f"<{h_tag}>{heading}</{h_tag}>",
                 "content": [],
                 "subsections": [],
                 "tables": []
@@ -737,6 +746,10 @@ def format_to_json_response(file_name: str, structured_data: Dict, page_count: i
             
             # Join all paragraphs as content array
             section_json["content"] = paragraph_texts
+            
+            # Log if this is an unnamed section with content
+            if heading_role == 'unnamed' and paragraph_texts:
+                logger.info(f"[FORMAT] Unnamed section contains {len(paragraph_texts)} paragraph(s)")
             
             # Add tables
             for table in section.get('tables', []):
@@ -816,12 +829,48 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
     """
     try:
         logger.info(f"[PAGE_VALIDATION] Validating page count for: {file_name}")
+        
+        # Detect file format
+        file_extension = file_name.lower().split('.')[-1]
+        supported_formats = {'pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'}
+        unsupported_formats = {'txt', 'csv'}
+        
+        # For unsupported formats (TXT, CSV), use file size validation
+        if file_extension in unsupported_formats:
+            logger.info(f"[PAGE_VALIDATION] Detected {file_extension.upper()} file (not supported by Document Intelligence)")
+            
+            max_file_size_bytes = max_pages * 4096  # ~4KB per page equivalent
+            file_size = len(file_content)
+            
+            if file_size > max_file_size_bytes:
+                estimated_pages = file_size // 4096
+                error_msg = f"File size is {file_size} bytes (approx {estimated_pages} pages equivalent), exceeds limit of {max_pages}. Please reduce the file size and try again."
+                logger.warning(f"[PAGE_VALIDATION] {error_msg}")
+                return {
+                    "status": "invalid",
+                    "error_type": "file_size_exceeded",
+                    "error": error_msg,
+                    "file_size": file_size,
+                    "max_file_size": max_file_size_bytes,
+                    "file_name": file_name
+                }
+            
+            logger.info(f"[PAGE_VALIDATION] {file_extension.upper()} file is valid: {file_size} bytes")
+            return {
+                "status": "valid",
+                "page_count": 1,  # TXT/CSV treated as single unit
+                "max_pages": max_pages,
+                "file_name": file_name,
+                "note": f"File size validation used for {file_extension.upper()} (will be extracted via fallback method)"
+            }
+        
+        # For supported formats, use Document Intelligence page validation
         logger.info(f"[PAGE_VALIDATION] Sending {len(file_content)} bytes to Document Intelligence for page count check...")
         
         credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         
-        # Analyze document with prebuilt-layout (supports all file types)
+        # Analyze document with prebuilt-layout (supports all supported file types)
         poller = client.begin_analyze_document(
             "prebuilt-layout",
             body=BytesIO(file_content),
@@ -877,7 +926,7 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
     Extract structured content from documents using Azure Document Intelligence.
     
     Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other formats.
-    Uses prebuilt-layout model for structured content extraction.
+    Uses prebuilt-layout model for structured content extraction with OCR support for images.
     
     PAGE LIMIT: Maximum 10 pages per document
     Documents exceeding 10 pages will be rejected and not processed.
@@ -886,6 +935,8 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
     - Sections created from headings (sectionHeading, heading)
     - Subsections nested under parent sections based on heading level hierarchy
     - Paragraphs grouped under their respective sections/subsections
+    - Leading text (before first heading) placed in "Unnamed section"
+    - Text from images extracted via OCR
     - Tables assigned to their containing sections
     
     Heading levels:
@@ -926,11 +977,13 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         
         # Use prebuilt-layout model for comprehensive document analysis
+        # This model supports text extraction from images (OCR), tables, and document structure
         logger.info(f"[DOC_INTELLIGENCE] Sending {len(file_content)} bytes to Document Intelligence (prebuilt-layout model)...")
         
         poller = client.begin_analyze_document(
             "prebuilt-layout",
-            body=BytesIO(file_content)
+            body=BytesIO(file_content),
+            output_content_format=DocumentContentFormat.TEXT  # Explicitly request text output to ensure OCR is performed
         )
         
         result = poller.result()
@@ -943,10 +996,44 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
             page_count = len(result.pages)
         logger.info(f"[DOC_INTELLIGENCE] Document page count: {page_count}")
         
+        # XLSX-specific extraction using pandas for proper table structure
+        xlsx_tables = []
+        file_extension = file_name.lower().split('.')[-1]
+        is_xlsx_file = file_extension == 'xlsx'
+        
+        if is_xlsx_file:
+            try:
+                logger.info("[PANDAS_XLSX] Extracting Excel sheets with pandas for table structure preservation...")
+                excel_file = BytesIO(file_content)
+                excel_sheets = pd.read_excel(excel_file, sheet_name=None)  # Read all sheets
+                
+                for sheet_name, df in excel_sheets.items():
+                    # Convert DataFrame to HTML table
+                    html_table = df.to_html(border=0, index=False, escape=False)
+                    
+                    xlsx_tables.append({
+                        "sheet_name": sheet_name,
+                        "sheet_index": len(xlsx_tables),
+                        "row_count": len(df),
+                        "column_count": len(df.columns),
+                        "columns": list(df.columns),
+                        "html_table": html_table,
+                        "source": "pandas-xlsx-extraction"
+                    })
+                    
+                    logger.info(f"[PANDAS_XLSX] Extracted sheet '{sheet_name}': {len(df)} rows × {len(df.columns)} columns")
+                
+                logger.info(f"[PANDAS_XLSX] Successfully extracted {len(xlsx_tables)} sheet(s) with pandas")
+            except Exception as e:
+                logger.error(f"[PANDAS_XLSX] Error extracting XLSX with pandas: {str(e)}")
+                logger.info("[PANDAS_XLSX] Will continue with Document Intelligence text extraction only")
+        
         # Extract structured data organized by sections with proper nesting
         sections = []
         section_stack = []
         all_tables = []
+        leading_paragraphs = []  # Capture paragraphs before first heading
+        unnamed_section_created = False
         
         # Heading roles that indicate section boundaries
         heading_roles = {'sectionHeading', 'heading'}
@@ -957,8 +1044,27 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                 role = para.role if hasattr(para, 'role') else "paragraph"
                 content = para.content if hasattr(para, 'content') else ""
                 
+                # Skip empty paragraphs
+                if not content or not content.strip():
+                    continue
+                
                 # Check if this paragraph is a heading (section marker)
                 if role in heading_roles:
+                    # If we have leading paragraphs and haven't created unnamed section yet, create it
+                    if leading_paragraphs and not unnamed_section_created:
+                        unnamed_section = {
+                            "heading": "Unnamed Section",
+                            "heading_role": "unnamed",
+                            "heading_level": -1,  # Special level for unnamed sections
+                            "paragraphs": leading_paragraphs,
+                            "subsections": []
+                        }
+                        sections.append(unnamed_section)
+                        section_stack = [unnamed_section]
+                        leading_paragraphs = []
+                        unnamed_section_created = True
+                        logger.info("[DOC_INTELLIGENCE] Created 'Unnamed section' for leading paragraph(s)")
+                    
                     # Determine heading level for hierarchy
                     if role == 'sectionHeading':
                         heading_level = 0
@@ -984,13 +1090,34 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                     else:
                         sections.append(new_section)
                     section_stack.append(new_section)
+                    logger.info(f"[DOC_INTELLIGENCE] Created section: '{content[:50]}...' (level {heading_level})")
                 else:
-                    # Regular paragraph - add to current section only if a section is open
+                    # Regular paragraph (including text from images via OCR)
                     if section_stack:
+                        # Add to current section
                         section_stack[-1]["paragraphs"].append({
                             "content": content,
                             "role": role
                         })
+                    else:
+                        # No section created yet - capture as leading paragraph
+                        leading_paragraphs.append({
+                            "content": content,
+                            "role": role
+                        })
+                        logger.info(f"[DOC_INTELLIGENCE] Captured leading paragraph: '{content[:50]}...'")
+        
+        # If we have remaining leading paragraphs at the end, create unnamed section
+        if leading_paragraphs and not unnamed_section_created:
+            unnamed_section = {
+                "heading": "Unnamed Section",
+                "heading_role": "unnamed",
+                "heading_level": -1,
+                "paragraphs": leading_paragraphs,
+                "subsections": []
+            }
+            sections.insert(0, unnamed_section)  # Insert at beginning
+            logger.info(f"[DOC_INTELLIGENCE] Created 'Unnamed section' with {len(leading_paragraphs)} paragraph(s)")
         
         # Parse tables and assign to the current deepest section
         if hasattr(result, 'tables') and result.tables:
@@ -1016,6 +1143,7 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                     if "tables" not in current_section:
                         current_section["tables"] = []
                     current_section["tables"].append(table_info)
+                    logger.info(f"[DOC_INTELLIGENCE] Added table {table_idx + 1} to section '{current_section.get('heading', 'Unnamed')}'")
                 
                 # Also keep in all_tables list for reference
                 all_tables.append(table_info)
@@ -1038,24 +1166,38 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
                     count += count_all_tables_in_sections(section["subsections"])
             return count
         
+        total_paragraphs = count_all_paragraphs(sections)
+        total_tables = count_all_tables_in_sections(sections)
+        
         structured_data = {
             "sections": sections,
             "tables": all_tables,
             "section_count": len(sections),
-            "total_paragraphs": count_all_paragraphs(sections),
-            "total_tables": count_all_tables_in_sections(sections)
+            "total_paragraphs": total_paragraphs,
+            "total_tables": total_tables
         }
+        
+        logger.info(f"[DOC_INTELLIGENCE] Extraction complete: {len(sections)} sections, {total_paragraphs} paragraphs, {total_tables} tables")
         
         # Format response as JSON with HTML headings
         json_formatted = format_to_json_response(file_name, structured_data, page_count)
         
-        return {
+        response = {
             "status": "success",
             "extraction_method": "azure-document-intelligence",
             "page_count": page_count,
             "file_name": file_name,
             "json_data": json_formatted
         }
+        
+        # Add XLSX tables from pandas if available
+        if is_xlsx_file and xlsx_tables:
+            response["xlsx_tables"] = xlsx_tables
+            response["xlsx_extraction_successful"] = True
+            response["message"] = f"Excel file: {len(xlsx_tables)} sheet(s) extracted with full table structure"
+            logger.info(f"[PANDAS_XLSX] Added {len(xlsx_tables)} pandas-extracted sheet(s) to response")
+        
+        return response
         
     except Exception as e:
         error_msg = str(e)
@@ -1205,7 +1347,7 @@ def extract_text_from_document(
                     text = file_content.decode('utf-8', errors='ignore')
             
             # Try text file
-            elif lower_name.endswith(('.txt', '.md', '.json', '.csv', '.xml')):
+            elif lower_name.endswith(('.txt', '.md', '.json', '.csv')):
                 try:
                     text = file_content.decode('utf-8')
                     extraction_method = "text_decode"
