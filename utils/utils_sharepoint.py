@@ -925,7 +925,7 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
     """
     Extract structured content from documents using Azure Document Intelligence.
     
-    Supports: PDF, DOCX, XLSX, CSV, TXT, Images, and other formats.
+    Supports: PDF, DOCX, Images (JPG, PNG).
     Uses prebuilt-layout model for structured content extraction with OCR support for images.
     
     PAGE LIMIT: Maximum 10 pages per document
@@ -995,38 +995,6 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
         if hasattr(result, 'pages') and result.pages:
             page_count = len(result.pages)
         logger.info(f"[DOC_INTELLIGENCE] Document page count: {page_count}")
-        
-        # XLSX-specific extraction using pandas for proper table structure
-        xlsx_tables = []
-        file_extension = file_name.lower().split('.')[-1]
-        is_xlsx_file = file_extension == 'xlsx'
-        
-        if is_xlsx_file:
-            try:
-                logger.info("[PANDAS_XLSX] Extracting Excel sheets with pandas for table structure preservation...")
-                excel_file = BytesIO(file_content)
-                excel_sheets = pd.read_excel(excel_file, sheet_name=None)  # Read all sheets
-                
-                for sheet_name, df in excel_sheets.items():
-                    # Convert DataFrame to HTML table
-                    html_table = df.to_html(border=0, index=False, escape=False)
-                    
-                    xlsx_tables.append({
-                        "sheet_name": sheet_name,
-                        "sheet_index": len(xlsx_tables),
-                        "row_count": len(df),
-                        "column_count": len(df.columns),
-                        "columns": list(df.columns),
-                        "html_table": html_table,
-                        "source": "pandas-xlsx-extraction"
-                    })
-                    
-                    logger.info(f"[PANDAS_XLSX] Extracted sheet '{sheet_name}': {len(df)} rows × {len(df.columns)} columns")
-                
-                logger.info(f"[PANDAS_XLSX] Successfully extracted {len(xlsx_tables)} sheet(s) with pandas")
-            except Exception as e:
-                logger.error(f"[PANDAS_XLSX] Error extracting XLSX with pandas: {str(e)}")
-                logger.info("[PANDAS_XLSX] Will continue with Document Intelligence text extraction only")
         
         # Extract structured data organized by sections with proper nesting
         sections = []
@@ -1190,13 +1158,6 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
             "json_data": json_formatted
         }
         
-        # Add XLSX tables from pandas if available
-        if is_xlsx_file and xlsx_tables:
-            response["xlsx_tables"] = xlsx_tables
-            response["xlsx_extraction_successful"] = True
-            response["message"] = f"Excel file: {len(xlsx_tables)} sheet(s) extracted with full table structure"
-            logger.info(f"[PANDAS_XLSX] Added {len(xlsx_tables)} pandas-extracted sheet(s) to response")
-        
         return response
         
     except Exception as e:
@@ -1331,18 +1292,59 @@ def extract_text_from_document(
             # Try Excel file
             elif lower_name.endswith(('.xlsx', '.xls')):
                 try:
+                    logger.info("[PANDAS_XLSX] Extracting Excel file with pandas...")
                     bio = io.BytesIO(file_content)
-                    # Read all sheets with pandas
-                    xls = pd.ExcelFile(bio)
-                    text_parts = []
-                    for sheet in xls.sheet_names:
-                        df = pd.read_excel(bio, sheet_name=sheet)
-                        text_parts.append(f"===== Sheet: {sheet} =====")
-                        text_parts.append(df.to_string())
-                    text = "\n".join(text_parts)
-                    extraction_method = "pandas-excel"
+                    excel_sheets = pd.read_excel(bio, sheet_name=None)  # Read all sheets
+                    
+                    xlsx_tables = []
+                    for sheet_name, df in excel_sheets.items():
+                        # Convert DataFrame to HTML table
+                        html_table = df.to_html(border=0, index=False, escape=False)
+                        
+                        xlsx_tables.append({
+                            "sheet_name": sheet_name,
+                            "sheet_index": len(xlsx_tables),
+                            "row_count": len(df),
+                            "column_count": len(df.columns),
+                            "columns": list(df.columns),
+                            "html_table": html_table,
+                            "source": "pandas-xlsx-extraction"
+                        })
+                        logger.info(f"[PANDAS_XLSX] Extracted sheet '{sheet_name}': {len(df)} rows × {len(df.columns)} columns")
+                    
+                    # Return structured XLSX response
+                    xlsx_result = {
+                        "status": "success",
+                        "file_name": file_name,
+                        "extraction_method": "pandas-xlsx",
+                        "xlsx_tables": xlsx_tables,
+                        "xlsx_extraction_successful": True,
+                        "file_size": file_size,
+                        "page_count": len(xlsx_tables),  # Each sheet = 1 page unit
+                        "json_data": {
+                            "file_name": file_name,
+                            "page_count": len(xlsx_tables),
+                            "sections": [
+                                {
+                                    "headline": "<h1>Excel Spreadsheet</h1>",
+                                    "content": [f"File contains {len(xlsx_tables)} sheet(s)"],
+                                    "subsections": [],
+                                    "tables": xlsx_tables
+                                }
+                            ],
+                            "metadata": {
+                                "total_sections": 1,
+                                "total_paragraphs": 0,
+                                "total_tables": len(xlsx_tables),
+                                "extraction_method": "pandas-xlsx"
+                            }
+                        }
+                    }
+                    logger.info(f"[PANDAS_XLSX] Successfully extracted {len(xlsx_tables)} sheet(s) from {file_name}")
+                    return xlsx_result
+                    
                 except Exception as e:
-                    logger.warning(f"Excel extraction failed: {e}")
+                    logger.warning(f"[PANDAS_XLSX] Excel extraction failed: {e}")
                     extraction_method = "text_decode_with_errors"
                     text = file_content.decode('utf-8', errors='ignore')
             
@@ -1664,7 +1666,9 @@ def insert_upload_record(
     doc_id: str,
     user_email: str,
     file_name: str,
-    file_type: str
+    file_type: str,
+    status_code: Optional[int] = None,
+    extraction_method: Optional[str] = None
 ) -> bool:
     """
     Insert new upload record in DocumentUpload table with Status='pending'
@@ -1674,6 +1678,8 @@ def insert_upload_record(
         user_email: User email address
         file_name: Original file name
         file_type: File type/extension
+        status_code: HTTP status code (optional, defaults to None)
+        extraction_method: Extraction method used (optional, defaults to None)
         
     Returns:
         bool: True if insertion successful
@@ -1684,17 +1690,28 @@ def insert_upload_record(
         
         curr_time = get_curr_time()
         
-        query = f"""
-        INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-            DocId, FileName, FileType, UserEmail, Status,
-            Timestamp, CreatedTime, UpdatedTime
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """
-        
-        cursor.execute(query, (
-            doc_id, file_name, file_type, user_email,
-            'pending', curr_time, curr_time, curr_time
-        ))
+        if status_code or extraction_method:
+            query = f"""
+            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status, StatusCode, ExtractionMethod,
+                Timestamp, CreatedTime, UpdatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            cursor.execute(query, (
+                doc_id, file_name, file_type, user_email,
+                'pending', status_code, extraction_method, curr_time, curr_time, curr_time
+            ))
+        else:
+            query = f"""
+            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status,
+                Timestamp, CreatedTime, UpdatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            cursor.execute(query, (
+                doc_id, file_name, file_type, user_email,
+                'pending', curr_time, curr_time, curr_time
+            ))
         
         rows_inserted = cursor.rowcount
         conn.commit()
@@ -1721,7 +1738,9 @@ def update_upload_status(
     sharepoint_drive_id: Optional[str] = None,
     sharepoint_web_url: Optional[str] = None,
     file_size_bytes: Optional[int] = None,
-    error_message: Optional[str] = None
+    error_message: Optional[str] = None,
+    status_code: Optional[int] = None,
+    extraction_method: Optional[str] = None
 ) -> bool:
     """
     Update upload status in DocumentUpload table
@@ -1737,6 +1756,8 @@ def update_upload_status(
         sharepoint_web_url: SharePoint web URL
         file_size_bytes: File size in bytes
         error_message: Error details if status='failed'
+        status_code: HTTP status code (200, 400, 413, 422, 500, etc.)
+        extraction_method: Extraction method used (azure-document-intelligence, pypdf, python-docx, etc.)
         
     Returns:
         bool: True if successful
@@ -1774,6 +1795,14 @@ def update_upload_status(
         if error_message:
             updates.append("ErrorMessage = ?")
             params.append(error_message)
+        
+        if status_code:
+            updates.append("StatusCode = ?")
+            params.append(status_code)
+        
+        if extraction_method:
+            updates.append("ExtractionMethod = ?")
+            params.append(extraction_method)
         
         # Add where clause - map doc_id parameter to DocId column
         params.append(doc_id)

@@ -321,43 +321,20 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         is_valid, error_msg = validate_file_has_content(file_content_bytes, file_name)
         if not is_valid:
             try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=422)
             except Exception as db_err:
                 logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error_type": "validation_failed",
-                    "error": f"Validation failed - Status Code: 422. {error_msg}",
-                    "status_code": 422,
-                    "file_name": file_name,
-                    "file_size": len(file_content_bytes)
-                }),
-                mimetype="application/json",
-                status_code=422
-            )
+            return func.HttpResponse(error_msg, status_code=422)
         
         # Validate file size
         MAX_FILE_SIZE_BYTES = 10485760  # 10MB
         if len(file_content_bytes) > MAX_FILE_SIZE_BYTES:
             error_msg = f"File size exceeds limit ({MAX_FILE_SIZE_BYTES} bytes)."
             try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=413)
             except Exception as db_err:
                 logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error_type": "file_size_exceeded",
-                    "error": f"Validation failed - Status Code: 413. {error_msg}",
-                    "status_code": 413,
-                    "file_name": file_name,
-                    "file_size": len(file_content_bytes),
-                    "max_file_size": MAX_FILE_SIZE_BYTES
-                }),
-                mimetype="application/json",
-                status_code=413
-            )
+            return func.HttpResponse(error_msg, status_code=413)
         
         # Validate page count - lightweight validation without full extraction
         logging.info(f"Validating page count for file: {file_name}")
@@ -367,42 +344,19 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             error_msg = validation_result.get('error')
             logging.warning(f"Document exceeds page limit during upload: {error_msg}")
             try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=413)
             except Exception as db_err:
                 logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error_type": "page_limit_exceeded",
-                    "error": f"Validation failed - Status Code: 413. {error_msg}",
-                    "status_code": 413,
-                    "page_count": validation_result.get('page_count'),
-                    "max_pages": validation_result.get('max_pages'),
-                    "file_name": file_name,
-                    "file_size": len(file_content_bytes)
-                }),
-                mimetype="application/json",
-                status_code=413
-            )
+            return func.HttpResponse(error_msg, status_code=413)
         
         if validation_result.get("status") == "error":
             error_msg = f"Failed to validate document: {validation_result.get('error')}"
             logging.error(f"Page count validation error: {error_msg}")
             try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=400)
             except Exception as db_err:
                 logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error_type": "validation_error",
-                    "error": f"Validation failed - Status Code: 400. {error_msg}",
-                    "status_code": 400,
-                    "file_name": file_name
-                }),
-                mimetype="application/json",
-                status_code=400
-            )
+            return func.HttpResponse(error_msg, status_code=400)
         
         logging.info(f"Page count validation passed: {validation_result.get('page_count')} pages")
         
@@ -430,11 +384,7 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         except Exception as upload_err:
             logging.error(f"Error uploading to SharePoint: {str(upload_err)}", exc_info=True)
             return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": f"Failed to upload file to SharePoint: {str(upload_err)}"
-                }),
-                mimetype="application/json",
+                f"Failed to upload file to SharePoint: {str(upload_err)}",
                 status_code=500
             )
         
@@ -452,7 +402,8 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
                     sharepoint_drive_id=drive_id,
                     sharepoint_web_url=upload_result.get('webUrl'),
-                    file_size_bytes=upload_result.get('size')
+                    file_size_bytes=upload_result.get('size'),
+                    status_code=200
                 )
                 logging.info(f"Database record updated with SharePoint metadata for {file_name}")
                 db_update_success = True
@@ -501,29 +452,21 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                     file_name=file_name,
                     user_email=user_email,
                     status='failed',
-                    error_message=upload_result.get('error')
+                    error_message=upload_result.get('error'),
+                    status_code=500
                 )
             except Exception as db_err:
                 logging.warning(f"Database error status update warning: {db_err}")
             
             return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": upload_result.get('error'),
-                    "file_name": file_name
-                }),
-                mimetype="application/json",
+                upload_result.get('error'),
                 status_code=500
             )
     
     except Exception as e:
         logging.error(f"Unexpected error in upload_text_to_sharepoint: {str(e)}", exc_info=True)
         return func.HttpResponse(
-            body=json.dumps({
-                "status": "error",
-                "error": str(e)
-            }),
-            mimetype="application/json",
+            str(e),
             status_code=500
         )
 
@@ -657,11 +600,7 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
         
         if not item_id:
             return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": "Missing required parameter: item_id"
-                }, indent=2),
-                mimetype="application/json",
+                "Missing required parameter: item_id",
                 status_code=400
             )
         
@@ -690,11 +629,7 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as e:
         logging.error(f"Error reading document: {str(e)}")
         return func.HttpResponse(
-            body=json.dumps({
-                "status": "error",
-                "error": str(e)
-            }, indent=2),
-            mimetype="application/json",
+            str(e),
             status_code=500
         )
 
