@@ -324,7 +324,18 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
             except Exception as db_err:
                 logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            return func.HttpResponse(error_msg, status_code=422)
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "error_type": "validation_failed",
+                    "error": f"Validation failed - Status Code: 422. {error_msg}",
+                    "status_code": 422,
+                    "file_name": file_name,
+                    "file_size": len(file_content_bytes)
+                }),
+                mimetype="application/json",
+                status_code=422
+            )
         
         # Validate file size
         MAX_FILE_SIZE_BYTES = 10485760  # 10MB
@@ -334,7 +345,19 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg)
             except Exception as db_err:
                 logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            return func.HttpResponse(error_msg, status_code=413)
+            return func.HttpResponse(
+                body=json.dumps({
+                    "status": "error",
+                    "error_type": "file_size_exceeded",
+                    "error": f"Validation failed - Status Code: 413. {error_msg}",
+                    "status_code": 413,
+                    "file_name": file_name,
+                    "file_size": len(file_content_bytes),
+                    "max_file_size": MAX_FILE_SIZE_BYTES
+                }),
+                mimetype="application/json",
+                status_code=413
+            )
         
         # Validate page count - lightweight validation without full extraction
         logging.info(f"Validating page count for file: {file_name}")
@@ -351,7 +374,8 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                 body=json.dumps({
                     "status": "error",
                     "error_type": "page_limit_exceeded",
-                    "error": error_msg,
+                    "error": f"Validation failed - Status Code: 413. {error_msg}",
+                    "status_code": 413,
                     "page_count": validation_result.get('page_count'),
                     "max_pages": validation_result.get('max_pages'),
                     "file_name": file_name,
@@ -371,7 +395,9 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
             return func.HttpResponse(
                 body=json.dumps({
                     "status": "error",
-                    "error": error_msg,
+                    "error_type": "validation_error",
+                    "error": f"Validation failed - Status Code: 400. {error_msg}",
+                    "status_code": 400,
                     "file_name": file_name
                 }),
                 mimetype="application/json",
