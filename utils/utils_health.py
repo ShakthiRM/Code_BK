@@ -124,7 +124,7 @@ def run_all_health_checks(trigger="manual"):
     Returns:
         dict: Health check results in standardized format for email and API responses
     """
-    from tests.test_data import (
+    from ..tests.test_data import (
         TEST_PROMPTFLOW_PARAMS,
         TEST_FOLLOWUP_PARAMS,
         EXPECTED_RESPONSE_CRITERIA,
