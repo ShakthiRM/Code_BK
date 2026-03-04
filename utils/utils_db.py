@@ -3,6 +3,7 @@ from utils.utils_connections import get_sql_connection
 import logging
 import os
 from datetime import datetime, timezone
+from typing import List, Dict, Optional
 from utils.utils_openai import get_task_config
 import json
 from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
@@ -1278,3 +1279,378 @@ def get_task_critical_instructions(task_type):
     finally:
         cursor.close()
         conn.close()
+
+
+# ============================================================================
+# Sharepoint UPLOAD MANAGEMENT FUNCTIONS
+# ============================================================================
+
+DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
+DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
+
+
+def get_curr_time():
+    """Get current UTC datetime"""
+    return datetime.now(timezone.utc)
+
+
+
+def insert_upload_record(
+    doc_id: str,
+    user_email: str,
+    file_name: str,
+    file_type: str,
+    status_code: Optional[int] = None,
+    extraction_method: Optional[str] = None
+) -> bool:
+    """
+    Insert new upload record in DocumentUpload table with Status='pending'
+    
+    Args:
+        doc_id: Document ID (from form input)
+        user_email: User email address
+        file_name: Original file name
+        file_type: File type/extension
+        status_code: HTTP status code (optional, defaults to None)
+        extraction_method: Extraction method used (optional, defaults to None)
+        
+    Returns:
+        bool: True if insertion successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        if status_code or extraction_method:
+            query = f"""
+            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status, StatusCode, ExtractionMethod, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            cursor.execute(query, (
+                doc_id, file_name, file_type, user_email,
+                'pending', status_code, extraction_method, curr_time
+            ))
+        else:
+            query = f"""
+            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status,CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """
+            cursor.execute(query, (
+                doc_id, file_name, file_type, user_email,
+                'pending', curr_time
+            ))
+        
+        rows_inserted = cursor.rowcount
+        conn.commit()
+        
+        logging.info(f"[SUCCESS] Inserted upload record: file_name={file_name}, user_email={user_email}, rows_inserted={rows_inserted}")
+        
+        cursor.close()
+        conn.close()
+        
+        return True
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to insert upload record: {str(e)}", exc_info=True)
+        raise
+
+
+def update_upload_status(
+    doc_id: str,
+    file_name: str,
+    user_email: str,
+    status: str,
+    sharepoint_item_id: Optional[str] = None,
+    sharepoint_folder_path: Optional[str] = None,
+    sharepoint_drive_id: Optional[str] = None,
+    sharepoint_web_url: Optional[str] = None,
+    file_size_bytes: Optional[int] = None,
+    error_message: Optional[str] = None,
+    status_code: Optional[int] = None,
+    extraction_method: Optional[str] = None
+) -> bool:
+    """
+    Update upload status in DocumentUpload table
+    
+    Args:
+        doc_id: Document ID from input form (maps to DocId column in database)
+        file_name: File name
+        user_email: User email address
+        status: New status (pending, uploading, success, failed)
+        sharepoint_item_id: SharePoint file ID
+        sharepoint_folder_path: SharePoint folder path
+        sharepoint_drive_id: SharePoint drive ID
+        sharepoint_web_url: SharePoint web URL
+        file_size_bytes: File size in bytes
+        error_message: Error details if status='failed'
+        status_code: HTTP status code (200, 400, 413, 422, 500, etc.)
+        extraction_method: Extraction method used (azure-document-intelligence, pypdf, python-docx, etc.)
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        # Build dynamic update query
+        updates = ["Status = ?", "UpdatedTime = ?"]
+        params = [status, curr_time]
+        
+        if sharepoint_item_id:
+            updates.append("SharepointItemId = ?")
+            params.append(sharepoint_item_id)
+            
+        if sharepoint_folder_path:
+            updates.append("SharepointFolderPath = ?")
+            params.append(sharepoint_folder_path)
+            
+        if sharepoint_drive_id:
+            updates.append("SharepointDriveId = ?")
+            params.append(sharepoint_drive_id)
+            
+        if sharepoint_web_url:
+            updates.append("SharepointWebUrl = ?")
+            params.append(sharepoint_web_url)
+            
+        if file_size_bytes:
+            updates.append("FileSizeBytes = ?")
+            params.append(file_size_bytes)
+            
+        if error_message:
+            updates.append("ErrorMessage = ?")
+            params.append(error_message)
+        
+        if status_code:
+            updates.append("StatusCode = ?")
+            params.append(status_code)
+        
+        if extraction_method:
+            updates.append("ExtractionMethod = ?")
+            params.append(extraction_method)
+        
+        # Add where clause - map doc_id parameter to DocId column
+        params.append(doc_id)
+        params.append(user_email)
+        
+        update_clause = ", ".join(updates)
+        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
+        
+        cursor.execute(query, params)
+        rows_affected = cursor.rowcount
+        
+        if rows_affected == 0:
+            logging.warning(f"[WARNING] No rows updated for doc_id={doc_id}, user_email={user_email}. Record may not exist.")
+        
+        conn.commit()
+        
+        logging.info(f"[SUCCESS] Updated upload status: doc_id={doc_id}, status={status}, rows_affected={rows_affected}")
+        
+        cursor.close()
+        conn.close()
+        
+        return True
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to update upload status: {str(e)}", exc_info=True)
+        raise
+
+
+def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str = None) -> Optional[Dict]:
+    """
+    Get upload record by doc_id and user_email, or by file_name and user_email
+    
+    Args:
+        doc_id: Document ID (primary key for lookup)
+        file_name: File name (alternative lookup key if doc_id not provided)
+        user_email: User email address
+        
+    Returns:
+        Dict: Upload record or None if not found
+    """
+    try:
+        # Must have user_email
+        if not user_email:
+            logging.error("Missing required parameter: user_email")
+            return None
+        
+        # Use doc_id if provided, otherwise use file_name
+        if not doc_id and not file_name:
+            logging.error("Missing lookup key: either doc_id or file_name required")
+            return None
+        
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        # Build query based on what lookup key is provided
+        if doc_id:
+            query = f"""
+            SELECT 
+                DocId, FileName, FileType, UserEmail,
+                SharepointFolderPath, SharepointItemId, SharepointDriveId,
+                SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
+            FROM staging.{DOC_UPLOAD_TABLE}
+            WHERE DocId = ? AND UserEmail = ?
+            """
+            cursor.execute(query, (doc_id, user_email))
+        else:
+            # Look up by file_name if doc_id not provided
+            query = f"""
+            SELECT 
+                DocId, FileName, FileType, UserEmail,
+                SharepointFolderPath, SharepointItemId, SharepointDriveId,
+                SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
+            FROM staging.{DOC_UPLOAD_TABLE}
+            WHERE FileName = ? AND UserEmail = ?
+            """
+            cursor.execute(query, (file_name, user_email))
+        
+        row = cursor.fetchone()
+        
+        if not row:
+            return None
+        
+        # Map to dictionary
+        columns = [desc[0] for desc in cursor.description]
+        record = dict(zip(columns, row))
+        
+        cursor.close()
+        conn.close()
+        
+        return record
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to get upload record: {str(e)}", exc_info=True)
+        return None
+
+
+def get_user_uploads(
+    user_email: str,
+    limit: int = 100
+) -> List[Dict]:
+    """
+    Get all uploads for a specific user
+    
+    Args:
+        user_email: User email address
+        limit: Maximum records to return (default: 100)
+        
+    Returns:
+        List[Dict]: List of upload records sorted by UpdatedTime DESC
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        # Ensure limit is a positive integer
+        limit = max(1, min(int(limit), 10000))
+        
+        query = f"""
+        SELECT TOP {limit}
+            DocId, FileName, FileType, UserEmail,
+            SharepointFolderPath, SharepointItemId, SharepointDriveId,
+            SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
+            CreatedTime
+        FROM staging.{DOC_UPLOAD_TABLE}
+        WHERE UserEmail = ? AND Status != 'deleted'
+        ORDER BY UpdatedTime DESC
+        """
+        
+        cursor.execute(query, (user_email,))
+        rows = cursor.fetchall()
+        
+        # Map to list of dictionaries
+        columns = [desc[0] for desc in cursor.description]
+        records = [dict(zip(columns, row)) for row in rows]
+        
+        cursor.close()
+        conn.close()
+        
+        logging.info(f"Retrieved {len(records)} uploads for {user_email}")
+        return records
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to get user uploads: {str(e)}", exc_info=True)
+        return []
+
+
+def mark_upload_deleted(
+    doc_id: str = None,
+    file_name: str = None,
+    user_email: str = None
+) -> bool:
+    """
+    Mark upload as deleted and create audit trail record
+    
+    Args:
+        doc_id: Document ID (primary key) - OR file_name if doc_id not provided
+        file_name: File name - OR user_email if using positional args
+        user_email: User email address
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        # Must have user_email
+        if not user_email:
+            raise ValueError("Missing required parameter: user_email")
+        
+        # Need either doc_id or file_name for lookup
+        if not doc_id and not file_name:
+            raise ValueError("Missing lookup key: either doc_id or file_name required")
+        
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        # Get original upload record
+        upload_record = get_upload_record(doc_id=doc_id, file_name=file_name, user_email=user_email)
+        if not upload_record:
+            raise ValueError(f"Upload record not found")
+        
+        # Get the actual doc_id from the record
+        actual_doc_id = upload_record.get('DocId')
+        
+        # Insert into DocumentDelete (audit table)
+        delete_query = f"""
+        INSERT INTO staging.{DOC_DELETE_TABLE} (
+            File_Name, UserEmail, SharepointItemId,
+            OriginalCreatedTime, DeletedTime, Status
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """
+        
+        cursor.execute(delete_query, (
+            upload_record.get('FileName'),
+            user_email,
+            upload_record.get('SharepointItemId'),
+            upload_record.get('CreatedTime'),
+            curr_time,
+            'deleted'
+        ))
+        
+        # Mark upload as deleted in DocumentUpload table using DocId
+        update_query = f"""
+        UPDATE staging.{DOC_UPLOAD_TABLE}
+        SET Status = ?, UpdatedTime = ?
+        WHERE DocId = ? AND UserEmail = ?
+        """
+        
+        cursor.execute(update_query, ('deleted', curr_time, actual_doc_id, user_email))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        logging.info(f"[SUCCESS] Marked upload as deleted: doc_id={actual_doc_id}, user_email={user_email}")
+        return True
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to mark upload deleted: {str(e)}", exc_info=True)
+        raise
