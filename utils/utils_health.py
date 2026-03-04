@@ -373,7 +373,7 @@ def run_all_health_checks(trigger="manual"):
                     query=query,
                     conversation=trimmed_conversation,
                     no_of_iterations=1,
-                    prompt_version=params['prompt_version'],
+                    prompt_version=params['prompt_version'] 
                 )
 
                 response_text = res_llm_response.get("reply", "")

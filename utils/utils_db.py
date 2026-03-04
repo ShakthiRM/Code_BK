@@ -274,7 +274,7 @@ def get_table_entities(query, params=None):
     return results
 
 
-def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
+def update_response_failed(response_unformatted, retriever_type, rag_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
     """
     Update a response record to FAILED status in the database.
 
@@ -300,6 +300,7 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
             status = 'FAILED',
             end_time = ?,
             retriever_final = ?,
+            RAG_TYPE = ?,
             no_of_iterations = ?,
             llm_url = ?,
             llm_logs = ?
@@ -311,6 +312,7 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
         response_unformatted,
         datetime.now(timezone.utc),
         retriever_type,
+        rag_type,
         no_of_iterations,
         aoai_endpoint,
         llm_error,
@@ -399,7 +401,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
     cursor = conn.cursor()
 
     status_options = ['FAILED', 'DONE']
-    status = "" if status_flag is None else status_options[status_flag]
+    status = "FAILED" if status_flag is None else status_options[status_flag]
 
     update_query = f"""
         UPDATE {GAI_Responses}
@@ -407,6 +409,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             reply_unformatted = ?,
             reply_formatted = ?,
             retriever_final = ?,
+             RAG_TYPE = ?,
             MessageTestingFile = ?,
             no_of_iterations = ?,
             llm_url = ?,
@@ -427,6 +430,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         results.get('reply_unformatted',""),
         results.get('reply_formatted',""),
         results.get('retriever_type',""),
+        results.get('rag_type',""),
         results.get('mt_filename',""),
         results.get('no_of_iterations',""),
         results.get('aoai_endpoint',""),

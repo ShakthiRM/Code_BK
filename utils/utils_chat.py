@@ -1196,7 +1196,7 @@ async def _execute_query_with_retry(
                     metrics.extend(ml_metrics)
 
                     logging.info("ML Endpoint Success")
-                    return response_text, metrics
+                    return response_text, metrics,execution_rag_type
 
                 except TimeoutError as te:
                     ml_error = f"Timeout attempt {attempt}: {str(te)}"
@@ -1283,7 +1283,7 @@ async def _execute_query_with_retry(
             metrics.append(current_llm_metrics)
 
             logging.info("Azure Function RAG Success")
-            return response_text, metrics
+            return response_text, metrics,execution_rag_type
     except Exception as outer_error:
 
         error_details = f"{type(outer_error).__name__}: {outer_error}"
@@ -1302,7 +1302,7 @@ async def _execute_query_with_retry(
             error_details=error_details
         ))
 
-        return None, metrics
+        return None, metrics,execution_rag_type
 
 async def _run_parallel_queries(
     params: RAGExecutionParams,
@@ -1460,7 +1460,7 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER) -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None) -> dict:
 
     """
     Execute RAG-based marketing message generation with parallel iterations.
@@ -1496,7 +1496,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             prompt_version=prompt_version,
             query=query,
             task=task,
-            retriever_type=retriever_type,
+            retriever_type=retriever_type
         )
 
         loop = asyncio.get_event_loop()
@@ -1583,7 +1583,8 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "embed_endpoints_used": embed_endpoints_used,
         "timestamp": datetime.utcnow().isoformat(),
         "individual_metrics": all_metrics,
-        "brand_guidelines_metrics": brand_guidelines_metrics
+        "brand_guidelines_metrics": brand_guidelines_metrics,
+        "rag_type": rag_type
     }
 
     
@@ -1595,6 +1596,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "no_of_iterations": no_of_iterations,
         "MTFileName": csv_file_name,
         "aoai_endpoint": ", ".join(llm_endpoints_used),
+        "rag_type": rag_type,
         "llm_logs": json.dumps(llm_logs),  # Comprehensive error and success log
         "llm_metrics": {
             "response_latency_seconds": overall_latency_seconds,
@@ -1715,7 +1717,7 @@ def prepare_query(query, task_type, params):
 
 
 
-def generate_followup_questions(query, audiences_list, formatted_responses, task_type, conversation, prompt_version):
+def generate_followup_questions(query, audiences_list, formatted_responses, task_type, conversation, prompt_version,rag_type):
     """
     Generate follow-up questions based on query and response.
 
@@ -1755,7 +1757,8 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         no_of_iterations=1,
         prompt_version=prompt_version,
         task="follow_up",
-        retriever_type="simple"  # Use simple retriever for follow-up
+        retriever_type="simple",
+        rag_type=rag_type # Use simple retriever for follow-up
     )
 
     logging.info(f"GPT followup response:\n{res_followup}")
@@ -1981,7 +1984,8 @@ async def run_multi_audience_queries(
     conversation: str,
     no_of_iterations: int,
     prompt_version: int,
-    retriever_type: str = None  # NEW PARAMETER
+    retriever_type: str = None,
+    rag_type: str = None  # NEW PARAMETER
 ) -> Tuple[List[dict], str]:
     """
     Run parallel queries for multiple audiences (1 or 2).
@@ -2004,7 +2008,7 @@ async def run_multi_audience_queries(
 
     logging.info(f"Running queries for {len(audiences_list)} audience(s)")
 
-    async def run_single_query(audience: dict) -> dict:
+    async def run_single_query(audience: dict,execution_rag_type) -> dict:
         """Run a single audience query in the event loop."""
         try:
             audience_row_key = audience['audience_row_key']
@@ -2024,7 +2028,8 @@ async def run_multi_audience_queries(
                     conversation=conversation,
                     no_of_iterations=no_of_iterations,
                     prompt_version=prompt_version,
-                    retriever_type=retriever_type  # NEW PARAMETER
+                    retriever_type=retriever_type,
+                    rag_type=execution_rag_type    # NEW PARAMETER
                 )
             )
             
@@ -2070,7 +2075,8 @@ async def run_multi_audience_queries(
                     "no_of_iterations": no_of_iterations,
                     "MTFileName": "",
                     "aoai_endpoint": "error",
-                    "llm_logs": json.dumps({"status": "error", "error": str(e)})
+                    "llm_logs": json.dumps({"status": "error", "error": str(e)}),
+                    "rag_type": rag_type
                 }
             }
 
@@ -2101,7 +2107,8 @@ async def run_multi_audience_queries(
                     "no_of_iterations": no_of_iterations,
                     "MTFileName": "",
                     "aoai_endpoint": "error",
-                    "llm_logs": json.dumps({"status": "error", "error": str(result)})
+                    "llm_logs": json.dumps({"status": "error", "error": str(result)}),
+                    "rag_type": rag_type
                 }
             })
         else:

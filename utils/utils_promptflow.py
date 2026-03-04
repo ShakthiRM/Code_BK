@@ -227,7 +227,8 @@ def promptflow_local(test_num:int, req):
         'followup_questions': [{"title": "", "Question": ""} for i in range(3)],
         'generated_title': '',
         'response_comparison': '',
-        'llm_error_message': ''
+        'llm_error_message': '',
+        'rag_type': '' 
     }
 
     test_flag = test_num is not None
@@ -365,7 +366,8 @@ def promptflow_local(test_num:int, req):
                 formatted_unified = replace_format_reply(format_reply(unified_response))
 
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
-                results['reply_unformatted'] = unified_response
+                results['reply_unformatted'] = unified_response,
+                results['rag_type'] = execution_rag_type
                 results['aoai_endpoint'] = unified_metrics.get("unified_message_llm_used", "") 
                 results['reply_formatted'] = formatted_unified
 
@@ -472,9 +474,19 @@ def promptflow_local(test_num:int, req):
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
-                retriever_type=DEFAULT_RETRIEVER, # NEW PARAMETER
+                retriever_type=DEFAULT_RETRIEVER,
+                rag_type=execution_rag_type # NEW PARAMETER
             )
         )
+        rag_types = [
+            res.get("result", {}).get("rag_type", "")
+            for res in processed_results
+            if res.get("success") != "failure"
+        ]
+
+        final_rag_type = rag_types[0] if rag_types else ""
+
+        results["rag_type"] = final_rag_type
 
         # Check for errors
         if error_message:
@@ -489,6 +501,8 @@ def promptflow_local(test_num:int, req):
         # Extract detailed metrics from each audience's response
         for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
             #aud_id = audience['audience_id']
+            result = response_data.get("result", {})
+            rag_type_used = result.get("rag_type", "")
             aud_name = audience['audience_selected']
             result = response_data.get("result", {})
             
