@@ -254,6 +254,7 @@ def run_all_health_checks(trigger="manual"):
                     conversation=trimmed_conversation,
                     no_of_iterations=1,
                     prompt_version=params['prompt_version'],
+                    rag_type=params.get('rag_type')
                 )
 
                 response_text = res_llm_response.get("reply", "")
@@ -383,7 +384,8 @@ def run_all_health_checks(trigger="manual"):
             formatted_responses=[{"reply_unformatted": TEST_FOLLOWUP_PARAMS['response_unformatted']}],
             task_type=TEST_FOLLOWUP_PARAMS['task_type'],
             conversation=TEST_FOLLOWUP_PARAMS['conversation'],
-            prompt_version=TEST_FOLLOWUP_PARAMS['prompt_version']
+            prompt_version=TEST_FOLLOWUP_PARAMS['prompt_version'],
+            rag_type=""
         )
 
         if not isinstance(followup_questions, list):

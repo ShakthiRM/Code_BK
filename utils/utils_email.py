@@ -7,7 +7,7 @@ from jinja2 import Environment, FileSystemLoader
 from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
 from utils.utils_db import get_impact_tracker_tasks, db_schema
-from ..tests.test_data import HEALTH_CHECK_EMAIL_RECIPIENTS
+from tests.test_data import HEALTH_CHECK_EMAIL_RECIPIENTS
 """
 Utils Email Module
 ==================

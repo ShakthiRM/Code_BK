@@ -148,6 +148,7 @@ class RAGExecutionParams(BaseModel):
     query: str = Field(description="User query text to process")
     task: str = Field(default="response", description="Task type ('response' or 'follow_up')")
     retriever_type: Optional[str] = Field(default=None, description="Type of retriever to use")
+    rag_type: Optional[str] = Field(default=None, description="RAG type used in execution")
     
     class Config:
         arbitrary_types_allowed = True
@@ -1002,7 +1003,8 @@ def _collect_llm_metrics(
     actual_completion_tokens: int = 0,
     attempt_number: int = 1,
     success: bool = True,
-    error_details: str = ""
+    error_details: str = "",
+    rag_type: str = ""
 ) -> Dict[str, Any]:
     """
     Collect comprehensive metrics for LLM query execution.
@@ -1033,6 +1035,7 @@ def _collect_llm_metrics(
         "is_retry": attempt_number > 1,
         "success": success,
         "error_details": error_details,
+        "rag_type": rag_type,
         "timestamp": datetime.utcnow().isoformat()
     }
 
@@ -1061,7 +1064,7 @@ async def _execute_query_with_retry_with_history(
 
     try:
         # 2. Pass the list object to the decorated function
-        response_text, final_metrics = await _execute_query_with_retry(
+        response_text, final_metrics, execution_rag_type = await _execute_query_with_retry(
             params=params,
             iteration=iteration,
             metrics=metrics,
@@ -1069,7 +1072,7 @@ async def _execute_query_with_retry_with_history(
         
         # Success logic: history_list will be empty
         logging.info(f"Query with history succeeded after {len(final_metrics)} attempts")
-        return response_text, final_metrics
+        return response_text, final_metrics, execution_rag_type
 
     except Exception as e:
         # Final failure logic: e will be the last re-raised exception
@@ -1079,7 +1082,7 @@ async def _execute_query_with_retry_with_history(
         logging.warning("Failure History:", metrics)
         
         # You can return the failure history here or handle it as needed
-        return None, metrics
+        return None, metrics, None
 
 def log_attempt_count(retry_state: RetryCallState):
     """
@@ -1112,7 +1115,7 @@ async def _execute_query_with_retry(
     params: RAGExecutionParams,
     iteration: int,
     metrics: list = [],
-) -> Tuple[str, Dict[str, Any]]:
+) -> Tuple[Optional[str], List[Dict[str, Any]], Optional[str]]:
     """
     Execute a RAG query with automatic retry logic using tenacity.
 
@@ -1132,8 +1135,10 @@ async def _execute_query_with_retry(
         metrics (list, optional): List to collect metrics from each attempt.
 
     Returns:
-        Tuple[str, Dict[str, Any]]: (response_text, metrics_list) containing
-            the generated response and collected metrics from all attempts.
+        Tuple[Optional[str], List[Dict[str, Any]], Optional[str]]: 
+            (response_text, metrics_list, execution_rag_type) containing
+            the generated response, collected metrics from all attempts, 
+            and the RAG type that was used (azure_ml_endpoint or azure_function).
 
     Raises:
         Exception: Re-raises any exception after all retry attempts exhausted.
@@ -1188,6 +1193,16 @@ async def _execute_query_with_retry(
                         }
                     )
 
+                    # Check if response is an error (response_text is None and ml_metrics contains error)
+                    if response_text is None and ml_metrics and isinstance(ml_metrics, list) and len(ml_metrics) > 0:
+                        if isinstance(ml_metrics[0], dict) and ml_metrics[0].get("is_error"):
+                            # ML endpoint returned an error
+                            ml_error = ml_metrics[0].get("error_details", f"ML endpoint error on attempt {attempt}")
+                            logging.error(f"ML endpoint error: {ml_error}")
+                            metrics.extend(ml_metrics)  # Track the error in metrics
+                            continue  # Try next attempt
+                    
+                    # Validate successful response
                     response_text = validate_llm_response(
                         response_text,
                         context=f"ML endpoint iteration {iteration}"
@@ -1206,8 +1221,32 @@ async def _execute_query_with_retry(
                     ml_error = f"ML failure attempt {attempt}: {str(e)}"
                     logging.error(ml_error)
 
-            # 🔁 FALLBACK
+            # 🔁 FALLBACK - ML endpoint failed, add error to metrics before falling back
             logging.warning("ML Endpoint failed. Falling back to Azure Function RAG.")
+            
+            # Add error metric if ml_error was set during ML endpoint attempts
+            if ml_error:
+                # If error metrics weren't already added (from error response), add them now
+                has_ml_error_metric = any(
+                    m.get("is_error") for m in metrics 
+                    if isinstance(m, dict) and "error_details" in m
+                )
+                if not has_ml_error_metric:
+                    error_metric = {
+                        "response_latency_seconds": round(time.time() - start_time, 2),
+                        "response_llm_used": "azure_ml_endpoint_failed",
+                        "response_embedding_model_used": "unknown",
+                        "response_input_tokens": 0,
+                        "response_output_tokens": 0,
+                        "attempt_number": MAX_ML_RETRIES,
+                        "is_retry": True,
+                        "success": False,
+                        "error_details": ml_error,
+                        "rag_type": "azure_ml_endpoint_failure",
+                        "timestamp": datetime.utcnow().isoformat()
+                    }
+                    metrics.append(error_metric)
+            
             execution_rag_type = "azure_function"
 
         if execution_rag_type == "azure_function":
@@ -1276,6 +1315,7 @@ async def _execute_query_with_retry(
                 response=response_text,
                 actual_prompt_tokens=actual_prompt_tokens,
                 actual_completion_tokens=actual_completion_tokens,
+                rag_type=execution_rag_type,
                 attempt_number=1,
                 success=True
             )
@@ -1299,7 +1339,8 @@ async def _execute_query_with_retry(
             response="",
             attempt_number=1,
             success=False,
-            error_details=error_details
+            error_details=error_details,
+            rag_type=execution_rag_type
         ))
 
         return None, metrics,execution_rag_type
@@ -1307,7 +1348,7 @@ async def _execute_query_with_retry(
 async def _run_parallel_queries(
     params: RAGExecutionParams,
     no_of_iterations: int,
-) -> Tuple[List[str], List[Dict[str, Any]], str]:
+) -> Tuple[List[str], List[Dict[str, Any]], str, Optional[str]]:
     """
     Run multiple query iterations in parallel and collect all metrics.
 
@@ -1322,7 +1363,8 @@ async def _run_parallel_queries(
         task (str, optional): Task type. Defaults to "response".
 
     Returns:
-        tuple: (responses_list, metrics_list, error_message)
+        tuple: (responses_list, metrics_list, error_message, execution_rag_type) containing
+            list of responses, metrics from all iterations, any error messages, and the RAG type used
     """
     responses = []
     all_metrics = []
@@ -1341,6 +1383,7 @@ async def _run_parallel_queries(
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
     # Process results
+    execution_rag_type = None
     for i, result in enumerate(results):
         if isinstance(result, Exception):
             # Query failed even after retries
@@ -1364,11 +1407,14 @@ async def _run_parallel_queries(
             })
         else:
             # Query succeeded
-            response_text, metrics = result
+            response_text, metrics, rag_type = result
             responses.append(response_text)
             all_metrics.append(metrics)
+            # Capture rag_type from first successful iteration
+            if execution_rag_type is None:
+                execution_rag_type = rag_type
 
-    return responses, all_metrics, error_message
+    return responses, all_metrics, error_message, execution_rag_type
 
 
 def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
@@ -1496,11 +1542,12 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             prompt_version=prompt_version,
             query=query,
             task=task,
-            retriever_type=retriever_type
+            retriever_type=retriever_type,
+            rag_type=rag_type
         )
 
         loop = asyncio.get_event_loop()
-        qe_responses, all_metrics, error_message = loop.run_until_complete(
+        qe_responses, all_metrics, error_message, executed_rag_type = loop.run_until_complete(
             _run_parallel_queries(
                 params=params,
                 no_of_iterations=no_of_iterations,
@@ -1510,6 +1557,8 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         parallel_end_time = time.time()
         logging.info(f"Parallel execution completed in {parallel_end_time - parallel_start_time:.2f}s")
         logging.info(f"Total iterations: {len(qe_responses)}")
+        logging.info(f"Fresh individual_metrics collected - {len(all_metrics)} iterations with retry attempts. NO old data preserved.")
+
 
         # Process responses
         if no_of_iterations == 1:
@@ -1564,14 +1613,54 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     total_input_tokens = sum(curr_itr_success.get('response_input_tokens', 0) for itr in all_metrics for curr_itr_success in filter(lambda x: x.get('success'),itr))
     total_output_tokens = sum(curr_itr_success.get('response_output_tokens', 0) for itr in all_metrics for curr_itr_success in filter(lambda x: x.get('success'),itr))
     total_retries = sum(len(itr) for itr in all_metrics) - len(all_metrics) if all_metrics else 0
-    all_successful = all(curr_itr.get('success') for itr in all_metrics for curr_itr in itr)
-    success_rate = round(sum(curr_itr.get('success') for itr in all_metrics for curr_itr in itr)/len(all_metrics),2) if all_metrics else 0
+    # Handle None values in success field - convert to 0 if None
+    all_successful = all((curr_itr.get('success') or False) for itr in all_metrics for curr_itr in itr) if all_metrics else False
+    # Calculate success count properly - handle None values by treating them as False (0)
+    success_count = sum(1 for itr in all_metrics for curr_itr in itr if curr_itr.get('success') is True)
+    total_iterations_completed = sum(len(itr) for itr in all_metrics) if all_metrics else 0
+    success_rate = round(success_count / total_iterations_completed, 2) if total_iterations_completed > 0 else 0
 
-    # Extract LLM endpoints used
-    llm_endpoints_used = list(curr_itr.get('response_llm_used', 'unknown') for itr in all_metrics for curr_itr in itr)
-    embed_endpoints_used = list(curr_itr.get('response_embedding_model_used', 'unknown') for itr in all_metrics for curr_itr in itr)
+    # Extract LLM endpoints used (deduplicate to avoid repetition from retries)
+    llm_endpoints_used = list(dict.fromkeys(  # dict.fromkeys preserves order while deduplicating
+        curr_itr.get('response_llm_used', 'unknown') for itr in all_metrics for curr_itr in itr
+    ))
+    embed_endpoints_used = list(dict.fromkeys(  # dict.fromkeys preserves order while deduplicating
+        curr_itr.get('response_embedding_model_used', 'unknown') for itr in all_metrics for curr_itr in itr
+    ))
+    
+    # VALIDATION: Remove ANY metrics with old timestamps to prevent old data appending
+    current_time = datetime.utcnow()
+    validated_metrics = []
+    old_metrics_count = 0
+    
+    for iteration_metrics in all_metrics:
+        validated_iteration = []
+        for attempt_metric in iteration_metrics:
+            if isinstance(attempt_metric, dict):
+                try:
+                    metric_ts_str = attempt_metric.get('timestamp', '')
+                    if metric_ts_str:
+                        metric_time = datetime.fromisoformat(metric_ts_str.replace('+00:00', ''))
+                        time_delta = (current_time - metric_time).total_seconds()
+                        
+                        if time_delta > 7200:  # Older than 2 hours 
+                            old_metrics_count += 1
+                            logging.warning(f"EXCLUDING stale metric with timestamp {metric_ts_str} (age: {time_delta}s) - this is old data that should NOT be in current execution")
+                            continue 
+                except Exception:
+                    pass  # If parsing fails, include the metric as-is
+            
+            validated_iteration.append(attempt_metric)
+        
+        if validated_iteration:
+            validated_metrics.append(validated_iteration)
+    
+    if old_metrics_count > 0:
+        logging.error(f"CRITICAL: Found and removed {old_metrics_count} stale metrics from individual_metrics. These were old timestamps being carried forward. Using only fresh metrics.")
+        all_metrics = validated_metrics
 
     # Build comprehensive llm_error log (includes both success and failure info)
+    # CRITICAL: all_metrics now contains ONLY new data - validated to exclude old timestamps
     llm_logs = {
         "status": "success" if all_successful and not error_message else "failure" if success_rate == 0 else "partial_failure",
         "error_message": error_message,
@@ -1582,10 +1671,11 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "llm_endpoints_used": llm_endpoints_used,
         "embed_endpoints_used": embed_endpoints_used,
         "timestamp": datetime.utcnow().isoformat(),
-        "individual_metrics": all_metrics,
+        "individual_metrics": all_metrics,  # VALIDATED - contains ONLY new metrics, no old timestamps
         "brand_guidelines_metrics": brand_guidelines_metrics,
-        "rag_type": rag_type
+        "rag_type": executed_rag_type
     }
+
 
     
 
@@ -1596,7 +1686,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "no_of_iterations": no_of_iterations,
         "MTFileName": csv_file_name,
         "aoai_endpoint": ", ".join(llm_endpoints_used),
-        "rag_type": rag_type,
+        "rag_type": executed_rag_type,
         "llm_logs": json.dumps(llm_logs),  # Comprehensive error and success log
         "llm_metrics": {
             "response_latency_seconds": overall_latency_seconds,
@@ -1758,7 +1848,7 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         prompt_version=prompt_version,
         task="follow_up",
         retriever_type="simple",
-        rag_type=rag_type # Use simple retriever for follow-up
+        rag_type=rag_type 
     )
 
     logging.info(f"GPT followup response:\n{res_followup}")
@@ -1985,7 +2075,7 @@ async def run_multi_audience_queries(
     no_of_iterations: int,
     prompt_version: int,
     retriever_type: str = None,
-    rag_type: str = None  # NEW PARAMETER
+    rag_type: str = None
 ) -> Tuple[List[dict], str]:
     """
     Run parallel queries for multiple audiences (1 or 2).
@@ -1996,6 +2086,8 @@ async def run_multi_audience_queries(
         conversation: Formatted conversation history
         no_of_iterations: Number of iterations for each query
         prompt_version: Prompt version to use
+        retriever_type: Type of retriever to use
+        rag_type: RAG type (azure_ml_endpoint or azure_function)
 
     Returns:
         Tuple of (list of response dicts, error_message)
@@ -2008,7 +2100,7 @@ async def run_multi_audience_queries(
 
     logging.info(f"Running queries for {len(audiences_list)} audience(s)")
 
-    async def run_single_query(audience: dict,execution_rag_type) -> dict:
+    async def run_single_query(audience: dict) -> dict:
         """Run a single audience query in the event loop."""
         try:
             audience_row_key = audience['audience_row_key']
@@ -2029,7 +2121,8 @@ async def run_multi_audience_queries(
                     no_of_iterations=no_of_iterations,
                     prompt_version=prompt_version,
                     retriever_type=retriever_type,
-                    rag_type=execution_rag_type    # NEW PARAMETER
+                    rag_type=rag_type
+                    
                 )
             )
             
@@ -2075,8 +2168,7 @@ async def run_multi_audience_queries(
                     "no_of_iterations": no_of_iterations,
                     "MTFileName": "",
                     "aoai_endpoint": "error",
-                    "llm_logs": json.dumps({"status": "error", "error": str(e)}),
-                    "rag_type": rag_type
+                    "llm_logs": json.dumps({"status": "error", "error": str(e)})
                 }
             }
 
@@ -2108,7 +2200,6 @@ async def run_multi_audience_queries(
                     "MTFileName": "",
                     "aoai_endpoint": "error",
                     "llm_logs": json.dumps({"status": "error", "error": str(result)}),
-                    "rag_type": rag_type
                 }
             })
         else:

@@ -9,7 +9,7 @@ The data is designed to be lightweight and fast to execute.
 """
 
 import os
-from ..utils.utils_openai import get_task_config
+from utils.utils_openai import get_task_config
 
 model_selected, _ = get_task_config(task='response')
 
