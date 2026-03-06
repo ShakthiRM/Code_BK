@@ -20,7 +20,6 @@ import requests
 from docx import Document
 from PIL import Image
 from pydantic import BaseModel, Field
-from typing import List, Optional, Any
 # from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
