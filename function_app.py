@@ -3568,4 +3568,159 @@ def preview(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as e:
         logging.error(f"Error in preview: {str(e)}", exc_info=True)
         return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
+    
 
+def sample_ml(endpoint_url, headers, payload):
+    try:
+        response = requests.post(endpoint_url, headers=headers, json=payload, timeout=60)
+
+        if response.status_code == 200:
+            return {
+                "status": "success",
+                "message": response.text
+            }
+        else:
+            return {
+                "status": "error",
+                "message": response.text
+            }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
+@app.function_name(name="CallSampleEndpoint")
+@app.route(route="call-sample-endpoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
+
+    try:
+        payload = req.get_json()
+        parallel_calls = payload.get("parallel_calls", 10)
+        endpoint_url = payload.get("endpoint_url", os.getenv("SAMPLE_ENDPOINT_URL"))
+        deployment_name=payload.get("deployment_name", os.getenv("SAMPLE_DEPLOYMENT_NAME"))
+
+        if not endpoint_url or not deployment_name:
+            return func.HttpResponse(
+                json.dumps({
+                    "status": "error",
+                    "message": "Endpoint configuration missing"
+                }),
+                mimetype="application/json",
+                status_code=500
+            )
+
+        credential = DefaultAzureCredential()
+        token = credential.get_token("https://ml.azure.com/.default").token
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "azureml-model-deployment": deployment_name
+        }
+
+        results = {}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
+            futures = [
+                executor.submit(sample_ml, endpoint_url, headers, payload)
+                for _ in range(parallel_calls)
+            ]
+
+            for i, future in enumerate(futures, start=1):
+                results[f"request_{i}"] = future.result()
+
+        return func.HttpResponse(
+            json.dumps(results),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as e:
+        logging.exception("Error calling ML endpoint")
+
+        return func.HttpResponse(
+            json.dumps({
+                "status": "error",
+                "message": str(e)
+            }),
+            mimetype="application/json",
+            status_code=500
+        )
+
+
+def call_ml_endpoint(endpoint_url, headers, payload):
+    try:
+        response = requests.post(
+            endpoint_url,
+            headers=headers,
+            json=payload,
+            timeout=120
+        )
+
+        if response.status_code == 200:
+            return {
+                "status": "success",
+                "message": "OpenAI call successful"
+            }
+        else:
+            return {
+                "status": "error",
+                "message": response.text
+            }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
+
+@app.function_name(name="ml_openai_testing")
+@app.route(route="ml_openai_testing", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
+
+    try:
+        payload = req.get_json()
+
+        endpoint_url = payload.get("endpoint_url", os.getenv("OPENAI_TEST__ENDPOINT_URL"))
+        deployment_name = payload.get("deployment_name", os.getenv("OPENAI_TEST_DEPLOYMENT_NAME"))
+        parallel_calls = payload.get("parallel_calls", 1)
+
+        credential = DefaultAzureCredential()
+        token = credential.get_token("https://ml.azure.com/.default").token
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "azureml-model-deployment": deployment_name
+        }
+
+        results = {}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
+            futures = {
+                executor.submit(call_ml_endpoint, endpoint_url, headers, payload): i
+                for i in range(parallel_calls)
+            }
+
+            for future in concurrent.futures.as_completed(futures):
+                index = futures[future]
+                results[f"request_{index+1}"] = future.result()
+
+        return func.HttpResponse(
+            json.dumps(results),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as e:
+        return func.HttpResponse(
+            json.dumps({
+                "status": "error",
+                "message": str(e)
+            }),
+            mimetype="application/json",
+            status_code=500
+        )
