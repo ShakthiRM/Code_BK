@@ -37,6 +37,9 @@ variables:
       --secret id=uv_index_cap_username,env=UV_INDEX_CAP_USERNAME
       --secret id=uv_index_cap_password,env=UV_INDEX_CAP_PASSWORD
   
+  # Component Detection Timeout (increase from default 480s to 900s for pip dependency resolution)
+  - name: ComponentDetection.Timeout
+    value: '900'
   
 trigger:
   branches:
