@@ -274,7 +274,7 @@ def get_table_entities(query, params=None):
     return results
 
 
-def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
+def update_response_failed(response_unformatted, retriever_type, rag_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
     """
     Update a response record to FAILED status in the database.
 
@@ -300,6 +300,7 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
             status = 'FAILED',
             end_time = ?,
             retriever_final = ?,
+            RAG_TYPE = ?,
             no_of_iterations = ?,
             llm_url = ?,
             llm_logs = ?
@@ -311,6 +312,7 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
         response_unformatted,
         datetime.now(timezone.utc),
         retriever_type,
+        rag_type,
         no_of_iterations,
         aoai_endpoint,
         llm_error,
@@ -399,14 +401,48 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
     cursor = conn.cursor()
 
     status_options = ['FAILED', 'DONE']
-    status = "" if status_flag is None else status_options[status_flag]
+    status = "FAILED" if status_flag is None else status_options[status_flag]
 
+    # Log the replacement of llm_logs with fresh response data to verify no old data is preserved
+    llm_logs_data = results.get('llm_logs', "")
+    logging.info(f"Replacing llm_logs for RowKey {row_key} with fresh response data. Status={status}")
+    
+    # CRITICAL: Validate that llm_logs being written contains ONLY current individual_metrics, no old data
+    if llm_logs_data:
+        try:
+            logs_json = json.loads(llm_logs_data) if isinstance(llm_logs_data, str) else llm_logs_data
+            if isinstance(logs_json, dict):
+                individual_metrics = logs_json.get("individual_metrics", [])
+                if individual_metrics:
+                    # Check if any metrics have old timestamps
+                    stale_count = 0
+                    for iteration_metrics in individual_metrics:
+                        if isinstance(iteration_metrics, list):
+                            for metric in iteration_metrics:
+                                if isinstance(metric, dict) and 'timestamp' in metric:
+                                    try:
+                                        metric_time = datetime.fromisoformat(metric['timestamp'].replace('+00:00', ''))
+                                        age_seconds = (datetime.utcnow() - metric_time).total_seconds()
+                                        if age_seconds > 7200:  # Older than 2 hours
+                                            stale_count += 1
+                                            logging.error(f"STALE METRIC DETECTED in update_ama_response! Timestamp: {metric['timestamp']}, Age: {age_seconds}s - This indicates old data is being stored!")
+                                    except:
+                                        pass
+                    
+                    if stale_count > 0:
+                        logging.error(f"CRITICAL ISSUE: Attempting to store {stale_count} stale metrics with old timestamps. This will cause old logs to appear in database!")
+                    else:
+                        logging.info(f"Verified: individual_metrics contains ONLY fresh timestamps - safe to update database")
+        except Exception as e:
+            logging.warning(f"Could not validate individual_metrics timestamps: {e}")
+    
     update_query = f"""
         UPDATE {GAI_Responses}
         SET
             reply_unformatted = ?,
             reply_formatted = ?,
             retriever_final = ?,
+            RAG_TYPE = ?,
             MessageTestingFile = ?,
             no_of_iterations = ?,
             llm_url = ?,
@@ -427,6 +463,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         results.get('reply_unformatted',""),
         results.get('reply_formatted',""),
         results.get('retriever_type',""),
+        results.get('rag_type',""),
         results.get('mt_filename',""),
         results.get('no_of_iterations',""),
         results.get('aoai_endpoint',""),
@@ -478,19 +515,30 @@ def update_followup_error(row_key, error_message, followup_llm_logs=None):
         conn.close()
         raise ValueError(f"RowKey '{row_key}' not found in database")
 
-    # Parse existing logs and merge error into followup_generation section
+    # Parse existing logs - ONLY preserve followup_generation, discard main_response
+    # This prevents old response data from being retained when updating followup errors
     try:
-        existing_logs = json.loads(row[0]) if row[0] else {"main_response": {}}
+        parsed = json.loads(row[0]) if row[0] else {}
+        # Only preserve followup_generation if it exists, discard main_response to avoid appending old logs
+        existing_logs = {"followup_generation": parsed.get("followup_generation", {})}
     except json.JSONDecodeError:
-        logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating new structure.")
-        existing_logs = {"main_response": {}}
+        logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating fresh structure.")
+        existing_logs = {"followup_generation": {}}
 
-    # Add error to followup_generation section
-    existing_logs["followup_generation"] = followup_llm_logs or {
+    # Add error to followup_generation section with FRESH data (avoid appending old logs)
+    # This ensures followup error logs don't contain residual data from previous followup attempts
+    error_log_entry = followup_llm_logs or {
         "status": "error",
         "error_message": str(error_message),
         "timestamp": datetime.utcnow().isoformat()
     }
+    
+    # Ensure existing_logs has the proper structure
+    if not isinstance(existing_logs, dict):
+        existing_logs = {"followup_generation": {}}
+    
+    # REPLACE followup_generation with fresh error data (not appending old data)
+    existing_logs["followup_generation"] = error_log_entry
 
     # Update database with error logs
     update_query = f"""
@@ -540,7 +588,8 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
         conn.close()
         raise ValueError(f"RowKey '{row_key}' not found in database. Cannot update follow-up questions for non-existent response.")
 
-    # If followup_llm_logs is provided, read existing logs and merge
+    # If followup_llm_logs is provided, read existing logs and update ONLY followup section
+    # IMPORTANT: We DO NOT preserve old main_response data to prevent appending old logs
     updated_llm_logs = None
     if followup_llm_logs is not None:
         try:
@@ -550,16 +599,18 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
             row = cursor.fetchone()
 
             if row and row[0]:
-                # Parse existing logs
+                # Parse existing logs - ONLY preserve followup_generation, discard old main_response
                 try:
-                    existing_logs = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+                    parsed = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+                    # Only preserve followup_generation if it exists, discard main_response to avoid appending old logs
+                    existing_logs = {"followup_generation": parsed.get("followup_generation", {})}
                 except json.JSONDecodeError:
-                    logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating new structure.")
-                    existing_logs = {"main_response": {}, "followup_generation": {}}
+                    logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating fresh structure.")
+                    existing_logs = {"followup_generation": {}}
             else:
                 # No existing logs, create new structure
                 logging.info(f"No existing llm_logs for RowKey {row_key}. Creating new structure.")
-                existing_logs = {"main_response": {}, "followup_generation": {}}
+                existing_logs = {"followup_generation": {}}
 
             # Parse followup_llm_logs if it's a string
             if isinstance(followup_llm_logs, str):
@@ -571,12 +622,17 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
             else:
                 followup_logs_parsed = followup_llm_logs
 
-            # Update the followup_generation section
+            # Update the followup_generation section with FRESH data (avoid appending old logs)
+            # This ensures followup logs don't contain residual data from previous followup attempts
+            if not isinstance(existing_logs, dict):
+                existing_logs = {"followup_generation": {}}
+            
+            # REPLACE followup_generation with fresh data - do NOT merge with previous followup attempts
             existing_logs["followup_generation"] = followup_logs_parsed
 
             # Convert back to JSON string
             updated_llm_logs = json.dumps(existing_logs)
-            logging.info(f"Updated llm_logs with followup generation logs for RowKey: {row_key}")
+            logging.info(f"Updated llm_logs with followup generation logs for RowKey: {row_key}. Old main_response data cleared to prevent log appending.")
 
         except Exception as e:
             logging.error(f"Error updating llm_logs for RowKey {row_key}: {e}")

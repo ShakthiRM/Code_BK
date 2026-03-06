@@ -1,6 +1,7 @@
 import requests
 import json
 import logging
+from datetime import datetime
 from utils.utils_creds import token_provider_ml
 from utils.utils_app import validate_llm_response, EmptyResponseError
 import os
@@ -22,12 +23,14 @@ def call_azure_ml_endpoint(data):
     Returns:
         tuple: A tuple containing:
             - response_text (str): The generated text response
-            - metrics (dict): Performance and usage metrics from the endpoint
+            - metrics (list): Performance and usage metrics from the endpoint, including Azure ML logs
         
     Raises:
         requests.exceptions.HTTPError: If the request fails
     """
+    import time
     # Prepare request
+    start_time = time.time()
 
     bearer_token = token_provider_ml()
     headers = {
@@ -50,12 +53,53 @@ def call_azure_ml_endpoint(data):
         
         # Parse the JSON response
         response_data = response.json()
+        end_time = time.time()
+        latency_seconds = round(end_time - start_time, 2)
         
         # Extract response_text and metrics from the parsed data
         # Adjust these keys based on your actual endpoint response structure
         response_text = response_data.get('response_text')
-        metrics = response_data.get('metrics', data.get('metrics', []))
-        logging.info(metrics)
+        endpoint_metrics = response_data.get('metrics', [])
+        
+        # Build comprehensive Azure ML logs with request/response metadata
+        azure_ml_logs = {
+            "endpoint_url": AI_HUB_ENDPOINT_URL,
+            "deployment_name": AI_HUB_DEPLOYMENT_NAME,
+            "endpoint_latency_seconds": latency_seconds,
+            "request_id": response.headers.get('x-request-id', response.headers.get('x-ms-request-id', 'N/A')),
+            "content_type": response.headers.get('content-type'),
+            "timestamp": datetime.now().isoformat(),
+            "status_code": response.status_code
+        }
+        
+        # Normalize metrics to always be a list of dicts (flatten if necessary)
+        metrics = []
+        if isinstance(endpoint_metrics, list):
+            for m in endpoint_metrics:
+                if isinstance(m, dict):
+                    metrics.append(m)
+                elif isinstance(m, list):
+                    # Flatten nested lists
+                    metrics.extend([item for item in m if isinstance(item, dict)])
+                else:
+                    # Convert non-dict items to dict format
+                    metrics.append({"raw_metric": m})
+        elif isinstance(endpoint_metrics, dict):
+            metrics.append(endpoint_metrics)
+        elif endpoint_metrics:
+            metrics.append({"raw_metric": endpoint_metrics})
+        
+        # If no metrics were extracted, create a default one
+        if not metrics:
+            metrics.append({})
+        
+        # Add Azure ML metadata and endpoint info to the first metric entry
+        metrics[0]["azure_ml_logs"] = azure_ml_logs
+        metrics[0]["success"] = True
+        metrics[0]["rag_type"] = "azure_ml_endpoint"
+        
+        logging.info(f"Azure ML endpoint response latency: {latency_seconds}s, status: {response.status_code}")
+        
         # Validate response_text - raises EmptyResponseError if None/empty/too short
         validate_llm_response(response_text, context="Azure ML Endpoint")
         
@@ -83,5 +127,13 @@ def call_azure_ml_endpoint(data):
         }
         logging.error(f"Response headers (safe): {safe_headers}")
         logging.error(f"Response body: {error.response.text}")
-
-        raise
+        
+        # Return empty response and metrics with error details instead of raising
+        error_metrics = [{
+            "error_details": error_details,
+            "status_code": error.response.status_code,
+            "response_body_preview": error.response.text[:500],
+            "error_type": type(error).__name__,
+            "is_error": True
+        }]
+        return None, error_metrics
