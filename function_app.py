@@ -19,6 +19,7 @@ import json
 import requests
 from docx import Document
 from PIL import Image
+from pydantic import BaseModel, Field
 # from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
@@ -106,6 +107,26 @@ class LLMGenerationError(Exception):
         self.aoai_endpoint = aoai_endpoint
         self.retriever_type = retriever_type
         self.params = params
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+class ErrorResponse(BaseModel):
+    success: bool = False
+    error: ErrorDetail
+
+class UploadSuccessData(BaseModel):
+    doc_id: str
+    fileName: str
+    contentType: str
+    sizeBytes: int
+    CreatedTime: str
+
+class UploadSuccessResponse(BaseModel):
+    success: bool = True
+    data: UploadSuccessData
 
 
 MULTIMODAL_CONTAINER="ama-blog-content"
@@ -2999,259 +3020,81 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         
         # Validate file upload
         if 'file' not in files:
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "File is required"
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=400)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="File is required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
         
         uploaded_file = files['file']
-
-        # Validate file name
-        if not uploaded_file.filename or uploaded_file.filename == '':
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "No file selected."
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=400)
-
-        # Generate doc_id using UUID
+        if not uploaded_file.filename:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="No file selected"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
         doc_id = str(uuid.uuid4())
         user_email = form_data.get("user_email")
         
-        logging.info(f"Generated doc_id: {doc_id} for user: {user_email}")
-        
-        # Validate required fields
         if not user_email:
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Missing required field: user_email"
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=400)
-
-        # Get file content and metadata
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="user_email required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
         file_name = uploaded_file.filename
-        file_content_bytes = uploaded_file.read()
+        file_content = uploaded_file.read()
+        file_ext = os.path.splitext(file_name)[1].lstrip('.')
         
-        # Extract file extension from the original filename
-        file_extension = os.path.splitext(file_name)[1].lstrip('.')
+        # Create initial upload record
+        insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
-        # Create initial database record BEFORE validation
-        try:
-            insert_upload_record(
-                doc_id=doc_id,
-                user_email=user_email,
-                file_name=file_name,
-                file_type=file_extension
-            )
-            logging.info(f"Initial database record created for doc_id={doc_id}")
-        except Exception as db_insert_err:
-            logging.error(f"Warning: Failed to create initial upload record: {db_insert_err}")
-            # Continue with validation anyway - we'll still try to update
-       
-        # Validate file content (checks for actual content, not just metadata)
-        is_valid, error_msg = validate_file_has_content(file_content_bytes, file_name)
+        # Validate file type
+        is_valid, error_msg = validate_file_has_content(file_content, file_name)
         if not is_valid:
-            try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=415)
-            except Exception as db_err:
-                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "UNSUPPORTED_FILE_TYPE",
-                    "message": "Supported file types are PDF, DOCX, CSV, XLSX, XLS"
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=415)
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=415)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="UNSUPPORTED_FILE_TYPE", message="Supported: Images, Text and CSV"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=415)
         
-        # Validate file size
-        MAX_FILE_SIZE_BYTES = 10485760  # 10MB
-        if len(file_content_bytes) > MAX_FILE_SIZE_BYTES:
-            error_msg = "File exceeds max allowed size of 10 MB"
-            try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=413)
-            except Exception as db_err:
-                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "FILE_TOO_LARGE",
-                    "message": error_msg
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=413)
+        # Validate file size (50MB limit)
+        if len(file_content) > 52428800:
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message="File too large", status_code=413)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="FILE_TOO_LARGE", message="Max 50 MB"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=413)
         
-        # Validate page count - lightweight validation without full extraction
-        logging.info(f"Validating page count for file: {file_name}")
-        validation_result = validate_page_count(file_content_bytes, file_name, max_pages=10)
+        # Validate page count and content using Azure Document Intelligence
+        validation_result = validate_page_count(file_content, file_name, max_pages=10)
+        if validation_result.get("status") != "valid":
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=validation_result.get('error', 'Invalid'), status_code=400)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message=validation_result.get('error', 'Invalid')))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
         
-        if validation_result.get("status") == "invalid":
-            error_msg = validation_result.get('error')
-            logging.warning(f"Document exceeds page limit during upload: {error_msg}")
-            try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=413)
-            except Exception as db_err:
-                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": error_msg
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=413)
-        
-        if validation_result.get("status") == "error":
-            error_msg = f"Failed to validate document: {validation_result.get('error')}"
-            logging.error(f"Page count validation error: {error_msg}")
-            try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=400)
-            except Exception as db_err:
-                logging.warning(f"Failed to update upload status on validation failure: {db_err}")
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": error_msg
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=400)
-        
-        logging.info(f"Page count validation passed: {validation_result.get('page_count')} pages")
-        
-        # Get access token
-        if SPN_CLIENT_ID and TENANT_ID:
-            token = get_access_token_via_workload_identity_federation()
-        else:
-            token = get_access_token_managed_identity()
-        
-        # Get drive information
+        # Get token and upload to SharePoint
+        token = get_access_token_via_workload_identity_federation() if SPN_CLIENT_ID and TENANT_ID else get_access_token_managed_identity()
         site_drive = get_site_drive_info(SITE_ID, token)
         drive_id = site_drive.get('id')
         
-        # Upload file to SharePoint
-        try:
-            upload_result = upload_file(
-                drive_id=drive_id,
-                folder_path=SHAREPOINT_MAIN_FOLDER,
-                file_name=file_name,
-                file_content=file_content_bytes,
-                token=token,
-                user_email=user_email,
-                overwrite=True
-            )
-        except Exception as upload_err:
-            logging.error(f"Error uploading to SharePoint: {str(upload_err)}", exc_info=True)
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "UPLOAD_FAILED",
-                    "message": f"Failed to upload file to SharePoint: {str(upload_err)}"
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=500)
+        upload_result = upload_file(drive_id=drive_id, folder_path=SHAREPOINT_MAIN_FOLDER, file_name=file_name, 
+                                   file_content=file_content, token=token, user_email=user_email, overwrite=True)
         
-        if upload_result.get("status") == "success":
-            # STEP 5: UPDATE DocumentUpload table with SharePoint metadata
-            db_update_success = False
-            db_update_error = None
-            try:
-                update_upload_status(
-                    doc_id=doc_id,
-                    file_name=file_name,
-                    user_email=user_email,
-                    status='success',
-                    sharepoint_item_id=upload_result.get('file_id'),
-                    sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
-                    sharepoint_drive_id=drive_id,
-                    sharepoint_web_url=upload_result.get('webUrl'),
-                    file_size_bytes=upload_result.get('size'),
-                    status_code=200
-                )
-                logging.info(f"Database record updated with SharePoint metadata for {file_name}")
-                db_update_success = True
-            except Exception as db_update_err:
-                db_update_error = str(db_update_err)
-                logging.error(f"Database update error: {db_update_error}")
-            
-            # STEP 6: Build response
-            if db_update_success:
-                # Get content type using utility function
-                content_type = _get_content_type(file_name)
-                
-                response_body = {
-                    "success": True,
-                    "data": {
-                        "doc_id": doc_id,
-                        "fileName": file_name,
-                        "contentType": content_type,
-                        "sizeBytes": upload_result.get('size'),
-                        "CreatedTime": upload_result.get('created')
-                    }
-                }
-                return func.HttpResponse(
-                    body=json.dumps(response_body),
-                    mimetype="application/json",
-                    status_code=200
-                )
-            else:
-                error_response = {
-                    "success": False,
-                    "error": {
-                        "code": "UPLOAD_FAILED",
-                        "message": "File uploaded to SharePoint but failed to update database"
-                    }
-                }
-                return func.HttpResponse(
-                    body=json.dumps(error_response),
-                    mimetype="application/json",
-                    status_code=500
-                )
-        else:
-            logging.error(f"File upload failed: {upload_result.get('error')}")
-            
-            # Update database with error status
-            try:
-                update_upload_status(
-                    doc_id=doc_id,
-                    file_name=file_name,
-                    user_email=user_email,
-                    status='failed',
-                    error_message=upload_result.get('error'),
-                    status_code=500
-                )
-            except Exception as db_err:
-                logging.warning(f"Database error status update warning: {db_err}")
-            
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "UPLOAD_FAILED",
-                    "message": upload_result.get('error', 'Unknown upload error')
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=500)
+        if upload_result.get("status") != "success":
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=upload_result.get('error'), status_code=500)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="UPLOAD_FAILED", message=upload_result.get('error', 'Unknown error')))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+        
+        # Update database with success
+        try:
+            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='success',
+                               sharepoint_item_id=upload_result.get('file_id'), sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
+                               sharepoint_drive_id=drive_id, sharepoint_web_url=upload_result.get('webUrl'),
+                               file_size_bytes=upload_result.get('size'), status_code=200)
+        except Exception as e:
+            logging.error(f"DB update error: {e}")
+            err = ErrorResponse(success=False, error=ErrorDetail(code="UPLOAD_FAILED", message="DB update failed"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+        
+        success = UploadSuccessResponse(success=True, data=UploadSuccessData(
+            doc_id=doc_id, fileName=file_name, contentType=_get_content_type(file_name),
+            sizeBytes=upload_result.get('size'), CreatedTime=upload_result.get('created')))
+        return func.HttpResponse(json.dumps(success.model_dump(mode='json'), indent=2), mimetype="application/json", status_code=200)
     
     except Exception as e:
-        logging.error(f"Unexpected error in upload_text_to_sharepoint: {str(e)}", exc_info=True)
-        error_response = {
-            "success": False,
-            "error": {
-                "code": "INTERNAL_SERVER_ERROR",
-                "message": str(e)
-            }
-        }
-        return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=500)
+        logging.error(f"Upload error: {e}", exc_info=True)
+        err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e)))
+        return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
 
 
 
@@ -3331,76 +3174,36 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
             req_body = req.get_json()
             item_id = req_body.get('item_id')
             custom_drive_id = req_body.get('drive_id')
-        except ValueError:
+        except:
             item_id = req.params.get('item_id')
             custom_drive_id = req.params.get('drive_id')
         
+        # Validate required parameters
         if not item_id:
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Missing required parameter: item_id"
-                }
-            }
-            return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=400)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="item_id required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
         
-        # Try Workload Identity Federation first if SPN is configured
-        if SPN_CLIENT_ID and TENANT_ID:
-            token = get_access_token_via_workload_identity_federation()
-        else:
-            token = get_access_token_managed_identity()
+        # Get token and document from SharePoint
+        token = get_access_token_via_workload_identity_federation() if SPN_CLIENT_ID and TENANT_ID else get_access_token_managed_identity()
+        drive_id = custom_drive_id or get_site_drive_info(SITE_ID, token).get('id')
         
-        if custom_drive_id:
-            drive_id = custom_drive_id
-        else:
-            site_drive = get_site_drive_info(SITE_ID, token)
-            drive_id = site_drive.get('id')
+        extraction_result = extract_text_from_document(drive_id, item_id, token)
         
-        result = extract_text_from_document(drive_id, item_id, token)
+        # Handle extraction errors
+        if extraction_result.get("success") != "true":
+            error_msg = extraction_result.get('error', 'Failed to extract')
+            code = "DOCUMENT_NOT_FOUND" if "not found" in error_msg.lower() else "EXTRACTION_FAILED"
+            status = 404 if code == "DOCUMENT_NOT_FOUND" else 422
+            err = ErrorResponse(success=False, error=ErrorDetail(code=code, message=error_msg))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=status)
         
-        if result.get("status") == "success":
-            logging.info(f"Document reading completed: {result.get('file_name')} using {result.get('extraction_method', 'unknown')}")
-            return func.HttpResponse(
-                body=json.dumps(result, indent=2),
-                mimetype="application/json",
-                status_code=200
-            )
-        else:
-            # Handle extraction errors
-            error_code = "EXTRACTION_FAILED"
-            error_message = result.get('error', 'Failed to extract document content')
-            
-            # Map specific error scenarios to appropriate error codes
-            if "not found" in error_message.lower():
-                error_code = "DOCUMENT_NOT_FOUND"
-            elif "extraction" in error_message.lower() and "not ready" in error_message.lower():
-                error_code = "EXTRACTION_NOT_READY"
-            
-            error_response = {
-                "success": False,
-                "error": {
-                    "code": error_code,
-                    "message": error_message
-                }
-            }
-            logging.error(f"Document extraction failed: {error_message}")
-            return func.HttpResponse(
-                json.dumps(error_response),
-                mimetype="application/json",
-                status_code=500
-            )
-        
+        # Return the response directly from extract_text_from_document
+        return func.HttpResponse(json.dumps(extraction_result, indent=2), mimetype="application/json", status_code=200)
+    
     except Exception as e:
-        logging.error(f"Error reading document: {str(e)}")
-        error_response = {
-            "success": False,
-            "error": {
-                "code": "INTERNAL_SERVER_ERROR",
-                "message": str(e)
-            }
-        }
-        return func.HttpResponse(json.dumps(error_response), mimetype="application/json", status_code=500)
+        logging.error(f"Read doc error: {e}", exc_info=True)
+        err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e)))
+        return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
 
 @app.function_name(name="DeleteDocument")
 @app.route(route="delete", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)

@@ -629,45 +629,38 @@ def validate_file_has_content(file_content_bytes, file_name, max_pages=10):
         file_ext = file_name.lower().split('.')[-1] if '.' in file_name else ''
         MAX_CHARS = max_pages * 1300  # ~13,000 chars for 10 pages
         
-        # ===== PDF Files =====
-        if file_ext == 'pdf':
-            try:
-                reader = pypdf.PdfReader(io.BytesIO(file_content_bytes))
+        # # ===== PDF Files =====
+        # if file_ext == 'pdf':
+        #     try:
+        #         reader = pypdf.PdfReader(io.BytesIO(file_content_bytes))
 
-                text = ''
-                for page in reader.pages:
-                    text += page.extract_text() or ""
+        #         # Only check FIRST page
+        #         first_page = reader.pages[0]
+        #         text = first_page.extract_text()
+
+        #         if not text or not text.strip():
+        #             return False, "PDF contains no readable text content"
                 
-                if len(text.strip()) == 0:
-                    return False, "PDF contains no readable text content"
-                
-                return True, None
-            except Exception as e:
-                return False, f"Failed to read PDF: {str(e)}"
+        #         return True, None
+        #     except Exception as e:
+        #         return False, f"Failed to read PDF: {str(e)}"
         
-        # ===== DOCX Files =====
-        elif file_ext == 'docx':
-            try:
-                doc = Document(io.BytesIO(file_content_bytes))
+        # # ===== DOCX Files =====
+        # elif file_ext == 'docx':
+        #     try:
+        #         doc = Document(io.BytesIO(file_content_bytes))
                 
-                # Extract text from paragraphs
-                text = '\n'.join([p.text for p in doc.paragraphs])
+        #         # Stop immediately when first non-empty paragraph is found
+        #         for para in doc.paragraphs:
+        #             if para.text and para.text.strip():
+        #                 return True, None
                 
-                # Also check tables for content
-                for table in doc.tables:
-                    for row in table.rows:
-                        for cell in row.cells:
-                            text += cell.text
-                
-                if len(text.strip()) == 0:
-                    return False, "DOCX document contains no readable text content"
-                
-                return True, None
-            except Exception as e:
-                return False, f"Failed to read DOCX: {str(e)}"
+        #         return False, "DOCX document contains no readable text content"
+        #     except Exception as e:
+        #         return False, f"Failed to read DOCX: {str(e)}"
         
         # ===== Image Files =====
-        elif file_ext in ['jpg', 'jpeg', 'png']:
+        if file_ext in ['jpg', 'jpeg', 'png']:
             try:
                 img = Image.open(io.BytesIO(file_content_bytes))
                 
@@ -714,10 +707,12 @@ def validate_file_has_content(file_content_bytes, file_name, max_pages=10):
 
 def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10) -> Dict:
     """
-    Validates page count for files using Azure Document Intelligence.
+    Validates page count using Azure Document Intelligence only.
     
-    Uses Document Intelligence API for ALL file types (PDF, DOCX, XLSX)
-    for consistent and accurate page count validation.
+    Three checks:
+    1. Content existence: document has readable content
+    2. Empty check: page_count > 0
+    3. Page limit: page_count <= max_pages
     
     Args:
         file_content: File content as bytes
@@ -725,39 +720,9 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
         max_pages: Maximum allowed pages (default: 10)
         
     Returns:
-        Dict: Validation result
-            On valid page count:
-            {
-                "status": "valid",
-                "page_count": <pages>,
-                "max_pages": 10,
-                "file_name": "<name>"
-            }
-            
-            On page limit exceeded:
-            {
-                "status": "invalid",
-                "error_type": "page_limit_exceeded",
-                "error": "Document exceeds maximum page limit...",
-                "page_count": <actual_pages>,
-                "max_pages": 10,
-                "file_name": "<name>"
-            }
-            
-            On error:
-            {
-                "status": "error",
-                "error": "<error_message>",
-                "file_name": "<name>"
-            }
+        Dict: Validation result with status, page_count, error info
     """
     try:
-        file_extension = file_name.lower().split('.')[-1]
-        supported_formats = {'pdf', 'docx', 'xlsx', 'jpg', 'jpeg', 'png'}
-        unsupported_formats = {'txt', 'csv'}
-        if file_extension in unsupported_formats:
-            logger.info(f"[PAGE_VALIDATION] Detected {file_extension.upper()} file (not supported by Document Intelligence)")
-        
         credential = DefaultAzureCredential(require_envvar=True)
         client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
         poller = client.begin_analyze_document(
@@ -767,16 +732,33 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
         )
         result = poller.result()
 
+        has_content = False
+        if hasattr(result, 'content') and result.content:
+            has_content = len(result.content.strip()) > 0
+        
+        if not has_content:
+            return {
+                "status": "error",
+                "error": "Document contains no readable content",
+                "file_name": file_name
+            }
+
         page_count = 0
         if hasattr(result, 'pages') and result.pages:
             page_count = len(result.pages)
         
+        if page_count == 0:
+            return {
+                "status": "error",
+                "error": "Document is empty",
+                "file_name": file_name
+            }
+        
         if page_count > max_pages:
-            error_msg = f"Document has {page_count} pages, exceeds limit of {max_pages}. Please reduce the document size and try again."
             return {
                 "status": "invalid",
                 "error_type": "page_limit_exceeded",
-                "error": error_msg,
+                "error": f"Document has {page_count} pages, exceeds limit of {max_pages}",
                 "page_count": page_count,
                 "max_pages": max_pages,
                 "file_name": file_name
@@ -790,13 +772,11 @@ def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10
         }
         
     except Exception as e:
-        error_msg = str(e)
-        error_type = type(e).__name__
-        logger.error(f"[PAGE_VALIDATION] Error during validation ({error_type}): {error_msg}", exc_info=True)
+        logger.error(f"[PAGE_VALIDATION] Error ({type(e).__name__}): {str(e)}", exc_info=True)
         return {
             "status": "error",
-            "error": error_msg,
-            "error_type": error_type,
+            "error": str(e),
+            "error_type": type(e).__name__,
             "file_name": file_name
         }
 
@@ -1146,12 +1126,9 @@ def extract_text_from_document(
                 extraction_method = result.get("extraction_method", "markitdown")
                 
                 return {
-                    "status": "success",
-                    "file_name": file_name,
-                    "file_size": file_size,
-                    "page_count": page_count,
-                    "extraction_method": extraction_method,
-                    "Response": response_data
+                    "success": "true",
+                    "Response": response_data,
+                    "extraction_method": extraction_method
                 }
             else:
                 logger.warning(f"Document Intelligence failed: {result.get('error')}, falling back to basic extraction")
@@ -1287,12 +1264,9 @@ def extract_text_from_document(
         }
         
         result = {
-            "status": "success",
-            "file_name": file_name,
-            "file_size": file_size,
-            "page_count": 0,
-            "extraction_method": extraction_method,
-            "Response": response_data
+            "success": "true",
+            "Response": response_data,
+            "extraction_method": extraction_method
         }
         
         if extraction_method == "error":
