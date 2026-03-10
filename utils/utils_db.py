@@ -459,11 +459,14 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
 
     followup_questions = results.get('followup_questions',[ {"title": "", "Question": ""} for i in range(3)])
 
+    rag_type_to_save = results.get('rag_type',"")
+    logging.info(f"Database Update: Saving rag_type='{rag_type_to_save}' for RowKey={row_key}")
+
     cursor.execute(update_query, (
         results.get('reply_unformatted',""),
         results.get('reply_formatted',""),
         results.get('retriever_type',""),
-        results.get('rag_type',""),
+        rag_type_to_save,
         results.get('mt_filename',""),
         results.get('no_of_iterations',""),
         results.get('aoai_endpoint',""),

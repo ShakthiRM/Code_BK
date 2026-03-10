@@ -478,16 +478,63 @@ def promptflow_local(test_num:int, req):
                 retriever_type=DEFAULT_RETRIEVER
             )
         )
-        rag_types = [
-            res.get("result", {}).get("rag_type", "")
-            for res in processed_results
-            if res.get("success") != "failure"
-        ]
+        # Extract rag_type from successful metrics - this ensures we get the type that ACTUALLY succeeded,
+        # not just the first attempted type. Critical for fallback scenarios where ML endpoint fails and
+        # Azure Functions is used as fallback.
+        final_rag_type = ""
+        
+        logging.info(f"=== EXTRACTING RAG_TYPE FROM {len(processed_results)} RESULT(S) ===")
+        
+        for res_idx, res in enumerate(processed_results):
+            success_status = res.get("success", "unknown")
+            logging.info(f"Result {res_idx}: success={success_status}")
+            
+            if res.get("success") != "failure":
+                result = res.get("result", {})
+                aud_name = res.get("audience_selected", f"Audience{res_idx}")
+                
+                # First try to get rag_type from the result dict
+                rag_type = result.get("rag_type", "")
+                logging.info(f"  → {aud_name}: direct rag_type='{rag_type}'")
+                
+                # If not found, extract from llm_logs - look for the SUCCESSFUL execution's rag_type
+                if not rag_type or rag_type == "":
+                    try:
+                        llm_logs_str = result.get("llm_logs", "{}")
+                        llm_logs = json.loads(llm_logs_str) if isinstance(llm_logs_str, str) else llm_logs_str
+                        
+                        # Extract from individual_metrics - find the LAST successful attempt
+                        individual_metrics = llm_logs.get("individual_metrics", [])
+                        logging.info(f"  → {aud_name}: Searching {len(individual_metrics)} iterations in llm_logs...")
+                        
+                        for iter_idx, iteration_metrics in enumerate(individual_metrics):
+                            if isinstance(iteration_metrics, list):
+                                # Get the last/most recent metric from this iteration (usually the success)
+                                for attempt_idx, attempt_metric in enumerate(reversed(iteration_metrics)):
+                                    if isinstance(attempt_metric, dict):
+                                        # Look for successful executions (success=true)
+                                        if attempt_metric.get("success") is True:
+                                            attempt_rag_type = attempt_metric.get("rag_type", "")
+                                            is_fallback = attempt_metric.get("is_fallback", False)
+                                            if attempt_rag_type and attempt_rag_type != "azure_ml_endpoint_failure":
+                                                rag_type = attempt_rag_type
+                                                logging.info(f"  → {aud_name}: Found successful metric rag_type='{rag_type}' (fallback={is_fallback})")
+                                                break
+                    except Exception as e:
+                        logging.warning(f"  → {aud_name}: Could not extract rag_type from llm_logs: {e}")
+                
+                # Use first valid rag_type found
+                if rag_type and rag_type != "":
+                    final_rag_type = rag_type
+                    logging.info(f"=== ✓ EXTRACTED RAG_TYPE: '{final_rag_type}' from {aud_name} ===")
+                    break
 
-        final_rag_type = rag_types[0] if rag_types else ""
+        if not final_rag_type:
+            logging.warning("=== ⚠ WARNING: No rag_type found in results, using empty string ===")
 
         results["rag_type"] = final_rag_type
         execution_rag_type = final_rag_type
+        logging.info(f"=== Final execution_rag_type set to: '{execution_rag_type}' ===")
 
         # Check for errors
         if error_message:
