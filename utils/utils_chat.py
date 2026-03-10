@@ -1146,80 +1146,69 @@ async def _execute_query_with_retry(
         logging.info(f"Retriever Type: {params.retriever_type}")  # NEW LOG
         logging.info(f"Vector Store TopK: {topK}")
 
-        MAX_ML_RETRIES = 2
         metrics = []   
         start_time = time.time()
         response_text = None
         execution_rag_type = RAG_TYPE
         ml_fallback_triggered = False
+        ml_endpoint_error = None
+
+        logging.info(f"[Iteration {iteration}] RAG_TYPE selected: {execution_rag_type}")
 
         if execution_rag_type == "azure_ml_endpoint":
+            ml_start_time = time.time()
+            try:
+                logging.info(f"[Iteration {iteration}] Executing Azure ML Endpoint RAG (single attempt, no retry)")
 
-            ml_error = None
-            ml_timeout_error = None
+                response_text, ml_metrics = call_azure_ml_endpoint(
+                    data={
+                        "query": params.query,
+                        "index_name": index_name,
+                        "metadata_string_column": metadata_string_column,
+                        "metadata_fields": metadata_fields,
+                        "iteration": iteration,
+                        "prompt_version": DEFAULT_PROMPT_VERSION,
+                        "persona_odata_filter": persona_odata_filter,
+                        "topK": topK,
+                        "task": params.task,
+                        "retriever_type": params.retriever_type,
+                        "metrics": [],
+                        "audience_name": audience_name,
+                        "conversation": params.conversation,
+                        "audience_description_frontend": audience_description_frontend,
+                        "audience_description_backend": audience_description_backend
+                    }
+                )
 
-            for attempt in range(1, MAX_ML_RETRIES + 1):
-                try:
-                    logging.info(f"[Iteration {iteration}] ML Endpoint Attempt {attempt}/{MAX_ML_RETRIES}")
+                response_text = validate_llm_response(
+                    response_text,
+                    context=f"ML endpoint iteration {iteration}"
+                )
 
-                    response_text, ml_metrics = call_azure_ml_endpoint(
-                        data={
-                            "query": params.query,
-                            "index_name": index_name,
-                            "metadata_string_column": metadata_string_column,
-                            "metadata_fields": metadata_fields,
-                            "iteration": iteration,
-                            "prompt_version": DEFAULT_PROMPT_VERSION,
-                            "persona_odata_filter": persona_odata_filter,
-                            "topK": topK,
-                            "task": params.task,
-                            "retriever_type": params.retriever_type,
-                            "metrics": [],
-                            "audience_name": audience_name,
-                            "conversation": params.conversation,
-                            "audience_description_frontend": audience_description_frontend,
-                            "audience_description_backend": audience_description_backend
-                        }
-                    )
+                metrics.extend(ml_metrics)
+                ml_latency = round(time.time() - ml_start_time, 2)
 
-                    response_text = validate_llm_response(
-                        response_text,
-                        context=f"ML endpoint iteration {iteration}"
-                    )
+                logging.info(f"[Iteration {iteration}] ML Endpoint completed successfully in {ml_latency}s")
+                return response_text, metrics
 
-                    metrics.extend(ml_metrics)
+            except requests.exceptions.Timeout as timeout_err:
+                ml_latency = round(time.time() - ml_start_time, 2)
+                ml_endpoint_error = f"[Timeout Error] ML Endpoint failed after {ml_latency}s: {str(timeout_err)}"
+                logging.warning(f"[Iteration {iteration}] {ml_endpoint_error}")
 
-                    logging.info(f"[Iteration {iteration}] ML Endpoint Success on attempt {attempt}")
-                    return response_text, metrics
+            except requests.exceptions.RequestException as req_err:
+                ml_latency = round(time.time() - ml_start_time, 2)
+                ml_endpoint_error = f"[Request Error] ML Endpoint failed after {ml_latency}s: {str(req_err)}"
+                logging.warning(f"[Iteration {iteration}] {ml_endpoint_error}")
 
-                except requests.exceptions.Timeout as timeout_err:
-                    ml_timeout_error = timeout_err
-                    ml_error = f"[Timeout Error] ML Endpoint Attempt {attempt}/{MAX_ML_RETRIES}: {str(timeout_err)}"
-                    logging.warning(ml_error)
-                    
-                    if attempt == MAX_ML_RETRIES:
-                        logging.warning(f"[Iteration {iteration}] ML Endpoint exhausted all {MAX_ML_RETRIES} attempts due to timeout")
-
-                except requests.exceptions.RequestException as req_err:
-                    # Catch other requests exceptions (ConnectionError, HTTPError, etc.)
-                    ml_error = f"[Request Error] ML Endpoint Attempt {attempt}/{MAX_ML_RETRIES}: {str(req_err)}"
-                    logging.warning(ml_error)
-                    
-                    if attempt == MAX_ML_RETRIES:
-                        logging.warning(f"[Iteration {iteration}] ML Endpoint exhausted all {MAX_ML_RETRIES} attempts due to request error")
-
-                except Exception as e:
-                    # Catch any other errors (validation, auth, etc.)
-                    ml_error = f"[Error] ML Endpoint Attempt {attempt}/{MAX_ML_RETRIES}: {type(e).__name__}: {str(e)}"
-                    logging.error(ml_error)
-                    
-                    if attempt == MAX_ML_RETRIES:
-                        logging.error(f"[Iteration {iteration}] ML Endpoint exhausted all {MAX_ML_RETRIES} attempts due to: {type(e).__name__}")
+            except Exception as e:
+                ml_latency = round(time.time() - ml_start_time, 2)
+                ml_endpoint_error = f"[{type(e).__name__}] ML Endpoint failed after {ml_latency}s: {str(e)}"
+                logging.error(f"[Iteration {iteration}] {ml_endpoint_error}")
 
             # FALLBACK TO AZURE FUNCTIONS
             ml_fallback_triggered = True
-            logging.warning(f"[Iteration {iteration}] ML Endpoint failed after {MAX_ML_RETRIES} attempts. Fallback reason: {ml_error}")
-            logging.warning(f"[Iteration {iteration}] Switching to Azure Function RAG as fallback")
+            logging.warning(f"[Iteration {iteration}] Falling back to Azure Function RAG. ML error: {ml_endpoint_error}")
             execution_rag_type = "azure_function"
 
         if execution_rag_type == "azure_function":
@@ -1297,23 +1286,30 @@ async def _execute_query_with_retry(
                 success=True
             )
 
+            current_llm_metrics["rag_type"] = "azure_function"
+            current_llm_metrics["ml_fallback_triggered"] = ml_fallback_triggered
+            if ml_endpoint_error:
+                current_llm_metrics["ml_endpoint_error"] = ml_endpoint_error
+
             metrics.append(current_llm_metrics)
 
+            func_latency = round(time.time() - start_time, 2)
             if ml_fallback_triggered:
-                logging.info(f"[Iteration {iteration}] Azure Function RAG Success (fallback from ML Endpoint)")
+                logging.info(f"[Iteration {iteration}] Azure Function RAG completed successfully in {func_latency}s (fallback from ML Endpoint)")
             else:
-                logging.info(f"[Iteration {iteration}] Azure Function RAG Success")
+                logging.info(f"[Iteration {iteration}] Azure Function RAG completed successfully in {func_latency}s")
             return response_text, metrics
     except Exception as outer_error:
 
         error_details = f"{type(outer_error).__name__}: {outer_error}"
+        total_latency = round(time.time() - (start_time if 'start_time' in locals() else time.time()), 2)
         
         if ml_fallback_triggered:
-            logging.error(f"[Iteration {iteration}] Azure Function RAG (fallback) failed with error: {error_details}", exc_info=True)
+            logging.error(f"[Iteration {iteration}] Azure Function RAG (fallback) failed after {total_latency}s with error: {error_details}", exc_info=True)
         else:
-            logging.error(f"[Iteration {iteration}] Fatal error in RAG execution: {error_details}", exc_info=True)
+            logging.error(f"[Iteration {iteration}] Fatal error in RAG execution after {total_latency}s: {error_details}", exc_info=True)
 
-        metrics.append(_collect_llm_metrics(
+        error_metric = _collect_llm_metrics(
             start_time=start_time if 'start_time' in locals() else time.time(),
             llm_endpoint="unknown",
             llm_deployment_name="unknown",
@@ -1324,7 +1320,14 @@ async def _execute_query_with_retry(
             attempt_number=1,
             success=False,
             error_details=error_details
-        ))
+        )
+
+        error_metric["rag_type"] = execution_rag_type if 'execution_rag_type' in locals() else "unknown"
+        error_metric["ml_fallback_triggered"] = ml_fallback_triggered if 'ml_fallback_triggered' in locals() else False
+        if ml_endpoint_error:
+            error_metric["ml_endpoint_error"] = ml_endpoint_error
+
+        metrics.append(error_metric)
 
         return None, metrics
 async def _run_parallel_queries(
