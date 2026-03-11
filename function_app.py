@@ -7,14 +7,20 @@ import pyodbc
 import pandas as pd
 import json
 import os
+import io
 from datetime import datetime, timedelta, timezone
 import asyncio
 import base64
 import time
 import concurrent.futures
 from pprint import pformat
+import uuid
 import json
 import requests
+from docx import Document
+from PIL import Image
+from pydantic import BaseModel, Field
+# from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
     generate_blob_sas,
@@ -26,17 +32,37 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history 
+from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, get_user_uploads, mark_upload_deleted
 from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
 from utils.utils_testing import TESTING_KEYS, calculate_latency_metrics
-from utils.utils_sharepoint import test_sharepoint_access, get_access_token_managed_identity, get_access_token_via_workload_identity_federation, get_site_root_info, get_site_drive_info, list_root_children, explore_folder_with_details, extract_text_from_document, get_folder_by_path, upload_file, SPN_CLIENT_ID, TENANT_ID, SITE_ID
+from utils.utils_sharepoint import (
+    test_sharepoint_access, 
+    get_access_token_managed_identity, 
+    get_access_token_via_workload_identity_federation, 
+    get_site_root_info, 
+    get_site_drive_info, 
+    list_root_children, 
+    explore_folder_with_details, 
+    extract_text_from_document, 
+    get_folder_by_path, 
+    upload_file,
+    delete_file,
+    validate_file_has_content,
+    validate_page_count,
+    _get_content_type,
+    SPN_CLIENT_ID, 
+    TENANT_ID, 
+    SITE_ID,
+    SHAREPOINT_MAIN_FOLDER,
+    delete_document_from_sharepoint
+)
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 
 logger = logging.getLogger(__name__)
-logging.getLogger().setLevel(logging.ERROR)
+# logging.getLogger().setLevel(logging.ERROR)
 
 # ============================================================================
 # STARTUP INITIALIZATION: Verify SentenceTransformer Model is Available
@@ -83,6 +109,26 @@ class LLMGenerationError(Exception):
         self.params = params
 
 
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+class ErrorResponse(BaseModel):
+    success: bool = False
+    error: ErrorDetail
+
+class UploadSuccessData(BaseModel):
+    doc_id: str
+    fileName: str
+    contentType: str
+    sizeBytes: int
+    CreatedTime: str
+
+class UploadSuccessResponse(BaseModel):
+    success: bool = True
+    data: UploadSuccessData
+
+
 MULTIMODAL_CONTAINER="ama-blog-content"
 # DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 # account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
@@ -126,364 +172,6 @@ def test(req: func.HttpRequest) -> func.HttpResponse:
              "This HTTP triggered function executed successfully. Pass a name in the query string or in the request body for a personalized response.",
              status_code=200
         )
-
-
-@app.function_name(name="TestSharePointAccess")
-@app.route(route="test_sharepoint", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
-def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Test SharePoint Graph API access using Azure Managed Identity.
-    
-    This endpoint verifies that the managed identity can:
-    1. Acquire an access token
-    2. Connect to Microsoft Graph API
-    3. Access SharePoint site information
-    4. Retrieve drive and folder contents
-    
-    Request:
-        Method: GET
-        URL: /api/test_sharepoint
-        
-    Response:
-        Success (HTTP 200):
-        {
-            "status": "success",
-            "site_root": {
-                "id": "<site_id>",
-                "name": "<site_name>",
-                "webUrl": "<url>"
-            },
-            "drive": {
-                "id": "<drive_id>",
-                "name": "<drive_name>",
-                "owner": "<owner_name>"
-            },
-            "root_items_count": <count>,
-            "root_items": [<item_details>]
-        }
-        
-        Error (HTTP 500):
-        {
-            "status": "error",
-            "error": "<error_message>"
-        }
-    """
-    try:
-        logging.info("SharePoint access test initiated")
-        result = test_sharepoint_access()
-        
-        if result.get("status") == "success":
-            logging.info("SharePoint access test completed successfully")
-            return func.HttpResponse(
-                body=json.dumps(result, indent=2),
-                mimetype="application/json",
-                status_code=200
-            )
-        else:
-            logging.error(f"SharePoint access test failed: {result.get('error')}")
-            return func.HttpResponse(
-                body=json.dumps(result, indent=2),
-                mimetype="application/json",
-                status_code=500
-            )
-            
-    except Exception as e:
-        logging.error(f"Unexpected error in SharePoint access test: {str(e)}")
-        return func.HttpResponse(
-            body=json.dumps({
-                "status": "error",
-                "error": str(e)
-            }, indent=2),
-            mimetype="application/json",
-            status_code=500
-        )
-
-
-@app.function_name(name="UploadTextToSharePoint")
-@app.route(route="upload_text_to_sharepoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Upload text content as a txt file to SharePoint.
-    
-    This endpoint converts provided text content into a text file and uploads it
-    to a specified SharePoint folder.
-    
-    Request:
-        Method: POST
-        URL: /api/upload_text_to_sharepoint
-        Headers: Content-Type: application/json
-        
-        Body:
-        {
-            "text": "Hi, I'm moses testing the functionalities in the sharepointsite",
-            "folder_path": "/Documents/TestUploads",
-            "file_name": "test_file.txt"  // Optional, defaults to timestamp-based name
-        }
-        
-    Response:
-        Success (HTTP 200):
-        {
-            "status": "success",
-            "message": "File uploaded successfully",
-            "file_name": "<uploaded_file_name>",
-            "file_id": "<sharepoint_file_id>",
-            "size": <file_size_bytes>,
-            "webUrl": "<sharepoint_url>",
-            "created": "<creation_timestamp>",
-            "modified": "<modification_timestamp>"
-        }
-        
-        Error (HTTP 400):
-        {
-            "status": "error",
-            "message": "Missing required field: text"
-        }
-        
-        Error (HTTP 500):
-        {
-            "status": "error",
-            "error": "<error_message>"
-        }
-    """
-    try:
-        logging.info("Text upload to SharePoint initiated")
-        
-        # Parse request body
-        try:
-            req_body = req.get_json()
-        except ValueError:
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "message": "Invalid JSON in request body"
-                }, indent=2),
-                mimetype="application/json",
-                status_code=400
-            )
-        
-        # Extract parameters
-        text_content = req_body.get('text', '').strip()
-        folder_path = req_body.get('folder_path', 'root').strip()
-        file_name = req_body.get('file_name', '').strip()
-        
-        # Validate required parameters
-        if not text_content:
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "message": "Missing required field: text"
-                }, indent=2),
-                mimetype="application/json",
-                status_code=400
-            )
-        
-        if not folder_path or folder_path == '':
-            folder_path = 'root'
-        
-        # Generate file name if not provided
-        if not file_name:
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            file_name = f"upload_{timestamp}.txt"
-        
-        # Ensure file has .txt extension
-        if not file_name.endswith('.txt'):
-            file_name = file_name + '.txt'
-        
-        logging.info(f"Upload parameters: folder_path={folder_path}, file_name={file_name}, text_length={len(text_content)}")
-        
-        # Get access token
-        if SPN_CLIENT_ID and TENANT_ID:
-            token = get_access_token_via_workload_identity_federation()
-        else:
-            token = get_access_token_managed_identity()
-        
-        logging.info("Access token acquired successfully")
-        
-        # Get drive information
-        site_drive = get_site_drive_info(SITE_ID, token)
-        drive_id = site_drive.get('id')
-        logging.info(f"Drive ID retrieved: {drive_id}")
-        
-        # Convert text to bytes
-        file_content = text_content.encode('utf-8')
-        logging.info(f"Text converted to bytes: {len(file_content)} bytes")
-        
-        # Upload file to SharePoint
-        upload_result = upload_file(
-            drive_id=drive_id,
-            folder_path=folder_path,
-            file_name=file_name,
-            file_content=file_content,
-            token=token,
-            overwrite=True
-        )
-        
-        if upload_result.get("status") == "success":
-            logging.info(f"File uploaded successfully: {file_name}")
-            response_body = {
-                "status": "success",
-                "message": "File uploaded successfully",
-                "file_name": upload_result.get('file_name'),
-                "file_id": upload_result.get('file_id'),
-                "size": upload_result.get('size'),
-                "webUrl": upload_result.get('webUrl'),
-                "created": upload_result.get('created'),
-                "modified": upload_result.get('modified'),
-                "folder_path": folder_path
-            }
-            return func.HttpResponse(
-                body=json.dumps(response_body, indent=2),
-                mimetype="application/json",
-                status_code=200
-            )
-        else:
-            logging.error(f"File upload failed: {upload_result.get('error')}")
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": upload_result.get('error'),
-                    "file_name": file_name
-                }, indent=2),
-                mimetype="application/json",
-                status_code=500
-            )
-    
-    except Exception as e:
-        logging.error(f"Unexpected error in upload_text_to_sharepoint: {str(e)}", exc_info=True)
-        return func.HttpResponse(
-            body=json.dumps({
-                "status": "error",
-                "error": str(e)
-            }, indent=2),
-            mimetype="application/json",
-            status_code=500
-        )
-
-
-@app.function_name(name="ExploreSharePointFolder")
-@app.route(route="explore_folder", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Explore a SharePoint folder and list all files with details.
-    """
-    try:
-        logging.info("Folder exploration initiated")
-        
-        try:
-            req_body = req.get_json()
-            folder_path = req_body.get('folder_path', '')
-            custom_drive_id = req_body.get('drive_id')
-        except ValueError:
-            folder_path = req.params.get('folder_path', '')
-            custom_drive_id = req.params.get('drive_id')
-        
-        # Try Workload Identity Federation first if SPN is configured
-        if SPN_CLIENT_ID and TENANT_ID:
-            token = get_access_token_via_workload_identity_federation()
-        else:
-            token = get_access_token_managed_identity()
-        
-        if custom_drive_id:
-            drive_id = custom_drive_id
-        else:
-            site_drive = get_site_drive_info(SITE_ID, token)
-            drive_id = site_drive.get('id')
-        
-        if folder_path:
-            folder_info = get_folder_by_path(drive_id, folder_path, token)
-            if folder_info.get("status") != "success":
-                return func.HttpResponse(
-                    body=json.dumps(folder_info, indent=2),
-                    mimetype="application/json",
-                    status_code=404
-                )
-            folder_id = folder_info.get('id')
-            folder_name = folder_info.get('name')
-        else:
-            folder_id = "root"
-            folder_name = "root"
-        
-        result = explore_folder_with_details(drive_id, folder_id, token, folder_name)
-        
-        logging.info(f"Folder exploration completed: {result.get('file_count')} files found")
-        return func.HttpResponse(
-            body=json.dumps(result, indent=2),
-            mimetype="application/json",
-            status_code=200
-        )
-        
-    except Exception as e:
-        logging.error(f"Error in folder exploration: {str(e)}")
-        return func.HttpResponse(
-            body=json.dumps({
-                "status": "error",
-                "error": str(e)
-            }, indent=2),
-            mimetype="application/json",
-            status_code=500
-        )
-
-
-@app.function_name(name="ReadSharePointDocument")
-@app.route(route="read_document", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def read_document(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Read and extract text from a SharePoint document.
-    """
-    try:
-        logging.info("Document reading initiated")
-        
-        try:
-            req_body = req.get_json()
-            item_id = req_body.get('item_id')
-            custom_drive_id = req_body.get('drive_id')
-        except ValueError:
-            item_id = req.params.get('item_id')
-            custom_drive_id = req.params.get('drive_id')
-        
-        if not item_id:
-            return func.HttpResponse(
-                body=json.dumps({
-                    "status": "error",
-                    "error": "Missing required parameter: item_id"
-                }, indent=2),
-                mimetype="application/json",
-                status_code=400
-            )
-        
-        # Try Workload Identity Federation first if SPN is configured
-        if SPN_CLIENT_ID and TENANT_ID:
-            token = get_access_token_via_workload_identity_federation()
-        else:
-            token = get_access_token_managed_identity()
-        
-        if custom_drive_id:
-            drive_id = custom_drive_id
-        else:
-            site_drive = get_site_drive_info(SITE_ID, token)
-            drive_id = site_drive.get('id')
-        
-        result = extract_text_from_document(drive_id, item_id, token)
-        
-        status_code = 200 if result.get("status") == "success" else 500
-        logging.info(f"Document reading completed: {result.get('file_name')}")
-        return func.HttpResponse(
-            body=json.dumps(result, indent=2),
-            mimetype="application/json",
-            status_code=status_code
-        )
-        
-    except Exception as e:
-        logging.error(f"Error reading document: {str(e)}")
-        return func.HttpResponse(
-            body=json.dumps({
-                "status": "error",
-                "error": str(e)
-            }, indent=2),
-            mimetype="application/json",
-            status_code=500
-        )
-
     
 @app.function_name(name="FetchPrompts")
 @app.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
@@ -687,6 +375,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         #     "BDM": ["BDM"],
         #     "Developers": ["Developers Overall", "AI Developer", "Developer Decision Maker", "Enterprise Developer", "ISV/SDC Developer"],
         #     "Gaming": ["General Gamers", "Xbox Gamers"],
+        #     "Individual Buyers": ["Ambitious Iworker","Self-Employed Professional"],
         #     "ITDM": ["ITDM"],
         #     "iWorker":["iWorker"],
         #     "Microsoft 365 Consumer": ["Microsoft 365 Consumer"],
@@ -1686,7 +1375,6 @@ def generate_followup_endpoint(req: func.HttpRequest) -> func.HttpResponse:
             mimetype="application/json",
             status_code=500
         )
-
 @app.function_name(name="Blog")
 @app.route(route="blog", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def blog(req: func.HttpRequest) -> func.HttpResponse:
@@ -1724,7 +1412,7 @@ def blog(req: func.HttpRequest) -> func.HttpResponse:
         file_name = uploaded_file.filename
         file_content_bytes = uploaded_file.read()
         file_content = base64.b64encode(file_content_bytes).decode("utf-8")
-       
+        
         # Validate file content
         if len(file_content_bytes) == 0:
             return func.HttpResponse("Uploaded file is empty.", status_code=400)
@@ -2467,7 +2155,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             conn.close()
         logging.info("SQL connection and cursor closed for Image preview Files")
 
-## Health Check APIs
+# Health Check APIs
 
 @app.function_name(name="health_check_critical")
 @app.route(route="health/critical_functions", methods=["GET", "POST"], auth_level=func.AuthLevel.FUNCTION)
@@ -3060,6 +2748,7 @@ def run_parallel_tests(req: func.HttpRequest) -> func.HttpResponse:
         body=json.dumps(summary, indent=2),
         mimetype="application/json",
         status_code=200
+
     )
 
 
@@ -3131,4 +2820,714 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
             json.dumps({"error": str(e)}),
             status_code=500,
             mimetype="application/json"
+        )
+
+# ----------------------------------------------------------------------------------------------------
+        # Document Reading and Processing 
+# ----------------------------------------------------------------------------------------------------
+
+@app.function_name(name="TestSharePointAccess")
+@app.route(route="test_sharepoint", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Test SharePoint Graph API access using Azure Managed Identity.
+    
+    This endpoint verifies that the managed identity can:
+    1. Acquire an access token
+    2. Connect to Microsoft Graph API
+    3. Access SharePoint site information
+    4. Retrieve drive and folder contents
+    
+    Request:
+        Method: GET
+        URL: /api/test_sharepoint
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "site_root": {
+                "id": "<site_id>",
+                "name": "<site_name>",
+                "webUrl": "<url>"
+            },
+            "drive": {
+                "id": "<drive_id>",
+                "name": "<drive_name>",
+                "owner": "<owner_name>"
+            },
+            "root_items_count": <count>,
+            "root_items": [<item_details>]
+        }
+        
+        Error (HTTP 500):
+        {
+            "status": "error",
+            "error": "<error_message>"
+        }
+    """
+    try:
+        logging.info("SharePoint access test initiated")
+        result = test_sharepoint_access()
+        
+        if result.get("status") == "success":
+            logging.info("SharePoint access test completed successfully")
+            return func.HttpResponse(
+                body=json.dumps(result, indent=2),
+                mimetype="application/json",
+                status_code=200
+            )
+        else:
+            logging.error(f"SharePoint access test failed: {result.get('error')}")
+            return func.HttpResponse(
+                body=json.dumps(result, indent=2),
+                mimetype="application/json",
+                status_code=500
+            )
+            
+    except Exception as e:
+        logging.error(f"Unexpected error in SharePoint access test: {str(e)}")
+        return func.HttpResponse(
+            body=json.dumps({
+                "status": "error",
+                "error": str(e)
+            }, indent=2),
+            mimetype="application/json",
+            status_code=500
+        )
+
+@app.function_name(name="ExploreSharePointFolder")
+@app.route(route="explore_folder", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Explore a SharePoint folder and list all files with details.
+    """
+    try:
+        
+        try:
+            req_body = req.get_json()
+            folder_path = req_body.get('folder_path', '')
+            custom_drive_id = req_body.get('drive_id')
+        except ValueError:
+            folder_path = req.params.get('folder_path', '')
+            custom_drive_id = req.params.get('drive_id')
+        
+        # Try Workload Identity Federation first if SPN is configured
+        if SPN_CLIENT_ID and TENANT_ID:
+            token = get_access_token_via_workload_identity_federation()
+        else:
+            token = get_access_token_managed_identity()
+        
+        if custom_drive_id:
+            drive_id = custom_drive_id
+        else:
+            site_drive = get_site_drive_info(SITE_ID, token)
+            drive_id = site_drive.get('id')
+        
+        if folder_path:
+            folder_info = get_folder_by_path(drive_id, folder_path, token)
+            if folder_info.get("status") != "success":
+                return func.HttpResponse(
+                    body=json.dumps(folder_info, indent=2),
+                    mimetype="application/json",
+                    status_code=404
+                )
+            folder_id = folder_info.get('id')
+            folder_name = folder_info.get('name')
+        else:
+            folder_id = "root"
+            folder_name = "root"
+        
+        result = explore_folder_with_details(drive_id, folder_id, token, folder_name)
+        
+        logging.info(f"Folder exploration completed: {result.get('file_count')} files found")
+        return func.HttpResponse(
+            body=json.dumps(result, indent=2),
+            mimetype="application/json",
+            status_code=200
+        )
+        
+    except Exception as e:
+        logging.error(f"Error in folder exploration: {str(e)}")
+        return func.HttpResponse(
+            body=json.dumps({
+                "status": "error",
+                "error": str(e)
+            }, indent=2),
+            mimetype="application/json",
+            status_code=500
+        )
+
+@app.function_name(name="UploadTextToSharePoint")
+@app.route(route="upload_text_to_sharepoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Upload file to SharePoint and record metadata in SQL table.
+    
+    This endpoint accepts a file upload via multipart form data and uploads it to SharePoint,
+    then records all metadata in the SQL database.
+    
+    Request:
+        Method: POST
+        URL: /api/upload_text_to_sharepoint
+        Content-Type: multipart/form-data
+        
+        Form Fields:
+        - file: The file to upload (required)
+        - doc_id: Document Identifier (required)
+        - user_email: User's email address (required)
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "success": true,
+            "data": {
+                "doc_id": "doc_01JXZQ2E7YQ2Q1W0A8K3T9M4Y6",
+                "fileName": "ama-input.pdf",
+                "contentType": "application/pdf",
+                "sizeBytes": 182734,
+                "CreatedTime": "2026-02-26T10:15:21Z"
+            }
+        }
+        
+        Error (HTTP 400):
+        {
+            "success": false,
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "File is required"
+            }
+        }
+        
+        Error (HTTP 415):
+        {
+            "success": false,
+            "error": {
+                "code": "UNSUPPORTED_FILE_TYPE",
+                "message": "Supported file types are PDF, DOCX, CSV, XLSX, XLS"
+            }
+        }
+        
+        Error (HTTP 413):
+        {
+            "success": false,
+            "error": {
+                "code": "FILE_TOO_LARGE",
+                "message": "File exceeds max allowed size of 10 MB"
+            }
+        }
+    """
+    try:
+        # Parse multipart form data
+        form_data = req.form
+        files = req.files
+        
+        # Validate file upload
+        if 'file' not in files:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="File is required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        uploaded_file = files['file']
+        if not uploaded_file.filename:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="No file selected"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        doc_id = str(uuid.uuid4())
+        user_email = form_data.get("user_email")
+        
+        if not user_email:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="user_email required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        file_name = uploaded_file.filename
+        file_content = uploaded_file.read()
+        file_ext = os.path.splitext(file_name)[1].lstrip('.')
+        
+        # Create initial upload record
+        insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
+        
+        # Validate file type
+        is_valid, error_msg = validate_file_has_content(file_content, file_name)
+        if not is_valid:
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=415)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="UNSUPPORTED_FILE_TYPE", message="Supported: Images, Text and CSV"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=415)
+        
+        # Validate file size (50MB limit)
+        if len(file_content) > 52428800:
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message="File too large", status_code=413)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="FILE_TOO_LARGE", message="Max 50 MB"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=413)
+        
+        # Validate page count and content using Azure Document Intelligence
+        validation_result = validate_page_count(file_content, file_name, max_pages=10)
+        if validation_result.get("status") != "valid":
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=validation_result.get('error', 'Invalid'), status_code=400)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message=validation_result.get('error', 'Invalid')))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        # Get token and upload to SharePoint
+        token = get_access_token_via_workload_identity_federation() if SPN_CLIENT_ID and TENANT_ID else get_access_token_managed_identity()
+        site_drive = get_site_drive_info(SITE_ID, token)
+        drive_id = site_drive.get('id')
+        
+        upload_result = upload_file(drive_id=drive_id, folder_path=SHAREPOINT_MAIN_FOLDER, file_name=file_name, 
+                                   file_content=file_content, token=token, user_email=user_email, overwrite=True)
+        
+        if upload_result.get("status") != "success":
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=upload_result.get('error'), status_code=500)
+            err = ErrorResponse(success=False, error=ErrorDetail(code="UPLOAD_FAILED", message=upload_result.get('error', 'Unknown error')))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+        
+        # Update database with success
+        try:
+            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='success',
+                               sharepoint_item_id=upload_result.get('file_id'), sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
+                               sharepoint_drive_id=drive_id, sharepoint_web_url=upload_result.get('webUrl'),
+                               file_size_bytes=upload_result.get('size'), status_code=200)
+        except Exception as e:
+            logging.error(f"DB update error: {e}")
+            err = ErrorResponse(success=False, error=ErrorDetail(code="UPLOAD_FAILED", message="DB update failed"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+        
+        success = UploadSuccessResponse(success=True, data=UploadSuccessData(
+            doc_id=doc_id, fileName=file_name, contentType=_get_content_type(file_name),
+            sizeBytes=upload_result.get('size'), CreatedTime=upload_result.get('created')))
+        return func.HttpResponse(json.dumps(success.model_dump(mode='json'), indent=2), mimetype="application/json", status_code=200)
+    
+    except Exception as e:
+        logging.error(f"Upload error: {e}", exc_info=True)
+        err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e)))
+        return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+
+
+
+@app.function_name(name="ReadSharePointDocument")
+@app.route(route="read_document", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def read_document(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Read and extract structured content from SharePoint documents using MarkItDown with Azure Document Intelligence.
+    
+    Uses Azure Document Intelligence for intelligent document analysis with support for:
+    - Any document format (PDF, DOCX, XLSX, CSV, TXT, Images, etc.)
+    - Section-wise structured extraction with headlines and content hierarchy
+    - Markdown conversion with HTML formatting for tables and lists
+    - Fallback to basic extraction if Document Intelligence is unavailable
+    
+    Request:
+        Method: POST
+        URL: /api/read_document
+        Content-Type: application/json
+        
+        Body:
+        {
+            "item_id": "<sharepoint_item_id>",  # Required - SharePoint file item ID
+            "drive_id": "<custom_drive_id>"     # Optional - Custom drive ID (uses default if omitted)
+        }
+        
+    Response:
+        Success (HTTP 200):
+        {
+            "status": "success",
+            "file_name": "<filename>",
+            "file_size": <bytes>,
+            "Response": {
+                "sections": [
+                    {
+                        "headline": "<h1>Section Title</h1>",
+                        "content": [
+                            "<p>Paragraph text</p>",
+                            "<table>...</table>",
+                            "<ul><li>List item</li></ul>",
+                            "<ol><li>Ordered item</li></ol>"
+                        ],
+                        "subsections": [
+                            {
+                                "headline": "<h2>Subsection Title</h2>",
+                                "content": [...],
+                                "subsections": [...]
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+        
+        Error (HTTP 400):
+        {
+            "success": false,
+            "error": {
+                "code": "VALIDATION_ERROR",
+                "message": "Missing required parameter: item_id"
+            }
+        }
+        
+        Error (HTTP 500):
+        {
+            "success": false,
+            "error": {
+                "code": "EXTRACTION_FAILED|DOCUMENT_NOT_FOUND|INTERNAL_SERVER_ERROR",
+                "message": "<error_description>"
+            }
+        }
+        
+    """
+    try:
+        
+        try:
+            req_body = req.get_json()
+            item_id = req_body.get('item_id')
+            custom_drive_id = req_body.get('drive_id')
+        except:
+            item_id = req.params.get('item_id')
+            custom_drive_id = req.params.get('drive_id')
+        
+        # Validate required parameters
+        if not item_id:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="item_id required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        # Get token and document from SharePoint
+        token = get_access_token_via_workload_identity_federation() if SPN_CLIENT_ID and TENANT_ID else get_access_token_managed_identity()
+        drive_id = custom_drive_id or get_site_drive_info(SITE_ID, token).get('id')
+        
+        extraction_result = extract_text_from_document(drive_id, item_id, token)
+        
+        # Handle extraction errors
+        if extraction_result.get("success") != "true":
+            error_msg = extraction_result.get('error', 'Failed to extract')
+            code = "DOCUMENT_NOT_FOUND" if "not found" in error_msg.lower() else "EXTRACTION_FAILED"
+            status = 404 if code == "DOCUMENT_NOT_FOUND" else 422
+            err = ErrorResponse(success=False, error=ErrorDetail(code=code, message=error_msg))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=status)
+        
+        # Return the response directly from extract_text_from_document
+        return func.HttpResponse(json.dumps(extraction_result, indent=2), mimetype="application/json", status_code=200)
+    
+    except Exception as e:
+        logging.error(f"Read doc error: {e}", exc_info=True)
+        err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e)))
+        return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+
+@app.function_name(name="DeleteDocument")
+@app.route(route="delete", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def delete_document_from_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Delete document
+    
+    Request (JSON):
+        {
+            "parameters": {
+                "user_email": "john@company.com",
+                "file_name": "document.pdf"
+            }
+        }
+    """
+    try:
+        req_json = req.get_json()
+        params = req_json.get("parameters", {})
+        user_email = params.get("user_email")
+        file_name = params.get("file_name")
+        
+        if not user_email or not file_name:
+            return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
+        
+        # QUERY: SELECT FROM DocumentUpload (get one record)
+        upload_record = get_upload_record(file_name, user_email)
+        
+        if not upload_record:
+            return func.HttpResponse(json.dumps({"error": "Document not found"}), status_code=404, mimetype="application/json")
+        
+        if upload_record.get('UserEmail') != user_email:
+            return func.HttpResponse(json.dumps({"error": "Unauthorized"}), status_code=403, mimetype="application/json")
+        
+        token = get_access_token_via_workload_identity_federation()
+        drive_info = get_site_drive_info(SITE_ID, token)
+        drive_id = drive_info.get('id')
+        
+        # Delete from SharePoint
+        delete_document_from_sharepoint(
+            sharepoint_item_id=upload_record.get('SharepointItemId'),
+            drive_id=drive_id,
+            token=token
+        )
+        
+        # UPDATE: Mark as deleted in DocumentUpload table + INSERT into DocumentDelete table
+        mark_upload_deleted(
+            file_name=file_name,
+            user_email=user_email
+        )
+        
+        return func.HttpResponse(
+            json.dumps({"status": "success", "message": "Document deleted"}),
+            status_code=200,
+            mimetype="application/json"
+        )
+    except Exception as e:
+        logging.error(f"Error in delete_document_from_sharepoint: {str(e)}", exc_info=True)
+        return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
+
+
+@app.function_name(name="ListUserDocuments")
+@app.route(route="my_blogs", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def my_blogs(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Get list of documents uploaded by user
+    
+    Request (JSON):
+        {
+            "parameters": {
+                "user_email": "john@company.com"
+            }
+        }
+    """
+    try:
+        req_json = req.get_json()
+        user_email = req_json.get("parameters", {}).get("user_email")
+        
+        if not user_email:
+            return func.HttpResponse(json.dumps({"error": "Missing user_email"}), status_code=400, mimetype="application/json")
+        
+        # QUERY: SELECT FROM DocumentUpload table
+        uploads = get_user_uploads(user_email=user_email)
+        
+        files = []
+        for upload in uploads:
+            files.append({
+                "doc_id": upload.get('DocId'),
+                "file_name": upload.get('FileName'),
+                "file_type": upload.get('FileType'),
+                "status": upload.get('Status'),
+                "created_time": upload.get('CreatedTime').isoformat() if isinstance(upload.get('CreatedTime'), (datetime,)) else str(upload.get('CreatedTime')),
+                "updated_time": upload.get('UpdatedTime').isoformat() if isinstance(upload.get('UpdatedTime'), (datetime,)) else str(upload.get('UpdatedTime')),
+                "file_size": upload.get('FileSizeBytes'),
+                "url": upload.get('SharepointWebUrl')
+            })
+        
+        return func.HttpResponse(
+            json.dumps({"status": "success", "total": len(files), "files": files}),
+            status_code=200,
+            mimetype="application/json"
+        )
+    
+    except Exception as e:
+        logging.error(f"Error in my_blogs: {str(e)}", exc_info=True)
+        return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
+
+
+@app.function_name(name="PreviewDocument")
+@app.route(route="preview", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def preview(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Preview document content
+    
+    Request (JSON):
+        {
+            "parameters": {
+                "user_email": "john@company.com",
+                "file_name": "document.pdf"
+            }
+        }
+    """
+    try:
+        req_json = req.get_json()
+        params = req_json.get("parameters", {})
+        user_email = params.get("user_email")
+        file_name = params.get("file_name")
+        
+        if not user_email or not file_name:
+            return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
+        
+        # QUERY: SELECT FROM DocumentUpload (get one record)
+        upload_record = get_upload_record(file_name, user_email)
+        
+        if not upload_record:
+            return func.HttpResponse(json.dumps({"error": "Document not found"}), status_code=404, mimetype="application/json")
+        
+        if upload_record.get('UserEmail') != user_email:
+            return func.HttpResponse(json.dumps({"error": "Unauthorized"}), status_code=403, mimetype="application/json")
+        
+        token = get_access_token_via_workload_identity_federation()
+        drive_info = get_site_drive_info(SITE_ID, token)
+        drive_id = drive_info.get('id')
+        
+        result = extract_text_from_document(
+            drive_id=drive_id,
+            item_id=upload_record.get('SharepointItemId'),
+            file_name=upload_record.get('FileName'),
+            token=token
+        )
+        
+        if result.get('status') == 'success':
+            return func.HttpResponse(
+                json.dumps({
+                    "status": "success",
+                    "content": result.get('content'),
+                    "truncated": result.get('content_truncated'),
+                    "file_name": upload_record.get('FileName')
+                }),
+                status_code=200,
+                mimetype="application/json"
+            )
+        else:
+            return func.HttpResponse(json.dumps({"status": "failed", "error": result.get('error')}), status_code=500, mimetype="application/json")
+    
+    except Exception as e:
+        logging.error(f"Error in preview: {str(e)}", exc_info=True)
+        return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
+    
+
+def sample_ml(endpoint_url, headers, payload):
+    try:
+        response = requests.post(endpoint_url, headers=headers, json=payload, timeout=60)
+
+        if response.status_code == 200:
+            return {
+                "status": "success",
+                "message": response.text
+            }
+        else:
+            return {
+                "status": "error",
+                "message": response.text
+            }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
+@app.function_name(name="CallSampleEndpoint")
+@app.route(route="call-sample-endpoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
+
+    try:
+        payload = req.get_json()
+        parallel_calls = payload.get("parallel_calls", 10)
+        endpoint_url = payload.get("endpoint_url", os.getenv("SAMPLE_ENDPOINT_URL"))
+        deployment_name=payload.get("deployment_name", os.getenv("SAMPLE_DEPLOYMENT_NAME"))
+
+        if not endpoint_url or not deployment_name:
+            return func.HttpResponse(
+                json.dumps({
+                    "status": "error",
+                    "message": "Endpoint configuration missing"
+                }),
+                mimetype="application/json",
+                status_code=500
+            )
+
+        credential = DefaultAzureCredential()
+        token = credential.get_token("https://ml.azure.com/.default").token
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "azureml-model-deployment": deployment_name
+        }
+
+        results = {}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
+            futures = [
+                executor.submit(sample_ml, endpoint_url, headers, payload)
+                for _ in range(parallel_calls)
+            ]
+
+            for i, future in enumerate(futures, start=1):
+                results[f"request_{i}"] = future.result()
+
+        return func.HttpResponse(
+            json.dumps(results),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as e:
+        logging.exception("Error calling ML endpoint")
+
+        return func.HttpResponse(
+            json.dumps({
+                "status": "error",
+                "message": str(e)
+            }),
+            mimetype="application/json",
+            status_code=500
+        )
+
+
+def call_ml_endpoint(endpoint_url, headers, payload):
+    try:
+        response = requests.post(
+            endpoint_url,
+            headers=headers,
+            json=payload,
+            timeout=120
+        )
+
+        if response.status_code == 200:
+            return {
+                "status": "success",
+                "message": "OpenAI call successful"
+            }
+        else:
+            return {
+                "status": "error",
+                "message": response.text
+            }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
+
+@app.function_name(name="ml_openai_testing")
+@app.route(route="ml_openai_testing", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
+
+    try:
+        payload = req.get_json()
+
+        endpoint_url = payload.get("endpoint_url", os.getenv("OPENAI_TEST__ENDPOINT_URL"))
+        deployment_name = payload.get("deployment_name", os.getenv("OPENAI_TEST_DEPLOYMENT_NAME"))
+        parallel_calls = payload.get("parallel_calls", 1)
+
+        credential = DefaultAzureCredential()
+        token = credential.get_token("https://ml.azure.com/.default").token
+
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "azureml-model-deployment": deployment_name
+        }
+
+        results = {}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
+            futures = {
+                executor.submit(call_ml_endpoint, endpoint_url, headers, payload): i
+                for i in range(parallel_calls)
+            }
+
+            for future in concurrent.futures.as_completed(futures):
+                index = futures[future]
+                results[f"request_{index+1}"] = future.result()
+
+        return func.HttpResponse(
+            json.dumps(results),
+            mimetype="application/json",
+            status_code=200
+        )
+
+    except Exception as e:
+        return func.HttpResponse(
+            json.dumps({
+                "status": "error",
+                "message": str(e)
+            }),
+            mimetype="application/json",
+            status_code=500
         )

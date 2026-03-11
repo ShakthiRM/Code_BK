@@ -24,6 +24,7 @@ class EmptyResponseError(Exception):
         self.status_code = status_code or ERROR_STATUS_CODE
         super().__init__(f"error_status_code {self.status_code}: {message}")
 
+
 def validate_llm_response(response_text, context: str = "LLM") -> str:
     """
     Validate that a single LLM response is not None or empty.
@@ -57,9 +58,10 @@ def validate_llm_response(response_text, context: str = "LLM") -> str:
     
     return text
 
+
 def has_valid_response(formatted_responses: List[Dict[str, Any]]) -> bool:
     """
-    Check if any response in the list contains a valid LLM response.
+    Check if any response in a list of formatted response dicts contains valid LLM output.
     
     Args:
         formatted_responses: List of response dictionaries containing 'reply_unformatted' key.

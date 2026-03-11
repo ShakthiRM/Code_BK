@@ -3,6 +3,7 @@ from utils.utils_connections import get_sql_connection
 import logging
 import os
 from datetime import datetime, timezone
+from typing import List, Dict, Optional
 from utils.utils_openai import get_task_config
 import json
 from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
@@ -273,7 +274,31 @@ def get_table_entities(query, params=None):
     return results
 
 
-def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
+def get_previous_rag_type(chat_session_id, user_email):
+    """
+    Retrieve the most recent non-empty RAG_TYPE for a chat session.
+    Used by unified message generation to inherit RAG_TYPE from the prior multi-audience turn.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"SELECT TOP 1 RAG_TYPE FROM {GAI_Responses} "
+            f"WHERE ChatSessionID = ? AND user_email = ? AND RAG_TYPE IS NOT NULL AND RAG_TYPE != '' "
+            f"ORDER BY start_time DESC",
+            (chat_session_id, user_email)
+        )
+        row = cursor.fetchone()
+        return row[0] if row else ""
+    except Exception as e:
+        logging.warning(f"Could not fetch previous RAG_TYPE: {e}")
+        return ""
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def update_response_failed(response_unformatted, retriever_type, rag_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
     """
     Update a response record to FAILED status in the database.
 
@@ -299,6 +324,7 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
             status = 'FAILED',
             end_time = ?,
             retriever_final = ?,
+            RAG_TYPE = ?,
             no_of_iterations = ?,
             llm_url = ?,
             llm_logs = ?
@@ -310,6 +336,7 @@ def update_response_failed(response_unformatted, retriever_type, aoai_endpoint, 
         response_unformatted,
         datetime.now(timezone.utc),
         retriever_type,
+        rag_type,
         no_of_iterations,
         aoai_endpoint,
         llm_error,
@@ -398,14 +425,48 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
     cursor = conn.cursor()
 
     status_options = ['FAILED', 'DONE']
-    status = "" if status_flag is None else status_options[status_flag]
+    status = "FAILED" if status_flag is None else status_options[status_flag]
 
+    # Log the replacement of llm_logs with fresh response data to verify no old data is preserved
+    llm_logs_data = results.get('llm_logs', "")
+    logging.info(f"Replacing llm_logs for RowKey {row_key} with fresh response data. Status={status}")
+    
+    # CRITICAL: Validate that llm_logs being written contains ONLY current individual_metrics, no old data
+    if llm_logs_data:
+        try:
+            logs_json = json.loads(llm_logs_data) if isinstance(llm_logs_data, str) else llm_logs_data
+            if isinstance(logs_json, dict):
+                individual_metrics = logs_json.get("individual_metrics", [])
+                if individual_metrics:
+                    # Check if any metrics have old timestamps
+                    stale_count = 0
+                    for iteration_metrics in individual_metrics:
+                        if isinstance(iteration_metrics, list):
+                            for metric in iteration_metrics:
+                                if isinstance(metric, dict) and 'timestamp' in metric:
+                                    try:
+                                        metric_time = datetime.fromisoformat(metric['timestamp'].replace('+00:00', ''))
+                                        age_seconds = (datetime.utcnow() - metric_time).total_seconds()
+                                        if age_seconds > 7200:  # Older than 2 hours
+                                            stale_count += 1
+                                            logging.error(f"STALE METRIC DETECTED in update_ama_response! Timestamp: {metric['timestamp']}, Age: {age_seconds}s - This indicates old data is being stored!")
+                                    except:
+                                        pass
+                    
+                    if stale_count > 0:
+                        logging.error(f"CRITICAL ISSUE: Attempting to store {stale_count} stale metrics with old timestamps. This will cause old logs to appear in database!")
+                    else:
+                        logging.info(f"Verified: individual_metrics contains ONLY fresh timestamps - safe to update database")
+        except Exception as e:
+            logging.warning(f"Could not validate individual_metrics timestamps: {e}")
+    
     update_query = f"""
         UPDATE {GAI_Responses}
         SET
             reply_unformatted = ?,
             reply_formatted = ?,
             retriever_final = ?,
+            RAG_TYPE = ?,
             MessageTestingFile = ?,
             no_of_iterations = ?,
             llm_url = ?,
@@ -422,10 +483,14 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
 
     followup_questions = results.get('followup_questions',[ {"title": "", "Question": ""} for i in range(3)])
 
+    rag_type_to_save = results.get('rag_type',"")
+    logging.info(f"Database Update: Saving rag_type='{rag_type_to_save}' for RowKey={row_key}")
+
     cursor.execute(update_query, (
         results.get('reply_unformatted',""),
         results.get('reply_formatted',""),
         results.get('retriever_type',""),
+        rag_type_to_save,
         results.get('mt_filename',""),
         results.get('no_of_iterations',""),
         results.get('aoai_endpoint',""),
@@ -477,19 +542,30 @@ def update_followup_error(row_key, error_message, followup_llm_logs=None):
         conn.close()
         raise ValueError(f"RowKey '{row_key}' not found in database")
 
-    # Parse existing logs and merge error into followup_generation section
+    # Parse existing logs - ONLY preserve followup_generation, discard main_response
+    # This prevents old response data from being retained when updating followup errors
     try:
-        existing_logs = json.loads(row[0]) if row[0] else {"main_response": {}}
+        parsed = json.loads(row[0]) if row[0] else {}
+        # Only preserve followup_generation if it exists, discard main_response to avoid appending old logs
+        existing_logs = {"followup_generation": parsed.get("followup_generation", {})}
     except json.JSONDecodeError:
-        logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating new structure.")
-        existing_logs = {"main_response": {}}
+        logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating fresh structure.")
+        existing_logs = {"followup_generation": {}}
 
-    # Add error to followup_generation section
-    existing_logs["followup_generation"] = followup_llm_logs or {
+    # Add error to followup_generation section with FRESH data (avoid appending old logs)
+    # This ensures followup error logs don't contain residual data from previous followup attempts
+    error_log_entry = followup_llm_logs or {
         "status": "error",
         "error_message": str(error_message),
         "timestamp": datetime.utcnow().isoformat()
     }
+    
+    # Ensure existing_logs has the proper structure
+    if not isinstance(existing_logs, dict):
+        existing_logs = {"followup_generation": {}}
+    
+    # REPLACE followup_generation with fresh error data (not appending old data)
+    existing_logs["followup_generation"] = error_log_entry
 
     # Update database with error logs
     update_query = f"""
@@ -539,7 +615,8 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
         conn.close()
         raise ValueError(f"RowKey '{row_key}' not found in database. Cannot update follow-up questions for non-existent response.")
 
-    # If followup_llm_logs is provided, read existing logs and merge
+    # If followup_llm_logs is provided, read existing logs and update ONLY followup section
+    # IMPORTANT: We DO NOT preserve old main_response data to prevent appending old logs
     updated_llm_logs = None
     if followup_llm_logs is not None:
         try:
@@ -549,16 +626,18 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
             row = cursor.fetchone()
 
             if row and row[0]:
-                # Parse existing logs
+                # Parse existing logs - ONLY preserve followup_generation, discard old main_response
                 try:
-                    existing_logs = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+                    parsed = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+                    # Only preserve followup_generation if it exists, discard main_response to avoid appending old logs
+                    existing_logs = {"followup_generation": parsed.get("followup_generation", {})}
                 except json.JSONDecodeError:
-                    logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating new structure.")
-                    existing_logs = {"main_response": {}, "followup_generation": {}}
+                    logging.warning(f"Existing llm_logs for RowKey {row_key} is not valid JSON. Creating fresh structure.")
+                    existing_logs = {"followup_generation": {}}
             else:
                 # No existing logs, create new structure
                 logging.info(f"No existing llm_logs for RowKey {row_key}. Creating new structure.")
-                existing_logs = {"main_response": {}, "followup_generation": {}}
+                existing_logs = {"followup_generation": {}}
 
             # Parse followup_llm_logs if it's a string
             if isinstance(followup_llm_logs, str):
@@ -570,12 +649,17 @@ def update_followup_questions(row_key, chat_session_id, user_email, followup_que
             else:
                 followup_logs_parsed = followup_llm_logs
 
-            # Update the followup_generation section
+            # Update the followup_generation section with FRESH data (avoid appending old logs)
+            # This ensures followup logs don't contain residual data from previous followup attempts
+            if not isinstance(existing_logs, dict):
+                existing_logs = {"followup_generation": {}}
+            
+            # REPLACE followup_generation with fresh data - do NOT merge with previous followup attempts
             existing_logs["followup_generation"] = followup_logs_parsed
 
             # Convert back to JSON string
             updated_llm_logs = json.dumps(existing_logs)
-            logging.info(f"Updated llm_logs with followup generation logs for RowKey: {row_key}")
+            logging.info(f"Updated llm_logs with followup generation logs for RowKey: {row_key}. Old main_response data cleared to prevent log appending.")
 
         except Exception as e:
             logging.error(f"Error updating llm_logs for RowKey {row_key}: {e}")
@@ -1278,3 +1362,378 @@ def get_task_critical_instructions(task_type):
     finally:
         cursor.close()
         conn.close()
+
+
+# ============================================================================
+# Sharepoint UPLOAD MANAGEMENT FUNCTIONS
+# ============================================================================
+
+DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
+DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
+
+
+def get_curr_time():
+    """Get current UTC datetime"""
+    return datetime.now(timezone.utc)
+
+
+
+def insert_upload_record(
+    doc_id: str,
+    user_email: str,
+    file_name: str,
+    file_type: str,
+    status_code: Optional[int] = None,
+    extraction_method: Optional[str] = None
+) -> bool:
+    """
+    Insert new upload record in DocumentUpload table with Status='pending'
+    
+    Args:
+        doc_id: Document ID (from form input)
+        user_email: User email address
+        file_name: Original file name
+        file_type: File type/extension
+        status_code: HTTP status code (optional, defaults to None)
+        extraction_method: Extraction method used (optional, defaults to None)
+        
+    Returns:
+        bool: True if insertion successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        if status_code or extraction_method:
+            query = f"""
+            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status, StatusCode, ExtractionMethod, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            cursor.execute(query, (
+                doc_id, file_name, file_type, user_email,
+                'pending', status_code, extraction_method, curr_time
+            ))
+        else:
+            query = f"""
+            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status,CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """
+            cursor.execute(query, (
+                doc_id, file_name, file_type, user_email,
+                'pending', curr_time
+            ))
+        
+        rows_inserted = cursor.rowcount
+        conn.commit()
+        
+        logging.info(f"[SUCCESS] Inserted upload record: file_name={file_name}, user_email={user_email}, rows_inserted={rows_inserted}")
+        
+        cursor.close()
+        conn.close()
+        
+        return True
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to insert upload record: {str(e)}", exc_info=True)
+        raise
+
+
+def update_upload_status(
+    doc_id: str,
+    file_name: str,
+    user_email: str,
+    status: str,
+    sharepoint_item_id: Optional[str] = None,
+    sharepoint_folder_path: Optional[str] = None,
+    sharepoint_drive_id: Optional[str] = None,
+    sharepoint_web_url: Optional[str] = None,
+    file_size_bytes: Optional[int] = None,
+    error_message: Optional[str] = None,
+    status_code: Optional[int] = None,
+    extraction_method: Optional[str] = None
+) -> bool:
+    """
+    Update upload status in DocumentUpload table
+    
+    Args:
+        doc_id: Document ID from input form (maps to DocId column in database)
+        file_name: File name
+        user_email: User email address
+        status: New status (pending, uploading, success, failed)
+        sharepoint_item_id: SharePoint file ID
+        sharepoint_folder_path: SharePoint folder path
+        sharepoint_drive_id: SharePoint drive ID
+        sharepoint_web_url: SharePoint web URL
+        file_size_bytes: File size in bytes
+        error_message: Error details if status='failed'
+        status_code: HTTP status code (200, 400, 413, 422, 500, etc.)
+        extraction_method: Extraction method used (azure-document-intelligence, pypdf, python-docx, etc.)
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        # Build dynamic update query
+        updates = ["Status = ?", "UpdatedTime = ?"]
+        params = [status, curr_time]
+        
+        if sharepoint_item_id:
+            updates.append("SharepointItemId = ?")
+            params.append(sharepoint_item_id)
+            
+        if sharepoint_folder_path:
+            updates.append("SharepointFolderPath = ?")
+            params.append(sharepoint_folder_path)
+            
+        if sharepoint_drive_id:
+            updates.append("SharepointDriveId = ?")
+            params.append(sharepoint_drive_id)
+            
+        if sharepoint_web_url:
+            updates.append("SharepointWebUrl = ?")
+            params.append(sharepoint_web_url)
+            
+        if file_size_bytes:
+            updates.append("FileSizeBytes = ?")
+            params.append(file_size_bytes)
+            
+        if error_message:
+            updates.append("ErrorMessage = ?")
+            params.append(error_message)
+        
+        if status_code:
+            updates.append("StatusCode = ?")
+            params.append(status_code)
+        
+        if extraction_method:
+            updates.append("ExtractionMethod = ?")
+            params.append(extraction_method)
+        
+        # Add where clause - map doc_id parameter to DocId column
+        params.append(doc_id)
+        params.append(user_email)
+        
+        update_clause = ", ".join(updates)
+        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
+        
+        cursor.execute(query, params)
+        rows_affected = cursor.rowcount
+        
+        if rows_affected == 0:
+            logging.warning(f"[WARNING] No rows updated for doc_id={doc_id}, user_email={user_email}. Record may not exist.")
+        
+        conn.commit()
+        
+        logging.info(f"[SUCCESS] Updated upload status: doc_id={doc_id}, status={status}, rows_affected={rows_affected}")
+        
+        cursor.close()
+        conn.close()
+        
+        return True
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to update upload status: {str(e)}", exc_info=True)
+        raise
+
+
+def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str = None) -> Optional[Dict]:
+    """
+    Get upload record by doc_id and user_email, or by file_name and user_email
+    
+    Args:
+        doc_id: Document ID (primary key for lookup)
+        file_name: File name (alternative lookup key if doc_id not provided)
+        user_email: User email address
+        
+    Returns:
+        Dict: Upload record or None if not found
+    """
+    try:
+        # Must have user_email
+        if not user_email:
+            logging.error("Missing required parameter: user_email")
+            return None
+        
+        # Use doc_id if provided, otherwise use file_name
+        if not doc_id and not file_name:
+            logging.error("Missing lookup key: either doc_id or file_name required")
+            return None
+        
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        # Build query based on what lookup key is provided
+        if doc_id:
+            query = f"""
+            SELECT 
+                DocId, FileName, FileType, UserEmail,
+                SharepointFolderPath, SharepointItemId, SharepointDriveId,
+                SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
+            FROM staging.{DOC_UPLOAD_TABLE}
+            WHERE DocId = ? AND UserEmail = ?
+            """
+            cursor.execute(query, (doc_id, user_email))
+        else:
+            # Look up by file_name if doc_id not provided
+            query = f"""
+            SELECT 
+                DocId, FileName, FileType, UserEmail,
+                SharepointFolderPath, SharepointItemId, SharepointDriveId,
+                SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
+            FROM staging.{DOC_UPLOAD_TABLE}
+            WHERE FileName = ? AND UserEmail = ?
+            """
+            cursor.execute(query, (file_name, user_email))
+        
+        row = cursor.fetchone()
+        
+        if not row:
+            return None
+        
+        # Map to dictionary
+        columns = [desc[0] for desc in cursor.description]
+        record = dict(zip(columns, row))
+        
+        cursor.close()
+        conn.close()
+        
+        return record
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to get upload record: {str(e)}", exc_info=True)
+        return None
+
+
+def get_user_uploads(
+    user_email: str,
+    limit: int = 100
+) -> List[Dict]:
+    """
+    Get all uploads for a specific user
+    
+    Args:
+        user_email: User email address
+        limit: Maximum records to return (default: 100)
+        
+    Returns:
+        List[Dict]: List of upload records sorted by UpdatedTime DESC
+    """
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        # Ensure limit is a positive integer
+        limit = max(1, min(int(limit), 10000))
+        
+        query = f"""
+        SELECT TOP {limit}
+            DocId, FileName, FileType, UserEmail,
+            SharepointFolderPath, SharepointItemId, SharepointDriveId,
+            SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
+            CreatedTime
+        FROM staging.{DOC_UPLOAD_TABLE}
+        WHERE UserEmail = ? AND Status != 'deleted'
+        ORDER BY UpdatedTime DESC
+        """
+        
+        cursor.execute(query, (user_email,))
+        rows = cursor.fetchall()
+        
+        # Map to list of dictionaries
+        columns = [desc[0] for desc in cursor.description]
+        records = [dict(zip(columns, row)) for row in rows]
+        
+        cursor.close()
+        conn.close()
+        
+        logging.info(f"Retrieved {len(records)} uploads for {user_email}")
+        return records
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to get user uploads: {str(e)}", exc_info=True)
+        return []
+
+
+def mark_upload_deleted(
+    doc_id: str = None,
+    file_name: str = None,
+    user_email: str = None
+) -> bool:
+    """
+    Mark upload as deleted and create audit trail record
+    
+    Args:
+        doc_id: Document ID (primary key) - OR file_name if doc_id not provided
+        file_name: File name - OR user_email if using positional args
+        user_email: User email address
+        
+    Returns:
+        bool: True if successful
+    """
+    try:
+        # Must have user_email
+        if not user_email:
+            raise ValueError("Missing required parameter: user_email")
+        
+        # Need either doc_id or file_name for lookup
+        if not doc_id and not file_name:
+            raise ValueError("Missing lookup key: either doc_id or file_name required")
+        
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        
+        curr_time = get_curr_time()
+        
+        # Get original upload record
+        upload_record = get_upload_record(doc_id=doc_id, file_name=file_name, user_email=user_email)
+        if not upload_record:
+            raise ValueError(f"Upload record not found")
+        
+        # Get the actual doc_id from the record
+        actual_doc_id = upload_record.get('DocId')
+        
+        # Insert into DocumentDelete (audit table)
+        delete_query = f"""
+        INSERT INTO staging.{DOC_DELETE_TABLE} (
+            File_Name, UserEmail, SharepointItemId,
+            OriginalCreatedTime, DeletedTime, Status
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        """
+        
+        cursor.execute(delete_query, (
+            upload_record.get('FileName'),
+            user_email,
+            upload_record.get('SharepointItemId'),
+            upload_record.get('CreatedTime'),
+            curr_time,
+            'deleted'
+        ))
+        
+        # Mark upload as deleted in DocumentUpload table using DocId
+        update_query = f"""
+        UPDATE staging.{DOC_UPLOAD_TABLE}
+        SET Status = ?, UpdatedTime = ?
+        WHERE DocId = ? AND UserEmail = ?
+        """
+        
+        cursor.execute(update_query, ('deleted', curr_time, actual_doc_id, user_email))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        logging.info(f"[SUCCESS] Marked upload as deleted: doc_id={actual_doc_id}, user_email={user_email}")
+        return True
+        
+    except Exception as e:
+        logging.error(f"[ERROR] Failed to mark upload deleted: {str(e)}", exc_info=True)
+        raise

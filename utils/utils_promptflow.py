@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
-from utils.utils_app import has_valid_response
+from utils.utils_app import has_valid_response, validate_llm_response, EmptyResponseError
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
         format_conversation,  
@@ -17,7 +17,7 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
 from utils.utils_email import send_email
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
@@ -227,7 +227,8 @@ def promptflow_local(test_num:int, req):
         'followup_questions': [{"title": "", "Question": ""} for i in range(3)],
         'generated_title': '',
         'response_comparison': '',
-        'llm_error_message': ''
+        'llm_error_message': '',
+        'execution_rag_type': ''
     }
 
     test_flag = test_num is not None
@@ -295,6 +296,9 @@ def promptflow_local(test_num:int, req):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
 
+        # Initialize execution_rag_type before unified/multi-audience paths
+        execution_rag_type = ""
+
         # ============================================================================
         # UNIFIED MESSAGE GENERATION (NEW FUNCTIONALITY)
         # ============================================================================
@@ -305,7 +309,11 @@ def promptflow_local(test_num:int, req):
             logging.info("=" * 80)
 
             results['retriever_type'] = "UnifiedMessage"
-            
+
+            # Inherit RAG_TYPE from the previous multi-audience turn in this session
+            execution_rag_type = get_previous_rag_type(params['chat_session_id'], params['user_email'])
+            logging.info(f"Unified message: inherited rag_type='{execution_rag_type}' from previous turn")
+
             try:
                 # Extract previous response from chat history
                 # Search from the end to find the most recent response with 'outputs'
@@ -358,11 +366,15 @@ def promptflow_local(test_num:int, req):
                 )
                 comprehensive_llm_logs["unified_metrics"] = unified_metrics
 
+                # Validate unified response - raises EmptyResponseError if None/empty
+                validate_llm_response(unified_response, context="Unified message (promptflow)")
+
                 # Format the unified response
                 formatted_unified = replace_format_reply(format_reply(unified_response))
 
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
                 results['reply_unformatted'] = unified_response
+                results['rag_type'] = execution_rag_type
                 results['aoai_endpoint'] = unified_metrics.get("unified_message_llm_used", "") 
                 results['reply_formatted'] = formatted_unified
 
@@ -404,6 +416,7 @@ def promptflow_local(test_num:int, req):
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
                 results['followup_questions'] = followup_questions
                 results['generated_title'] = generated_title
+                results['rag_type'] = execution_rag_type
 
                 db_update_thread = threading.Thread(
                     target=update_ama_response,
@@ -469,9 +482,66 @@ def promptflow_local(test_num:int, req):
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
-                retriever_type=DEFAULT_RETRIEVER, # NEW PARAMETER
+                retriever_type=DEFAULT_RETRIEVER
             )
         )
+        # Extract rag_type from successful metrics - this ensures we get the type that ACTUALLY succeeded,
+        # not just the first attempted type. Critical for fallback scenarios where ML endpoint fails and
+        # Azure Functions is used as fallback.
+        final_rag_type = ""
+        
+        logging.info(f"=== EXTRACTING RAG_TYPE FROM {len(processed_results)} RESULT(S) ===")
+        
+        for res_idx, res in enumerate(processed_results):
+            success_status = res.get("success", "unknown")
+            logging.info(f"Result {res_idx}: success={success_status}")
+            
+            if res.get("success") != "failure":
+                result = res.get("result", {})
+                aud_name = res.get("audience_selected", f"Audience{res_idx}")
+                
+                # First try to get rag_type from the result dict
+                rag_type = result.get("rag_type", "")
+                logging.info(f"  → {aud_name}: direct rag_type='{rag_type}'")
+                
+                # If not found, extract from llm_logs - look for the SUCCESSFUL execution's rag_type
+                if not rag_type or rag_type == "":
+                    try:
+                        llm_logs_str = result.get("llm_logs", "{}")
+                        llm_logs = json.loads(llm_logs_str) if isinstance(llm_logs_str, str) else llm_logs_str
+                        
+                        # Extract from individual_metrics - find the LAST successful attempt
+                        individual_metrics = llm_logs.get("individual_metrics", [])
+                        logging.info(f"  → {aud_name}: Searching {len(individual_metrics)} iterations in llm_logs...")
+                        
+                        for iter_idx, iteration_metrics in enumerate(individual_metrics):
+                            if isinstance(iteration_metrics, list):
+                                # Get the last/most recent metric from this iteration (usually the success)
+                                for attempt_idx, attempt_metric in enumerate(reversed(iteration_metrics)):
+                                    if isinstance(attempt_metric, dict):
+                                        # Look for successful executions (success=true)
+                                        if attempt_metric.get("success") is True:
+                                            attempt_rag_type = attempt_metric.get("rag_type", "")
+                                            is_fallback = attempt_metric.get("is_fallback", False)
+                                            if attempt_rag_type and attempt_rag_type != "azure_ml_endpoint_failure":
+                                                rag_type = attempt_rag_type
+                                                logging.info(f"  → {aud_name}: Found successful metric rag_type='{rag_type}' (fallback={is_fallback})")
+                                                break
+                    except Exception as e:
+                        logging.warning(f"  → {aud_name}: Could not extract rag_type from llm_logs: {e}")
+                
+                # Use first valid rag_type found
+                if rag_type and rag_type != "":
+                    final_rag_type = rag_type
+                    logging.info(f"=== ✓ EXTRACTED RAG_TYPE: '{final_rag_type}' from {aud_name} ===")
+                    break
+
+        if not final_rag_type:
+            logging.warning("=== ⚠ WARNING: No rag_type found in results, using empty string ===")
+
+        results["rag_type"] = final_rag_type
+        execution_rag_type = final_rag_type
+        logging.info(f"=== Final execution_rag_type set to: '{execution_rag_type}' ===")
 
         # Check for errors
         if error_message:
@@ -484,8 +554,15 @@ def promptflow_local(test_num:int, req):
         )
 
         # Extract detailed metrics from each audience's response
+        # NOTE: Azure ML endpoint errors appear in individual_metrics array with:
+        #   - "error_details": Contains the exact error message
+        #   - "rag_type": "azure_ml_endpoint_failure" (identifies the source)
+        #   - "success": false
+        # If ML fails, fallback Azure Function call will have separate success entry
         for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
             #aud_id = audience['audience_id']
+            result = response_data.get("result", {})
+            rag_type_used = result.get("rag_type", "")
             aud_name = audience['audience_selected']
             result = response_data.get("result", {})
             
@@ -506,12 +583,88 @@ def promptflow_local(test_num:int, req):
                 detailed_logs = {"error": f"Failed to parse detailed logs: {str(parse_error)}"}
             
             # Extract key metrics from detailed logs for easier access
-            main_response_metrics = detailed_logs.get("individual_metrics", [])
+            # CRITICAL: Only use individual_metrics from CURRENT execution, never from database
+            # Filter out any old metrics by checking timestamp freshness
+            all_metrics_from_result = detailed_logs.get("individual_metrics", [])
+            current_time = datetime.utcnow()
+            
+            # Validate and filter individual_metrics to ensure only FRESH data (generated in last hour)
+            main_response_metrics = all_metrics_from_result
+            old_metric_count = 0
+            fresh_metrics = []
+            
+            for iteration_metrics in all_metrics_from_result:
+                if isinstance(iteration_metrics, list):
+                    fresh_iteration = []
+                    for attempt_metric in iteration_metrics:
+                        if isinstance(attempt_metric, dict):
+                            try:
+                                metric_timestamp_str = attempt_metric.get('timestamp', '')
+                                if metric_timestamp_str:
+                                    # Parse timestamp and check if it's recent (within last hour)
+                                    metric_time = datetime.fromisoformat(metric_timestamp_str.replace('+00:00', ''))
+                                    time_delta = (current_time - metric_time).total_seconds()
+                                    
+                                    if time_delta < 3600:  # Within last hour = FRESH
+                                        fresh_iteration.append(attempt_metric)
+                                    else:  # Older than 1 hour = STALE
+                                        old_metric_count += 1
+                                        logging.warning(f"STALE metric detected ({time_delta}s old) for {aud_name} - EXCLUDING from individual_metrics to prevent old data appending")
+                                else:
+                                    fresh_iteration.append(attempt_metric)
+                            except Exception as ts_error:
+                                logging.warning(f"Could not parse timestamp for metric: {ts_error}")
+                                fresh_iteration.append(attempt_metric)
+                        else:
+                            fresh_iteration.append(attempt_metric)
+                    if fresh_iteration:
+                        fresh_metrics.append(fresh_iteration)
+                else:
+                    fresh_metrics.append(iteration_metrics)
+            
+            # Use filtered fresh metrics instead of potentially stale ones
+            main_response_metrics = fresh_metrics
+            if old_metric_count > 0:
+                logging.warning(f"Filtered out {old_metric_count} stale individual metrics for {aud_name} to prevent old data from being stored")
+            
             brand_guidelines_metrics = detailed_logs.get("brand_guidelines_metrics", {})
             
             logging.info(f"Brand guidelines metrics for {aud_name}: {brand_guidelines_metrics}")
             logging.info(f"Individual metrics count for {aud_name}: {len(main_response_metrics)}")
             
+            # Validate that individual_metrics is FRESH (not mixing old and new data)
+            # Check timestamps to ensure metrics aren't from old response generations
+            if main_response_metrics:
+                metric_timestamps = []
+                for iteration_metrics in main_response_metrics:
+                    if isinstance(iteration_metrics, list):
+                        for attempt in iteration_metrics:
+                            if isinstance(attempt, dict) and 'timestamp' in attempt:
+                                metric_timestamps.append(attempt['timestamp'])
+                
+                if metric_timestamps:
+                    # Log timestamp range to detect old data
+                    oldest = min(metric_timestamps)
+                    newest = max(metric_timestamps)
+                    logging.debug(f"Audience {aud_name} metrics timestamps: oldest={oldest}, newest={newest}")
+                    # If there's a large gap, it might indicate old + new data mixed
+                    if oldest != newest:
+                        time_delta = (datetime.fromisoformat(newest.replace('+00:00', '')) - 
+                                      datetime.fromisoformat(oldest.replace('+00:00', ''))).total_seconds()
+                        if time_delta > 300:  # More than 5 minute gap between metrics
+                            logging.warning(f"Audience {aud_name} has metrics spanning {time_delta}s - may contain old data mixed with new!")
+
+            
+            # Extract Azure ML logs from individual metrics for easier access
+            azure_ml_logs_list = []
+            for m in main_response_metrics:
+                if isinstance(m, dict) and "azure_ml_logs" in m:
+                    azure_ml_logs_list.append(m["azure_ml_logs"])
+            
+            # Build FRESH audience metrics - do NOT merge with database
+            # This ensures each response generation has only current metrics (not historical)
+            # Each row_key's llm_logs is COMPLETELY REPLACED when a new response is generated
+            # Only followup_generation section is updated separately by update_followup_questions()
             comprehensive_llm_logs["audiences"][aud_name] = {
                 "llm_url": result.get("aoai_endpoint", ""),
                 "error_message": response_data.get("error", ""),
@@ -523,12 +676,25 @@ def promptflow_local(test_num:int, req):
                 "iterations_completed": detailed_logs.get("iterations_completed", 1),
                 "total_retries": detailed_logs.get("total_retries", 0),
                 "status": detailed_logs.get("status", "unknown"),
-                "individual_metrics": main_response_metrics,  # Detailed per-iteration metrics
-                "brand_guidelines_metrics": brand_guidelines_metrics,  # Brand guidelines application metrics
-                "timestamp": detailed_logs.get("timestamp", ""),
+                "individual_metrics": main_response_metrics,  # Fresh metrics for this run ONLY
+                "brand_guidelines_metrics": brand_guidelines_metrics,
+                "azure_ml_logs": azure_ml_logs_list,  # Azure ML endpoint logs for this audience
+                "timestamp": datetime.utcnow().isoformat(),  # Current timestamp for this response
                 "raw_logs_preview": str(detailed_logs)[:200] + "..." if detailed_logs else "No logs"
             }
+            
+            # Log Azure ML errors if present (for visibility)
+            # Safely extract error details, handling both dict and non-dict items
+            ml_errors = []
+            for m in main_response_metrics:
+                if isinstance(m, dict):
+                    if m.get("rag_type") == "azure_ml_endpoint_failure":
+                        ml_errors.append(m.get("error_details", ""))
+            
+            if ml_errors:
+                logging.warning(f"Azure ML endpoint errors detected for {aud_name}: {ml_errors}")
 
+        # Build comprehensive logs with fresh data (NO merging with database)
         results['llm_logs'] = json.dumps(comprehensive_llm_logs)
 
         # Prepare data for database update (using first audience for backward compatibility)
@@ -559,8 +725,10 @@ def promptflow_local(test_num:int, req):
             formatted_responses=formatted_responses,
             task_type=params['task_type'],
             conversation=trimmed_conversation,
-            prompt_version=params['prompt_version']
+            prompt_version=params['prompt_version'],
+            rag_type=execution_rag_type
         )
+        # Merge followup logs into comprehensive logs (followup comes after main response)
         comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
 
         followup_questions = update_followups(followup_questions, is_multi_audience )
@@ -585,6 +753,7 @@ def promptflow_local(test_num:int, req):
 
             results['llm_logs'] = json.dumps(comprehensive_llm_logs)
             results['response_comparison'] = similarities_differences
+            results['rag_type'] = execution_rag_type
 
         # Update response in a separate thread and wait for completion to ensure DB consistency
         db_update_thread = threading.Thread(
@@ -655,6 +824,7 @@ def promptflow_local(test_num:int, req):
                     "llm_url": "",
                     "llm_error_message": str(e)
                 })
+                results['rag_type'] = execution_rag_type
 
             # Update response asynchronously to avoid blocking main request path
             db_update_thread = threading.Thread(
