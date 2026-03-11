@@ -17,7 +17,7 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
 from utils.utils_email import send_email
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
@@ -296,6 +296,9 @@ def promptflow_local(test_num:int, req):
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
 
+        # Initialize execution_rag_type before unified/multi-audience paths
+        execution_rag_type = ""
+
         # ============================================================================
         # UNIFIED MESSAGE GENERATION (NEW FUNCTIONALITY)
         # ============================================================================
@@ -306,7 +309,11 @@ def promptflow_local(test_num:int, req):
             logging.info("=" * 80)
 
             results['retriever_type'] = "UnifiedMessage"
-            
+
+            # Inherit RAG_TYPE from the previous multi-audience turn in this session
+            execution_rag_type = get_previous_rag_type(params['chat_session_id'], params['user_email'])
+            logging.info(f"Unified message: inherited rag_type='{execution_rag_type}' from previous turn")
+
             try:
                 # Extract previous response from chat history
                 # Search from the end to find the most recent response with 'outputs'
@@ -366,7 +373,7 @@ def promptflow_local(test_num:int, req):
                 formatted_unified = replace_format_reply(format_reply(unified_response))
 
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
-                results['reply_unformatted'] = unified_response,
+                results['reply_unformatted'] = unified_response
                 results['rag_type'] = execution_rag_type
                 results['aoai_endpoint'] = unified_metrics.get("unified_message_llm_used", "") 
                 results['reply_formatted'] = formatted_unified

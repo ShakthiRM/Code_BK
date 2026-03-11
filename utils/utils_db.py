@@ -274,6 +274,30 @@ def get_table_entities(query, params=None):
     return results
 
 
+def get_previous_rag_type(chat_session_id, user_email):
+    """
+    Retrieve the most recent non-empty RAG_TYPE for a chat session.
+    Used by unified message generation to inherit RAG_TYPE from the prior multi-audience turn.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"SELECT TOP 1 RAG_TYPE FROM {GAI_Responses} "
+            f"WHERE ChatSessionID = ? AND user_email = ? AND RAG_TYPE IS NOT NULL AND RAG_TYPE != '' "
+            f"ORDER BY start_time DESC",
+            (chat_session_id, user_email)
+        )
+        row = cursor.fetchone()
+        return row[0] if row else ""
+    except Exception as e:
+        logging.warning(f"Could not fetch previous RAG_TYPE: {e}")
+        return ""
+    finally:
+        cursor.close()
+        conn.close()
+
+
 def update_response_failed(response_unformatted, retriever_type, rag_type, aoai_endpoint, llm_error, no_of_iterations, row_key):
     """
     Update a response record to FAILED status in the database.
