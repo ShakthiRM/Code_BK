@@ -379,7 +379,11 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
         #     "SMB": ["SMB Overall", "Very Small Market", "Mid Market", "Upper Mid Market"],
         #     "Windows Replacers": ["Windows Replacers Overall", "Prosumers", "Gamers", "Creators"]
         # }
-        allowed_combinations = json.loads(allowed_subaudiences)
+        try:
+            allowed_combinations = json.loads(allowed_subaudiences)
+        except json.JSONDecodeError as e:
+            logging.error(f"Invalid JSON format for allowed_subaudiences: {str(e)}")
+            allowed_combinations = {}
 
         filter_mask = df.apply(
             lambda row: (

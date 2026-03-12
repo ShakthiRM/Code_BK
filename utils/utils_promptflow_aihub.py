@@ -105,6 +105,25 @@ def call_azure_ml_endpoint(data):
         
         return response_text, metrics
     
+    except requests.exceptions.Timeout as timeout_error:
+        # Handle timeout specifically - this includes ConnectTimeout, ReadTimeout, Timeout
+        latency_seconds = round(time.time() - start_time, 2)
+        error_details = f"Timeout Error (after {Timeout_Seconds}s): {str(timeout_error)}"
+        logging.error(f"Azure ML Endpoint timeout: {error_details}")
+        logging.error(f"Request timeout exceeded {Timeout_Seconds} seconds", exc_info=False)
+        
+        # Return empty response and metrics with error details
+        error_metrics = [{
+            "error_details": error_details,
+            "endpoint_latency_seconds": latency_seconds,
+            "status_code": 504,  # Gateway Timeout
+            "error_type": type(timeout_error).__name__,
+            "is_error": True,
+            "timeout_seconds": Timeout_Seconds,
+            "timestamp": datetime.now().isoformat()
+        }]
+        return None, error_metrics
+    
     except requests.exceptions.HTTPError as error:
         logging.error("The request failed with status code: " + str(error.response.status_code))
         
@@ -135,5 +154,35 @@ def call_azure_ml_endpoint(data):
             "response_body_preview": error.response.text[:500],
             "error_type": type(error).__name__,
             "is_error": True
+        }]
+        return None, error_metrics
+    
+    except requests.exceptions.RequestException as req_error:
+        # Catch any other requests exceptions (ConnectionError, etc)
+        latency_seconds = round(time.time() - start_time, 2)
+        error_details = f"Request Error in Azure ML Endpoint: {str(req_error)}"
+        logging.error(error_details, exc_info=True)
+        
+        error_metrics = [{
+            "error_details": error_details,
+            "endpoint_latency_seconds": latency_seconds,
+            "error_type": type(req_error).__name__,
+            "is_error": True,
+            "timestamp": datetime.now().isoformat()
+        }]
+        return None, error_metrics
+    
+    except Exception as unexpected_error:
+        # Catch any unexpected errors
+        latency_seconds = round(time.time() - start_time, 2)
+        error_details = f"Unexpected error in Azure ML Endpoint: {type(unexpected_error).__name__}: {str(unexpected_error)}"
+        logging.error(error_details, exc_info=True)
+        
+        error_metrics = [{
+            "error_details": error_details,
+            "endpoint_latency_seconds": latency_seconds,
+            "error_type": type(unexpected_error).__name__,
+            "is_error": True,
+            "timestamp": datetime.now().isoformat()
         }]
         return None, error_metrics
