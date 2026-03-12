@@ -41,16 +41,12 @@ from utils.utils_sharepoint import (
     test_sharepoint_access, 
     get_access_token_managed_identity, 
     get_access_token_via_workload_identity_federation, 
-    get_site_root_info, 
-    get_site_drive_info, 
-    list_root_children, 
+    get_site_drive_info,  
     explore_folder_with_details, 
     extract_text_from_document, 
     get_folder_by_path, 
     upload_file,
-    delete_file,
-    validate_file_has_content,
-    validate_page_count,
+    validate_and_extract_content,
     _get_content_type,
     SPN_CLIENT_ID, 
     TENANT_ID, 
@@ -60,7 +56,6 @@ from utils.utils_sharepoint import (
 )
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
-
 logger = logging.getLogger(__name__)
 # logging.getLogger().setLevel(logging.ERROR)
 
@@ -3042,25 +3037,16 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         # Create initial upload record
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
-        # Validate file type
-        is_valid, error_msg = validate_file_has_content(file_content, file_name)
+        # Validate file (size, type, content, readability)
+        is_valid, error_msg = validate_file_has_content(file_content, file_name, max_pages=10)
         if not is_valid:
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=415)
-            err = ErrorResponse(success=False, error=ErrorDetail(code="UNSUPPORTED_FILE_TYPE", message="Supported: Images, Text and CSV"))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=415)
-        
-        # Validate file size (50MB limit)
-        if len(file_content) > 52428800:
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message="File too large", status_code=413)
-            err = ErrorResponse(success=False, error=ErrorDetail(code="FILE_TOO_LARGE", message="Max 50 MB"))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=413)
-        
-        # Validate page count and content using Azure Document Intelligence
-        validation_result = validate_page_count(file_content, file_name, max_pages=10)
-        if validation_result.get("status") != "valid":
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=validation_result.get('error', 'Invalid'), status_code=400)
-            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message=validation_result.get('error', 'Invalid')))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+            # Determine status code and error code based on error type
+            status_code = 413 if "too large" in error_msg.lower() else 415
+            error_code = "FILE_TOO_LARGE" if status_code == 413 else "VALIDATION_ERROR"
+            
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=status_code)
+            err = ErrorResponse(success=False, error=ErrorDetail(code=error_code, message=error_msg))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=status_code)
         
         # Get token and upload to SharePoint
         token = get_access_token_via_workload_identity_federation() if SPN_CLIENT_ID and TENANT_ID else get_access_token_managed_identity()
@@ -3204,6 +3190,136 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
         logging.error(f"Read doc error: {e}", exc_info=True)
         err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e)))
         return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
+    
+    
+#------------------ Validate and Extract Document Content ----------------------
+@app.function_name(name="ValidateAndExtract")
+@app.route(route="validate_and_extract", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        # Parse multipart form data
+        form_data = req.form
+        files = req.files
+        
+        # Validate file upload
+        if 'file' not in files:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="File is required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        uploaded_file = files['file']
+        if not uploaded_file.filename:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="No file selected"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        doc_id = str(uuid.uuid4())
+        user_email = form_data.get("user_email")
+        
+        if not user_email:
+            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="user_email required"))
+            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        
+        file_name = uploaded_file.filename
+        file_content = uploaded_file.read()
+        file_ext = os.path.splitext(file_name)[1].lstrip('.')
+        
+        # Create initial upload record
+        insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
+        
+        extraction_result = validate_and_extract_content(file_content, file_name, max_pages=10)
+        if not extraction_result["success"]:
+            error_msg = extraction_result["error"]
+        
+            status_code = 400
+            error_code = "VALIDATION_ERROR"
+
+            # Check for File Size / Payload limits (30MB or 30k chars)
+            if any(word in error_msg.lower() for word in ["too large", "exceeds", "limit"]):
+                status_code = 413
+                error_code = "FILE_TOO_LARGE"
+            
+            # Check for File Type support
+            elif "unsupported" in error_msg.lower() or "format" in error_msg.lower():
+                status_code = 415
+                error_code = "UNSUPPORTED_FILE_TYPE"
+            
+            # Log the failure in DB
+            update_upload_status(
+                doc_id, file_name, user_email, 
+                status='failed', 
+                error_message=error_msg, 
+                status_code=status_code
+            )
+            
+            # Construct the exact JSON structure requested
+            error_payload = {
+                "success": False,
+                "error": {
+                    "code": error_code,
+                    "message": error_msg
+                }
+            }
+
+            return func.HttpResponse(
+                json.dumps(error_payload), 
+                mimetype="application/json", 
+                status_code=status_code
+            )
+
+        # 3. Handle Success
+        try:
+            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='success')
+            logging.info(f"[VALIDATE_EXTRACT_API] Upload status updated to success for doc_id: {doc_id}")
+        except Exception as db_error:
+            logging.error(f"[VALIDATE_EXTRACT_API] Failed to update success status: {str(db_error)}")
+        
+        # Build success response with extraction result + additional metadata
+        success_response = {
+            "success": True,
+            "data": {
+                "doc_id": doc_id,
+                "file_size": len(file_content),
+                "file_type": file_ext,
+                **extraction_result.get('data', extraction_result) # Include all extraction result fields
+                
+            }
+        }
+        
+        logging.info(f"[VALIDATE_EXTRACT_API] Returning success response for doc_id: {doc_id}")
+        return func.HttpResponse(
+            json.dumps(success_response, ensure_ascii=False, indent=2),
+            mimetype="application/json",
+            status_code=200
+        )
+        
+    except Exception as e:
+        error_type = type(e).__name__
+        error_msg = str(e)
+        logging.error(f"[VALIDATE_EXTRACT_API] [FAILED] Exception type: {error_type}", exc_info=True)
+        logging.error(f"[VALIDATE_EXTRACT_API] [FAILED] Error message: {error_msg}", exc_info=True)
+        
+        # Update DB with error status if doc_id and user_email were created
+        if doc_id and file_name and user_email:
+            try:
+                update_upload_status(
+                    doc_id=doc_id,
+                    file_name=file_name,
+                    user_email=user_email,
+                    status='failed',
+                    error_message=error_msg,
+                    status_code=500
+                )
+                logging.info(f"[VALIDATE_EXTRACT_API] Upload status updated to failed for doc_id: {doc_id}")
+            except Exception as db_error:
+                logging.error(f"[VALIDATE_EXTRACT_API] Failed to update error status in DB: {str(db_error)}")
+        
+        # Return error response using Pydantic models
+        err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=error_msg))
+        return func.HttpResponse(
+            json.dumps(err.model_dump()),
+            status_code=500,
+            mimetype="application/json"
+        )
+
 
 @app.function_name(name="DeleteDocument")
 @app.route(route="delete", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
