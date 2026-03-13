@@ -7,7 +7,7 @@ from utils.utils_connections import get_sql_connection
 
 bp_sidebar = func.Blueprint()
 
-SidebarContent = os.getenv("SidebarContent", "SidebarContent")
+db_schema = os.getenv("ama_db_schema", "staging")
 
 
 @bp_sidebar.function_name(name="FetchSidebarContent")
@@ -42,13 +42,22 @@ def fetch_sidebar_content(req: func.HttpRequest) -> func.HttpResponse:
                 mimetype="application/json"
             )
 
+        allowed_schemas = {"staging", "prod"}
+        if db_schema not in allowed_schemas:
+            logging.error(f"Invalid db_schema: {db_schema}")
+            return func.HttpResponse(
+                json.dumps({"error": "Invalid database schema"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+
         conn = get_sql_connection()
         cursor = conn.cursor()
 
         sql_query = (
             f"SELECT ID, Section, ItemID, Title, Description, PromptType, "
             f"PromptID, GradientType, Category, DisplayOrder "
-            f"FROM {SidebarContent} WHERE IsActive = 1 "
+            f"FROM [{db_schema}].SidebarContent WHERE IsActive = 1 "
             f"ORDER BY Section, DisplayOrder"
         )
         cursor.execute(sql_query)
