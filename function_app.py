@@ -130,6 +130,10 @@ MULTIMODAL_CONTAINER="ama-blog-content"
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
+# Register blueprints (modular endpoints)
+from blueprints.bp_sidebar import bp_sidebar
+app.register_functions(bp_sidebar)
+
 #SQL TABLES
 OverallFeedback = os.getenv("OverallFeedback", "OverallFeedback")
 BlogContent= os.getenv("BlogContent", "BlogContent")
@@ -296,7 +300,6 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         )
     
 
-    
 @app.function_name(name="get_audience_details")
 @app.route(route="get_audience_details", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
