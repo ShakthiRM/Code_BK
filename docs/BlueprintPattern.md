@@ -1,4 +1,4 @@
-## Azure Functions Blueprint Pattern — Team Guide
+# Azure Functions Blueprint Pattern — Team Guide
 
 ### What Changed
 
@@ -57,5 +57,5 @@ That's it. The endpoint will be available at `/api/my_endpoint`.
 - [ ] Create `blueprints/bp_<feature>.py` with a `func.Blueprint()` instance
 - [ ] Keep all endpoint logic, env vars, and helpers inside the Blueprint file
 - [ ] Register the Blueprint in `function_app.py`
-- [ ] Add any new env vars to `local.settings.json` (staging table name)
+- [ ] Add any new env vars to `local.settings.json` (ensure consistency with schema-based patterns like `ama_db_schema`)
 - [ ] Add Key Vault secrets and Function App settings for staging/production
