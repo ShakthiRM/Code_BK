@@ -3045,15 +3045,15 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
         # Validate file (size, type, content, readability)
-        is_valid, error_msg = validate_file_has_content(file_content, file_name, max_pages=10)
-        if not is_valid:
-            # Determine status code and error code based on error type
-            status_code = 413 if "too large" in error_msg.lower() else 415
-            error_code = "FILE_TOO_LARGE" if status_code == 413 else "VALIDATION_ERROR"
+        # is_valid, error_msg = validate_file_has_content(file_content, file_name, max_pages=10)
+        # if not is_valid:
+        #     # Determine status code and error code based on error type
+        #     status_code = 413 if "too large" in error_msg.lower() else 415
+        #     error_code = "FILE_TOO_LARGE" if status_code == 413 else "VALIDATION_ERROR"
             
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=status_code)
-            err = ErrorResponse(success=False, error=ErrorDetail(code=error_code, message=error_msg))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=status_code)
+        #     update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=status_code)
+        #     err = ErrorResponse(success=False, error=ErrorDetail(code=error_code, message=error_msg))
+        #     return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=status_code)
         
         # Get token and upload to SharePoint
         token = get_access_token_via_workload_identity_federation() if SPN_CLIENT_ID and TENANT_ID else get_access_token_managed_identity()
