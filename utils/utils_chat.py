@@ -42,6 +42,20 @@ from llama_index.core.callbacks import (
 llama_debug = LlamaDebugHandler(print_trace_on_end=True)
 
 
+def flush_logs():
+    """
+    Force flush all log handlers to ensure logs are written to storage.
+    Critical for ensuring logs are persisted before process termination 
+    (especially during timeout scenarios).
+    """
+    try:
+        for handler in logging.root.handlers:
+            handler.flush()
+        logging.getLogger().handlers[0].flush() if logging.getLogger().handlers else None
+    except Exception as e:
+        logging.error(f"Error flushing logs: {e}")
+
+
 """
 Chat Utilities Module
 ======================
@@ -1175,11 +1189,40 @@ async def _execute_query_with_retry(
         logging.info(f"[Iteration {iteration}] RAG_TYPE: '{execution_rag_type}'")
         logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
 
+        # PREEMPTIVE TIMEOUT GUARD: Check if we have enough time for ML endpoint
+        # IMPORTANT: Your queries take 70+ seconds, so we CANNOT use short timeouts
+        # ML endpoint timeout: 120 seconds (to support 70+ sec queries)
+        # Fallback (Azure Function RAG): ~120 seconds (same slow queries, just different path)
+        # Total needed: ~240 seconds
+        # Azure Functions hard limit: 230 seconds - VERY TIGHT!
+        # 
+        # NEW STRATEGY: We will TRY ML endpoint, knowing both paths take ~120s each
+        # If we get close to 230s limit, the Azure Functions runtime ITSELF will force shutdown
+        # This is acceptable because fallback will at least get some time to execute
+        max_ml_endpoint_time = 120  # ML endpoint timeout set in TIMEOUT_SECONDS
+        min_fallback_time_needed = 120  # Fallback needs ~120s for 70+ second queries
+        preemptive_total_buffer = 20  # Safety margin
+        
+        if execution_rag_type == "azure_ml_endpoint":
+            elapsed_time = round(time.time() - start_time, 2)
+            time_remaining = 230 - elapsed_time  # Azure Functions hard timeout
+            time_needed = max_ml_endpoint_time + min_fallback_time_needed + preemptive_total_buffer
+            
+            if time_remaining < time_needed:
+                logging.warning(f"[Iteration {iteration}] ⏱️ TIMING CONSTRAINT DETECTED")
+                logging.warning(f"[Iteration {iteration}] Time remaining: {time_remaining}s, Ideal time: {time_needed}s")
+                logging.warning(f"[Iteration {iteration}] Note: Both ML and fallback are slow (~120s each) due to 70+ sec queries")
+                logging.warning(f"[Iteration {iteration}] Proceeding with ML endpoint, but timing is tight - fallback may have limited time")
+                flush_logs()
+            else:
+                logging.info(f"[Iteration {iteration}] ⏱️ Time check OK: {time_remaining}s remaining, {time_needed}s needed")
+
         if execution_rag_type == "azure_ml_endpoint":
             # 🔄 SINGLE ML ENDPOINT ATTEMPT (no retries)
             attempt_start = time.time()
             try:
                 logging.info(f"[Iteration {iteration}]  Attempting ML Endpoint (Single attempt, no retries)...")
+                flush_logs()  # Ensure this log is persisted
 
                 response_text, ml_metrics = call_azure_ml_endpoint(
                     data={
@@ -1221,38 +1264,46 @@ async def _execute_query_with_retry(
                 logging.info(f"[Iteration {iteration}]  ML Endpoint SUCCESS - Latency: {ml_attempt_duration}s")
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Response retrieved successfully from ML Endpoint")
+                flush_logs()  # Ensure success is logged
                 return response_text, metrics, execution_rag_type
 
             except requests.exceptions.Timeout as timeout_err:
                 # Handle requests.exceptions.Timeout (includes ConnectTimeout, ReadTimeout, Timeout)
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(timeout_err)
-                fallback_reason = f"Timeout Error: {ml_error_details}"
+                fallback_reason = f"ML Endpoint Timeout: {ml_error_details}"
                 fallback_used = True
-                logging.warning(f"[Iteration {iteration}]  ML Endpoint TIMEOUT after {ml_attempt_duration}s")
-                logging.warning(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] 🚨 ML ENDPOINT TIMEOUT CAUGHT (Exception Handler)")
+                logging.error(f"[Iteration {iteration}]  ML Endpoint TIMEOUT after {ml_attempt_duration}s")
+                logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                flush_logs()  # CRITICAL: Flush logs after timeout
 
             except requests.exceptions.RequestException as req_err:
                 # Catch other requests exceptions (ConnectionError, HTTPError, ProxyError, etc.)
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(req_err)
                 error_type = type(req_err).__name__
-                fallback_reason = f"{error_type}: {ml_error_details}"
+                fallback_reason = f"ML Endpoint {error_type}: {ml_error_details}"
                 fallback_used = True
-                logging.warning(f"[Iteration {iteration}]  ML Endpoint {error_type} after {ml_attempt_duration}s")
-                logging.warning(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}]  ML Endpoint {error_type} after {ml_attempt_duration}s")
+                logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                flush_logs()
 
             except Exception as e:
                 # Catch any other errors (validation, auth, etc.)
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(e)
                 error_type = type(e).__name__
-                fallback_reason = f"{error_type}: {ml_error_details}"
+                fallback_reason = f"ML Endpoint {error_type}: {ml_error_details}"
                 fallback_used = True
                 logging.error(f"[Iteration {iteration}]  ML Endpoint {error_type} after {ml_attempt_duration}s")
                 logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                flush_logs()
 
-            # Add error metric for ML endpoint failure
+            # Add error metric for ML endpoint failure ONLY if error occurred
             if fallback_used:
                 ml_total_duration = round(time.time() - start_time, 2)
                 error_metric = {
@@ -1269,17 +1320,25 @@ async def _execute_query_with_retry(
                     "timestamp": datetime.utcnow().isoformat()
                 }
                 metrics.append(error_metric)
-            
-            # Switch to Azure Function as fallback
-            execution_rag_type = "azure_function"
-            logging.warning(f"[Iteration {iteration}]  FALLBACK TRIGGERED")
-            logging.warning(f"[Iteration {iteration}] Switching FROM: 'azure_ml_endpoint' TO: 'azure_function'")
-            logging.warning(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
-            logging.info(f"[Iteration {iteration}] Starting Azure Function RAG as fallback...")
+                
+                # Switch to Azure Function as fallback ONLY after error confirmed
+                execution_rag_type = "azure_function"
+                logging.error(f"[Iteration {iteration}] 🔴 **CRITICAL: FALLBACK TRIGGERED**")
+                logging.error(f"[Iteration {iteration}] Switching FROM: 'azure_ml_endpoint' TO: 'azure_function'")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                logging.info(f"[Iteration {iteration}] Starting Azure Function RAG as fallback...")
+                flush_logs()  # CRITICAL: Flush before starting fallback
 
         if execution_rag_type == "azure_function":
             az_func_start = time.time()
             is_fallback = RAG_TYPE == "azure_ml_endpoint" and fallback_used  # Track if this is fallback
+            
+            logging.info(f"[Iteration {iteration}] ✅ ENTERING AZURE FUNCTION RAG EXECUTION")
+            if is_fallback:
+                logging.info(f"[Iteration {iteration}]  Mode: FALLBACK from ML Endpoint")
+            else:
+                logging.info(f"[Iteration {iteration}]  Mode: PRIMARY execution")
+            flush_logs()
             
             if params.task == "follow_up":
                 qa_prompt = None
@@ -1360,18 +1419,20 @@ async def _execute_query_with_retry(
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Azure Function Latency: {az_func_duration}s | Total Time: {total_time}s")
                 logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
+                logging.info(f"[Iteration {iteration}] ✅ FALLBACK RECOVERY SUCCESSFUL")
             else:
                 logging.info(f"[Iteration {iteration}] Azure Function RAG SUCCESS")
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Latency: {az_func_duration}s")
                 logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
             
+            flush_logs()  # Flush after successful execution
             return response_text, metrics, execution_rag_type
     except Exception as outer_error:
 
         error_details = f"{type(outer_error).__name__}: {outer_error}"
         total_time = round(time.time() - start_time, 2)
-        logging.error(f"[Iteration {iteration}] FATAL ERROR after {total_time}s - {error_details}", exc_info=True)
+        logging.error(f"[Iteration {iteration}] 🔴 FATAL ERROR after {total_time}s - {error_details}", exc_info=True)
 
         metrics.append(_collect_llm_metrics(
             start_time=start_time if 'start_time' in locals() else time.time(),
@@ -1387,7 +1448,8 @@ async def _execute_query_with_retry(
             rag_type=execution_rag_type
         ))
 
-        return None, metrics,execution_rag_type
+        flush_logs()  # CRITICAL: Flush logs even on fatal error
+        return None, metrics, execution_rag_type
 
 async def _run_parallel_queries(
     params: RAGExecutionParams,

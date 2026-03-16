@@ -423,6 +423,13 @@ def promptflow_local(test_num:int, req):
                     args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
                 )
                 db_update_thread.start()
+                
+                # Wait for database update with timeout to ensure unified message is saved
+                db_update_thread.join(timeout=30)
+                if not db_update_thread.is_alive():
+                    logging.info("✅ Unified message response saved to database")
+                else:
+                    logging.error("⚠️  CRITICAL: Database update still running - unified message may not be saved!")
 
                 # Build output (no similarities/differences for unified message)
                 # is_followup=True if user has previous conversation (asking follow-up question)
@@ -755,12 +762,24 @@ def promptflow_local(test_num:int, req):
             results['response_comparison'] = similarities_differences
             results['rag_type'] = execution_rag_type
 
-        # Update response in a separate thread and wait for completion to ensure DB consistency
+        # Update response in a separate thread and WAIT for completion to ensure DB consistency
+        # CRITICAL: We MUST wait for the database update to complete before returning
+        # If the request times out before this completes, the response stays NULL in backend table
         db_update_thread = threading.Thread(
             target=update_ama_response,
             args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
         )
         db_update_thread.start()
+        
+        # CRITICAL FIX: Actually WAIT for the database update to complete
+        # This ensures data is persisted even if timeout happens right after this
+        # Add timeout of 30 seconds to prevent hanging if database is slow
+        db_update_thread.join(timeout=30)
+        
+        if db_update_thread.is_alive():
+            logging.error("⚠️  CRITICAL: Database update thread still running after 30 seconds. Response may not be saved if timeout occurs now!")
+        else:
+            logging.info("✅ Database update completed successfully before returning response")
 
         # Build new response output
         # is_followup=True if user has previous conversation (asking follow-up question)
@@ -826,12 +845,20 @@ def promptflow_local(test_num:int, req):
                 })
                 results['rag_type'] = execution_rag_type
 
-            # Update response asynchronously to avoid blocking main request path
+            # Update response SYNCHRONOUSLY to ensure DB saves before returning
+            # CRITICAL: In error scenarios, we MUST save the error state to database
             db_update_thread = threading.Thread(
                 target=update_ama_response,
                 args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
             )
             db_update_thread.start()
+            
+            # Wait for database update with timeout
+            db_update_thread.join(timeout=30)
+            if not db_update_thread.is_alive():
+                logging.info("✅ Error response saved to database")
+            else:
+                logging.error("⚠️  CRITICAL: Database update still running - error response may not be saved!")
                 
         else:
             # Fallback if params not available
@@ -856,12 +883,20 @@ def promptflow_local(test_num:int, req):
 
         if 'params' in locals() and params.get('row_key'):
             results['llm_error_message'] = json.dumps({"error": str(e)})
-            # Update response asynchronously to avoid blocking main request path
+            # Update response SYNCHRONOUSLY to ensure error is saved to database
+            # CRITICAL: Must wait for database update before returning
             db_update_thread = threading.Thread(
                 target=update_ama_response,
                 args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
             )
             db_update_thread.start()
+            
+            # Wait for database update with timeout
+            db_update_thread.join(timeout=30)
+            if not db_update_thread.is_alive():
+                logging.info("✅ Final error response saved to database")
+            else:
+                logging.error("⚠️  CRITICAL: Database update still running - final response may not be saved!")
 
         error_output['status'] = ['Exception - failure']
         error_output['status_percentage'] = 0
