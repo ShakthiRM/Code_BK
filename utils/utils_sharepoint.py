@@ -634,10 +634,17 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
         
         poller = di_client.begin_analyze_document("prebuilt-layout", body=BytesIO(file_content), output_content_format=DocumentContentFormat.MARKDOWN)
         result = poller.result()
+        page_count = len(getattr(result, 'pages', None) or [])
         markdown_text = (getattr(result, 'content', "") or "").strip()
         
-        # 3. Character and Page Validation
+        # Debug logging
+        logger.info(f"[VALIDATE_EXTRACT] DI result - pages: {page_count}, content length: {len(markdown_text)}, max_pages: {max_pages}")
+        
+        if page_count > max_pages:
+            logger.warning(f"[VALIDATE_EXTRACT] Page limit exceeded: {page_count} > {max_pages}")
+            return {"success": False, "error": f"Document too long ({page_count} pages). Max allowed: {max_pages}."}
         if len(markdown_text) > 30000:
+            logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > 30000")
             return {"success": False, "error": "Content exceeds 30,000 character limit."}
 
         # Load the template from a file
