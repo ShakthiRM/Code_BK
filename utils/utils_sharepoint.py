@@ -578,10 +578,8 @@ def _get_content_type(filename: str) -> str:
     return content_types.get(ext, 'application/octet-stream')
 class MessagingPillar(BaseModel):
     """Fields for Official Pillar Name #1, #2, etc. - All Optional"""
-    # We keep the name as the only mandatory field to identify the pillar
-    pillar_name: str = Field(description="EXACT Official Pillar Name.")
-    
-    # All other fields made optional with a default of None or "N/A"
+
+    pillar_name: Optional[str] = Field(default="N/A",description="EXACT Official Pillar Name.")
     pillar_description: Optional[str] = Field(default="N/A", description="EXACT Pillar description.")
     tagline_25_char: Optional[str] = Field(default="N/A", description="Tagline/Headline [25 char max].")
     medium_copy_50_words: Optional[str] = Field(default="N/A", description="Medium copy block [50 words].")
