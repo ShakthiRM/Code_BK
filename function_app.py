@@ -3539,7 +3539,7 @@ def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=500
             )
 
-        credential = DefaultAzureCredential()
+        credential = DefaultAzureCredential(require_envvar=True)
         token = credential.get_token("https://ml.azure.com/.default").token
 
         headers = {
@@ -3616,7 +3616,7 @@ def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
         deployment_name = payload.get("deployment_name", os.getenv("OPENAI_TEST_DEPLOYMENT_NAME"))
         parallel_calls = payload.get("parallel_calls", 1)
 
-        credential = DefaultAzureCredential()
+        credential = DefaultAzureCredential(require_envvar=True)
         token = credential.get_token("https://ml.azure.com/.default").token
 
         headers = {
