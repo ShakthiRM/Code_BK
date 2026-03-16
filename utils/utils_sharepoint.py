@@ -5,12 +5,15 @@ Includes document management, upload/download/delete operations
 
 import os
 import io
+import json
 import logging
+from pydantic import Field, BaseModel
 import requests
 import time
 import zipfile
 from datetime import datetime, timezone
 from urllib.parse import quote
+from jinja2 import Environment, FileSystemLoader
 from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
 from typing import List, Dict, Optional
 from io import BytesIO
@@ -23,6 +26,7 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
 import markdown
 from html.parser import HTMLParser
+from openai import AzureOpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -34,9 +38,6 @@ SPN_CLIENT_ID = os.getenv('SPN_CLIENT_ID')
 DOCUMENTINTELLIGENCE_ENDPOINT = os.getenv('DOCUMENTINTELLIGENCE_ENDPOINT', 'https://cap-dev-dms-di.cognitiveservices.azure.com/')
 
 GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
-
-from utils.utils_connections import get_sql_connection
-
 SHAREPOINT_MAIN_FOLDER = os.getenv("SHAREPOINT_MAIN_FOLDER", "User Uploaded Documents")
 MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
@@ -561,19 +562,7 @@ def get_folder_by_path(drive_id: str, folder_path: str, token: str) -> Dict:
 
 
 def _get_content_type(filename: str) -> str:
-    """
-    Get the appropriate Content-Type header for a file based on its extension.
-    
-    This is a module-level helper function to avoid recreating it on every
-    upload attempt. Supports common file types including office documents,
-    images, and text formats.
-    
-    Args:
-        filename: File name with extension
-        
-    Returns:
-        str: MIME type for the file, defaults to 'application/octet-stream'
-    """
+
     ext = filename.lower().split('.')[-1] if '.' in filename else ''
     content_types = {
         'txt': 'text/plain',
@@ -587,198 +576,114 @@ def _get_content_type(filename: str) -> str:
         'png': 'image/png'
     }
     return content_types.get(ext, 'application/octet-stream')
+class MessagingPillar(BaseModel):
+    """Fields for Official Pillar Name #1, #2, etc. - All Optional"""
 
-def _estimate_page_count(text_length):
-    """
-    Estimate page count based on text character length.
-    
-    Estimation: ~1300 characters ≈ 1 page
-    - Average: 250-300 words per page
-    - Average word length: 5 characters
-    - Total: 1250-1500 chars/page (using 1300 as baseline)
-    
-    Args:
-        text_length: Length of extracted text in characters
-        
-    Returns:
-        int: Estimated page count
-    """
-    CHARS_PER_PAGE = 1300
-    return max(1, text_length // CHARS_PER_PAGE)
+    pillar_name: Optional[str] = Field(default="N/A",description="EXACT Official Pillar Name.")
+    pillar_description: Optional[str] = Field(default="N/A", description="EXACT Pillar description.")
+    tagline_25_char: Optional[str] = Field(default="N/A", description="Tagline/Headline [25 char max].")
+    medium_copy_50_words: Optional[str] = Field(default="N/A", description="Medium copy block [50 words].")
+    long_copy_100_words: Optional[str] = Field(default="N/A", description="Long copy block [100 words].")
 
+class MPFExtractionSchema(BaseModel):
+    """Unified schema for Messaging, UVP, and Dynamic Pillars - All Optional"""
+    messaging_intro: Optional[str] = Field(default="N/A", description="Text starting 'Provides the unique value proposition...'")
+    uvp_statement: Optional[str] = Field(default="N/A", description="EXACT Unique value proposition statement.")
+    uvp_tagline_25_char: Optional[str] = Field(default="N/A", description="UVP Tagline [25 char max].")
+    uvp_medium_copy_50_words: Optional[str] = Field(default="N/A", description="UVP Medium copy block [50 words].")
+    uvp_long_copy_100_words: Optional[str] = Field(default="N/A", description="UVP Long copy block [100 words].")
+    
+    messaging_pillars: List[MessagingPillar] = Field(default_factory=list, description="List of ALL pillars found.")
 
-def validate_file_has_content(file_content_bytes, file_name, max_pages=10):
-    """
-    Comprehensive validation to check if a file has actual content (not just metadata).
-    Works with: PDF, DOCX, Images (JPG, PNG, GIF, BMP), and Text files.
-    
-    Validates:
-    1. File has readable content (not empty/corrupted)
-    2. Content doesn't exceed approximate page limit based on character count
-    
-    Args:
-        file_content_bytes: Raw file bytes
-        file_name: File name with extension
-        max_pages: Maximum allowed pages (default: 10)
-    
-    Returns: (is_valid, error_message)
-        - is_valid (bool): True if file has content and within limits, False otherwise
-        - error_message (str): Description of the issue if invalid
-    """
+    def to_html_expressions(self) -> Dict:
+        """Renders extracted data - handles None/N/A values gracefully"""
+        html_output = {
+            "MESSAGING": f"<p>{self.messaging_intro or 'N/A'}</p>",
+            "UNIQUE VALUE PROPOSITION": {
+                "Unique value proposition statement": f"<p>{self.uvp_statement or 'N/A'}</p>",
+                "Tagline/Headline [25 char max]": f"<h1>{self.uvp_tagline_25_char or 'N/A'}</h1>",
+                "Medium copy block [50 words]": f"<p>{self.uvp_medium_copy_50_words or 'N/A'}</p>",
+                "Long copy block [100 words]": f"<p>{self.uvp_long_copy_100_words or 'N/A'}</p>"
+            },
+            "MESSAGING PILLARS": []
+        }
+
+        for i, pillar in enumerate(self.messaging_pillars, 1):
+            pillar_entry = {
+                f"Pillar Name {i}": f"<h2>{pillar.pillar_name}</h2>",
+                "Pillar description": f"<p>{pillar.pillar_description or 'N/A'}</p>",
+                "Tagline/Headline [25 char max]": f"<h3>{pillar.tagline_25_char or 'N/A'}</h3>",
+                "Medium copy block [50 words]": f"<p>{pillar.medium_copy_50_words or 'N/A'}</p>",
+                "Long copy block [100 words]": f"<p>{pillar.long_copy_100_words or 'N/A'}</p>"
+            }
+            html_output["MESSAGING PILLARS"].append(pillar_entry)
+
+        return html_output
+
+def validate_and_extract_content(file_content: bytes, file_name: str, template_path: str = "templates", max_pages: int = 15) -> Dict:
     try:
-        file_ext = file_name.lower().split('.')[-1] if '.' in file_name else ''
-        MAX_CHARS = max_pages * 1300  # ~13,000 chars for 10 pages
-        
-        # # ===== PDF Files =====
-        # if file_ext == 'pdf':
-        #     try:
-        #         reader = pypdf.PdfReader(io.BytesIO(file_content_bytes))
-
-        #         # Only check FIRST page
-        #         first_page = reader.pages[0]
-        #         text = first_page.extract_text()
-
-        #         if not text or not text.strip():
-        #             return False, "PDF contains no readable text content"
-                
-        #         return True, None
-        #     except Exception as e:
-        #         return False, f"Failed to read PDF: {str(e)}"
-        
-        # # ===== DOCX Files =====
-        # elif file_ext == 'docx':
-        #     try:
-        #         doc = Document(io.BytesIO(file_content_bytes))
-                
-        #         # Stop immediately when first non-empty paragraph is found
-        #         for para in doc.paragraphs:
-        #             if para.text and para.text.strip():
-        #                 return True, None
-                
-        #         return False, "DOCX document contains no readable text content"
-        #     except Exception as e:
-        #         return False, f"Failed to read DOCX: {str(e)}"
-        
-        # ===== Image Files =====
-        if file_ext in ['jpg', 'jpeg', 'png']:
-            try:
-                img = Image.open(io.BytesIO(file_content_bytes))
-                
-                width, height = img.size
-                if width == 0 or height == 0:
-                    return False, "Image has invalid dimensions (0x0)"
-                
-                return True, None
-            except Exception as e:
-                return False, f"Invalid image file: {str(e)}"
-        
-        # ===== Text Files =====
-        elif file_ext in ['txt', 'csv']:
-            try:
-                try:
-                    text = file_content_bytes.decode('utf-8')
-                except UnicodeDecodeError:
-                    text = file_content_bytes.decode('latin-1', errors='ignore')
-                
-                if len(text.strip()) == 0:
-                    return False, "Uploaded file is empty."
-                
-                text_length = len(text)
-                estimated_pages = _estimate_page_count(text_length)
-                if text_length > MAX_CHARS:
-                    return False, f"Text exceeds {max_pages}-page limit (estimated {estimated_pages} pages)"
-                
-                return True, None
-            except Exception as e:
-                return False, f"Failed to read text file: {str(e)}"
-        
-        else:
-            if len(file_content_bytes) == 0:
-                return False, "File is empty"
-            if len(file_content_bytes) < 10:
-                return False, "File is too small to contain meaningful content"
+        # 1. Byte and Extension Validation
+        if len(file_content) > 30 * 1024 * 1024:
+            return {"success": False, "error": "File size exceeds 30MB limit."}
             
-            return True, None
-    
-    except Exception as e:
-        logger.error(f"Error validating file content: {str(e)}")
-        return False, f"Error validating file: {str(e)}"
-
-
-def validate_page_count(file_content: bytes, file_name: str, max_pages: int = 10) -> Dict:
-    """
-    Validates page count using Azure Document Intelligence only.
-    
-    Three checks:
-    1. Content existence: document has readable content
-    2. Empty check: page_count > 0
-    3. Page limit: page_count <= max_pages
-    
-    Args:
-        file_content: File content as bytes
-        file_name: File name (for logging)
-        max_pages: Maximum allowed pages (default: 10)
-        
-    Returns:
-        Dict: Validation result with status, page_count, error info
-    """
-    try:
+        # 2. Azure OCR Extraction
         credential = DefaultAzureCredential(require_envvar=True)
-        client = DocumentIntelligenceClient(endpoint=DOCUMENTINTELLIGENCE_ENDPOINT, credential=credential)
-        poller = client.begin_analyze_document(
-            "prebuilt-layout",
-            body=BytesIO(file_content),
-            output_content_format=DocumentContentFormat.MARKDOWN
-        )
+        di_client = DocumentIntelligenceClient(endpoint=os.getenv("DOCUMENTINTELLIGENCE_ENDPOINT"), credential=credential)
+        
+        poller = di_client.begin_analyze_document("prebuilt-layout", body=BytesIO(file_content), output_content_format=DocumentContentFormat.MARKDOWN)
         result = poller.result()
-
-        has_content = False
-        if hasattr(result, 'content') and result.content:
-            has_content = len(result.content.strip()) > 0
+        page_count = len(getattr(result, 'pages', None) or [])
+        markdown_text = (getattr(result, 'content', "") or "").strip()
         
-        if not has_content:
-            return {
-                "status": "error",
-                "error": "Document contains no readable content",
-                "file_name": file_name
-            }
-
-        page_count = 0
-        if hasattr(result, 'pages') and result.pages:
-            page_count = len(result.pages)
-        
-        if page_count == 0:
-            return {
-                "status": "error",
-                "error": "Document is empty",
-                "file_name": file_name
-            }
+        # Debug logging
+        logger.info(f"[VALIDATE_EXTRACT] DI result - pages: {page_count}, content length: {len(markdown_text)}, max_pages: {max_pages}")
         
         if page_count > max_pages:
-            return {
-                "status": "invalid",
-                "error_type": "page_limit_exceeded",
-                "error": f"Document has {page_count} pages, exceeds limit of {max_pages}",
-                "page_count": page_count,
-                "max_pages": max_pages,
-                "file_name": file_name
+            logger.warning(f"[VALIDATE_EXTRACT] Page limit exceeded: {page_count} > {max_pages}")
+            return {"success": False, "error": f"Document too long ({page_count} pages). Max allowed: {max_pages}."}
+        if len(markdown_text) > 30000:
+            logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > 30000")
+            return {"success": False, "error": "Content exceeds 30,000 character limit."}
+
+        # Load the template from a file
+        template_loader = FileSystemLoader(searchpath=template_path)
+        template_env = Environment(loader=template_loader)
+        template = template_env.get_template("mpf_extraction.jinja")
+        
+        # Pass the extracted markdown into the template
+        final_prompt = template.render(markdown_content=markdown_text)
+
+        # 4. GPT-4.1 Nano Extraction
+        oai_client = AzureOpenAI(
+            azure_endpoint=os.getenv("AzOAIConn_API_BASE_1", ""),
+            api_version="2024-08-01-preview",
+            azure_ad_token_provider=lambda: credential.get_token("https://cognitiveservices.azure.com/.default").token
+        )
+
+        completion = oai_client.beta.chat.completions.parse(
+            model="gpt-4.1-nano_ama_app_dz",
+            messages=[
+                {"role": "system", "content": "You are a strategic analyst specializing in industry frameworks."},
+                {"role": "user", "content": final_prompt} # <-- PASS THE RENDERED PROMPT HERE
+            ],
+            response_format=MPFExtractionSchema,
+        )
+        
+        parsed_data = completion.choices[0].message.parsed
+
+        return {
+            "success": True,
+            "data": {
+                "status": "completed",
+                "extracted data": parsed_data.to_html_expressions(),
+                "extractedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             }
-        
-        return {
-            "status": "valid",
-            "page_count": page_count,
-            "max_pages": max_pages,
-            "file_name": file_name
         }
-        
+
     except Exception as e:
-        logger.error(f"[PAGE_VALIDATION] Error ({type(e).__name__}): {str(e)}", exc_info=True)
-        return {
-            "status": "error",
-            "error": str(e),
-            "error_type": type(e).__name__,
-            "file_name": file_name
-        }
+        logger.error(f"[EXTRACT_ERROR] {str(e)}", exc_info=True)
+        return {"success": False, "error": str(e)}
+    
 
 def extract_content_with_document_intelligence(file_content: bytes, file_name: str) -> Dict:
     """
@@ -836,25 +741,18 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
         
         md = MarkItDown(**md_kwargs)
         
-        # Extract file extension for StreamInfo
-        file_ext = file_name.split('.')[-1].lower() if '.' in file_name else ''
-        
-        # Create StreamInfo with filename and extension
-        from markitdown._stream_info import StreamInfo
-        stream_info = StreamInfo(filename=file_name, extension=file_ext)
-        
         # Step 2: Convert file to markdown using MarkItDown
         file_bytes_io = BytesIO(file_content)
-        result = md.convert(file_bytes_io, stream_info=stream_info)
+        result = md.convert(file_bytes_io)
         
         logger.info("[DOC_INTELLIGENCE] Conversion to markdown completed")
         
-        # Extract text content
-        text_content = result.text_content if hasattr(result, 'text_content') else ""
+        # Extract markdown content (preserves formatting)
+        markdown_content = result.markdown if hasattr(result, 'markdown') else (result.text_content if hasattr(result, 'text_content') else "")
         
         # Step 3: Convert markdown to HTML and extract sections
         logger.info("[DOC_INTELLIGENCE] Converting markdown to HTML with section-wise extraction...")
-        conversion_result = _convert_markdown_to_html_with_sections(text_content)
+        conversion_result = _convert_markdown_to_html_with_sections(markdown_content)
         
         html_content = conversion_result.get("html", "")
         sections = conversion_result.get("sections", [])
@@ -862,21 +760,21 @@ def extract_content_with_document_intelligence(file_content: bytes, file_name: s
         logger.info(f"[DOC_INTELLIGENCE] HTML conversion complete with {len(sections)} sections")
         
         # Step 4: Format sections for JSON response
-        def format_section(section: Dict) -> Dict:
+        def _format_section(section: Dict) -> Dict:
             """Format a section object for JSON response."""
             formatted = {
                 "headline": section.get("headline", "<h1>Unnamed</h1>"),
-                "content": section.get("content", []),
+                "content": section.get("content", ""),
                 "subsections": []
             }
             
-            # Process subsections
+            # Process subsections recursively
             for subsection in section.get("subsections", []):
-                formatted["subsections"].append(format_section(subsection))
+                formatted["subsections"].append(_format_section(subsection))
             
             return formatted
         
-        formatted_sections = [format_section(section) for section in sections]
+        formatted_sections = [_format_section(section) for section in sections]
         
         response_data = {"sections": formatted_sections}
         
@@ -908,7 +806,7 @@ def _convert_markdown_to_html_with_sections(markdown_content: str) -> Dict:
     
     This function:
     1. Converts markdown to HTML using markdown.markdown() with tables extension
-    2. Parses HTML to extract sections maintaining structure
+    2. Parses HTML to extract sections maintaining proper hierarchy
     3. Preserves all formatting: bold, lists, tables, nested content
     4. Returns JSON-ready format with sections
     
@@ -922,11 +820,7 @@ def _convert_markdown_to_html_with_sections(markdown_content: str) -> Dict:
                 "sections": [
                     {
                         "headline": "<h1>Section Title</h1>",
-                        "content": [
-                            "<p>Paragraph with <b>bold</b> text</p>",
-                            "<ul><li>Item 1</li><li>Item 2</li></ul>",
-                            "<table>...</table>"
-                        ],
+                        "content": "<paragraph HTML with formatting>",
                         "subsections": [...]
                     }
                 ]
@@ -940,125 +834,111 @@ def _convert_markdown_to_html_with_sections(markdown_content: str) -> Dict:
         )
         
         # Step 2: Parse HTML into sections using BeautifulSoup
-        try:
-            from bs4 import BeautifulSoup
-            soup = BeautifulSoup(html_content, 'html.parser')
-        except ImportError:
-            soup = None
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html_content, "html.parser")
+        elements = soup.body.children if soup.body else soup.children
         
+        heading_tags = soup.find_all(["h1", "h2", "h3", "h4", "h5", "h6"])
+        
+        logger.info(f"[MARKDOWN_TO_HTML] Found {len(heading_tags)} headings in HTML")
+        
+        # --------------------------------------------------
+        # CASE 1: No headings at all → Unnamed Section
+        # --------------------------------------------------
+        if not heading_tags:
+            full_content = "".join(
+                str(e) for e in elements if getattr(e, "name", None)
+            ).strip()
+            
+            logger.info("[MARKDOWN_TO_HTML] No headings found, creating Unnamed Section")
+            
+            return {
+                "html": html_content,
+                "sections": [{
+                    "headline": "<h1>Unnamed Section</h1>",
+                    "content": full_content
+                }]
+            }
+        
+        # --------------------------------------------------
+        # CASE 2: Headings exist → Use heading-based structure
+        # --------------------------------------------------
         sections = []
+        stack = []
         
-        if soup:
-            current_section = None
-            section_stack = []
+        for element in elements:
+            if not getattr(element, "name", None):
+                continue
             
-            for element in soup.children:
-                # Skip text nodes and comments
-                if isinstance(element, str):
-                    text = element.strip()
-                    if text and current_section is not None:
-                        current_section["content"].append(f"<p>{text}</p>")
-                    continue
-                
-                tag_name = element.name if hasattr(element, 'name') else None
-                
-                # Handle heading tags (h1-h6)
-                if tag_name in ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']:
-                    level = int(tag_name[1])
-                    heading_html = str(element)
-                    heading_text = element.get_text(strip=True)
-                    
-                    logger.info(f"[MARKDOWN_TO_HTML] Found heading level {level}: {heading_text[:50]}")
-                    
-                    # Save previous section if it has content
-                    if current_section and current_section["content"]:
-                        if level > current_section["heading_level"]:
-                            # Subsection
-                            if "subsections" not in current_section:
-                                current_section["subsections"] = []
-                            new_subsection = {
-                                "headline": heading_html,
-                                "heading_level": level,
-                                "content": [],
-                                "subsections": [],
-                                "tables": []
-                            }
-                            current_section["subsections"].append(new_subsection)
-                            section_stack.append(current_section)
-                            current_section = new_subsection
-                        else:
-                            # Same or higher level heading - save current and start new
-                            sections.append(current_section)
-                            current_section = {
-                                "headline": heading_html,
-                                "heading_level": level,
-                                "content": [],
-                                "subsections": [],
-                                "tables": []
-                            }
-                            section_stack = []
-                    else:
-                        # First heading
-                        current_section = {
-                            "headline": heading_html,
-                            "heading_level": level,
-                            "content": [],
-                            "subsections": [],
-                            "tables": []
-                        }
-                        section_stack = []
-                
-                # Handle content elements (preserve all formatting)
-                elif tag_name in ['p', 'ul', 'ol', 'blockquote', 'pre', 'div']:
-                    if current_section is None:
-                        current_section = {
-                            "headline": "<h1>Unnamed Section</h1>",
-                            "heading_level": 1,
-                            "content": [],
-                            "subsections": [],
-                            "tables": []
-                        }
-                    current_section["content"].append(str(element))
-                    logger.debug(f"[MARKDOWN_TO_HTML] Added {tag_name} element to section")
-                
-                # Handle tables
-                elif tag_name == 'table':
-                    if current_section is None:
-                        current_section = {
-                            "headline": "<h1>Unnamed Section</h1>",
-                            "heading_level": 1,
-                            "content": [],
-                            "subsections": [],
-                            "tables": []
-                        }
-                    # Add table to content as well as tables list
-                    table_html = str(element)
-                    current_section["content"].append(table_html)
-                    current_section["tables"].append(table_html)
-                    logger.info("[MARKDOWN_TO_HTML] Added table element")
+            tag = element.name.lower()
             
-            # Add final section
-            if current_section and (current_section["content"] or "Unnamed" not in current_section.get("headline", "")):
-                sections.append(current_section)
-                logger.info(f"[MARKDOWN_TO_HTML] Added final section with {len(current_section['content'])} content items")
-        else:
-            # Fallback: simple regex-based parsing
-            logger.warning("[MARKDOWN_TO_HTML] Using fallback parsing without BeautifulSoup")
-            sections = [{"headline": "<h1>Content</h1>", "content": [html_content], "subsections": [], "tables": []}]
+            # -----------------------
+            # Heading handling
+            # -----------------------
+            if tag in ["h1", "h2", "h3", "h4", "h5", "h6"]:
+                level = int(tag[1])
+                heading_html = str(element)
+                heading_text = element.get_text(strip=True)
+                
+                logger.debug(f"[MARKDOWN_TO_HTML] Found heading level {level}: {heading_text[:50]}")
+                
+                new_section = {
+                    "headline": heading_html,
+                    "level": level,
+                    "content": "",
+                    "subsections": [],
+                    "tables": []
+                }
+                
+                # Proper hierarchy unwind using stack
+                while stack and stack[-1]["level"] >= level:
+                    stack.pop()
+                
+                if stack:
+                    stack[-1]["subsections"].append(new_section)
+                else:
+                    sections.append(new_section)
+                
+                stack.append(new_section)
+            
+            # -----------------------
+            # Content handling
+            # -----------------------
+            else:
+                if stack:  # Only attach content if inside a heading
+                    html_fragment = str(element)
+                    stack[-1]["content"] += html_fragment
+                    
+                    if tag == "table":
+                        stack[-1]["tables"].append(html_fragment)
+                        logger.debug("[MARKDOWN_TO_HTML] Added table element")
         
-        if not sections:
-            sections = [{
-                "headline": "<h1>Content</h1>",
-                "content": [html_content] if html_content.strip() else [],
-                "subsections": [],
-                "tables": []
-            }]
+        # --------------------------------------------------
+        # Clean empty keys
+        # --------------------------------------------------
+        def clean(section):
+            section.pop("level", None)
+            
+            if not section["content"].strip():
+                section.pop("content")
+            
+            if not section["subsections"]:
+                section.pop("subsections")
+            else:
+                section["subsections"] = [clean(s) for s in section["subsections"]]
+            
+            if not section["tables"]:
+                section.pop("tables")
+            
+            return section
         
-        logger.info(f"[MARKDOWN_TO_HTML] Extraction complete: {len(sections)} sections")
+        cleaned_sections = [clean(s) for s in sections]
+        
+        logger.info(f"[MARKDOWN_TO_HTML] Extraction complete: {len(cleaned_sections)} sections")
         
         return {
             "html": html_content,
-            "sections": sections
+            "sections": cleaned_sections
         }
         
     except Exception as e:
@@ -1068,9 +948,7 @@ def _convert_markdown_to_html_with_sections(markdown_content: str) -> Dict:
             "html": "",
             "sections": [{
                 "headline": "<h1>Content</h1>",
-                "content": [markdown_content],
-                "subsections": [],
-                "tables": []
+                "content": markdown_content
             }],
             "error": error_msg
         }
