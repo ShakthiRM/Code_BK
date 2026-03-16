@@ -3201,7 +3201,7 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
     
 #------------------ Validate and Extract Document Content ----------------------
 @app.function_name(name="ValidateAndExtract")
-@app.route(route="validate_and_extract", methods=["POST"], auth_level=func.AuthLevel.ANONYMOUS)
+@app.route(route="validate_and_extract", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
     try:
         # Parse multipart form data
@@ -3233,6 +3233,8 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
         extraction_result = validate_and_extract_content(file_content, file_name, max_pages=10)
+        logging.info(f"[VALIDATE_EXTRACT_API] Extraction result: success={extraction_result.get('success')}, error={extraction_result.get('error')}")
+        
         if not extraction_result["success"]:
             error_msg = extraction_result["error"]
         
