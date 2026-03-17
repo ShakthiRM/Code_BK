@@ -4,6 +4,7 @@ import threading
 import time
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from utils.utils_app import has_valid_response, validate_llm_response, EmptyResponseError
@@ -249,7 +250,18 @@ def promptflow_local(test_num:int, req):
         # Convert HTML to Markdown only for RAG processing
         query_markdown = convert_html_to_markdown(params['query'])
 
-        query_with_critical_instructions = prepare_query(query_markdown, params['task_type'], params)
+        # Run prepare_query and build_chat_history in parallel (independent DB reads)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            future_query = executor.submit(prepare_query, query_markdown, params['task_type'], params)
+            future_history = executor.submit(
+                build_chat_history,
+                params['chat_session_id'],
+                params['user_email'],
+                params['task_type'],
+                blog_id=params.get('blog_id'),
+                image_id=params.get('image_id'),
+            )
+
         logging.info(f"user email:{params['user_email']}")
 
         # Check if this is a multi-audience request
@@ -266,13 +278,9 @@ def promptflow_local(test_num:int, req):
         results['no_of_iterations'] = params['no_of_iterations']
         results['llm_logs'] = json.dumps(comprehensive_llm_logs)
 
-        chat_history = build_chat_history(
-            params['chat_session_id'],
-            params['user_email'],
-            params['task_type'],
-            blog_id=params.get('blog_id'),
-            image_id=params.get('image_id')
-        )
+        # Collect parallel results (blocks until both complete; re-raises any exception)
+        query_with_critical_instructions = future_query.result()
+        chat_history = future_history.result()
 
         logging.info(f"Chat history: {chat_history}")
         _,trimmed_conversation = format_conversation(history=chat_history)
