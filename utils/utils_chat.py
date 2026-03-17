@@ -1209,16 +1209,16 @@ async def _execute_query_with_retry(
             time_needed = max_ml_endpoint_time + min_fallback_time_needed + preemptive_total_buffer
             
             if time_remaining < time_needed:
-                logging.warning(f"[Iteration {iteration}] ⏱️ TIMING CONSTRAINT DETECTED")
+                logging.warning(f"[Iteration {iteration}] TIMING CONSTRAINT DETECTED")
                 logging.warning(f"[Iteration {iteration}] Time remaining: {time_remaining}s, Ideal time: {time_needed}s")
-                logging.warning(f"[Iteration {iteration}] Note: Both ML and fallback are slow (~120s each) due to 70+ sec queries")
+                logging.warning(f"[Iteration {iteration}] Note: Both ML and fallback are slow")
                 logging.warning(f"[Iteration {iteration}] Proceeding with ML endpoint, but timing is tight - fallback may have limited time")
                 flush_logs()
             else:
-                logging.info(f"[Iteration {iteration}] ⏱️ Time check OK: {time_remaining}s remaining, {time_needed}s needed")
+                logging.info(f"[Iteration {iteration}] Time check OK: {time_remaining}s remaining, {time_needed}s needed")
 
         if execution_rag_type == "azure_ml_endpoint":
-            # 🔄 SINGLE ML ENDPOINT ATTEMPT (no retries)
+            # SINGLE ML ENDPOINT ATTEMPT (no retries)
             attempt_start = time.time()
             try:
                 logging.info(f"[Iteration {iteration}]  Attempting ML Endpoint (Single attempt, no retries)...")
@@ -1273,7 +1273,7 @@ async def _execute_query_with_retry(
                 ml_error_details = str(timeout_err)
                 fallback_reason = f"ML Endpoint Timeout: {ml_error_details}"
                 fallback_used = True
-                logging.error(f"[Iteration {iteration}] 🚨 ML ENDPOINT TIMEOUT CAUGHT (Exception Handler)")
+                logging.error(f"[Iteration {iteration}] ML ENDPOINT TIMEOUT CAUGHT (Exception Handler)")
                 logging.error(f"[Iteration {iteration}]  ML Endpoint TIMEOUT after {ml_attempt_duration}s")
                 logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
                 logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
@@ -1323,7 +1323,7 @@ async def _execute_query_with_retry(
                 
                 # Switch to Azure Function as fallback ONLY after error confirmed
                 execution_rag_type = "azure_function"
-                logging.error(f"[Iteration {iteration}] 🔴 **CRITICAL: FALLBACK TRIGGERED**")
+                logging.error(f"[Iteration {iteration}] **CRITICAL: FALLBACK TRIGGERED**")
                 logging.error(f"[Iteration {iteration}] Switching FROM: 'azure_ml_endpoint' TO: 'azure_function'")
                 logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
                 logging.info(f"[Iteration {iteration}] Starting Azure Function RAG as fallback...")
@@ -1419,7 +1419,7 @@ async def _execute_query_with_retry(
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Azure Function Latency: {az_func_duration}s | Total Time: {total_time}s")
                 logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
-                logging.info(f"[Iteration {iteration}] ✅ FALLBACK RECOVERY SUCCESSFUL")
+                logging.info(f"[Iteration {iteration}] FALLBACK RECOVERY SUCCESSFUL")
             else:
                 logging.info(f"[Iteration {iteration}] Azure Function RAG SUCCESS")
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
@@ -1432,7 +1432,7 @@ async def _execute_query_with_retry(
 
         error_details = f"{type(outer_error).__name__}: {outer_error}"
         total_time = round(time.time() - start_time, 2)
-        logging.error(f"[Iteration {iteration}] 🔴 FATAL ERROR after {total_time}s - {error_details}", exc_info=True)
+        logging.error(f"[Iteration {iteration}] FATAL ERROR after {total_time}s - {error_details}", exc_info=True)
 
         metrics.append(_collect_llm_metrics(
             start_time=start_time if 'start_time' in locals() else time.time(),
@@ -1980,7 +1980,8 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         )
         
         # Get LLM instance - direct call, no RAG pipeline
-        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000)
+        # Use task='follow_up' for correct timeout (45s) instead of default 'response' (360s)
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000, task='follow_up')
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(followup_prompt)
@@ -2190,20 +2191,20 @@ def parse_followup_response(response_text, task_type, audiences_list):
     logging.info("[parse_followup_response] Raw GPT follow-up response:\n" + response_text)
 
     try:
-        # ✅ Extract main prompt title (case-insensitive, accepts small variations)
+        # Extract main prompt title (case-insensitive, accepts small variations)
         title_match = re.search(r"(?i)prompt\s*title[:\-]?\s*(.+)", response_text)
         if title_match:
             generated_title = title_match.group(1).strip()
             logging.info(f"[parse_followup_response] ✅ Extracted Prompt Title: '{generated_title}'")
         else:
-            logging.warning("[parse_followup_response] ⚠︝ Prompt title not found in GPT response.")
+            logging.warning("[parse_followup_response] Prompt title not found in GPT response.")
             generated_title = f"{task_type} - {audience_names_formatted}"
     except Exception as e:
         logging.error(f"[parse_followup_response] Error extracting prompt title: {e}")
         generated_title = f"{task_type} - {audience_names_formatted}"
 
     try:
-        # ✅ Handle both new structured (numbered) and fallback non-numbered formats
+        # Handle both new structured (numbered) and fallback non-numbered formats
         patterns = [
             # For numbered format (recommended by new Jinja)
             r"\d+\.\s*Title[:\-]?\s*(.*?)\s*Question[:\-]?\s*(.*?)(?=\n\d+\.|$)",
@@ -2214,7 +2215,7 @@ def parse_followup_response(response_text, task_type, audiences_list):
         for pattern in patterns:
             matches = re.findall(pattern, response_text, re.DOTALL)
             if matches:
-                logging.info(f"[parse_followup_response] ✅ Found {len(matches)} follow-up question(s) using pattern: {pattern[:30]}...")
+                logging.info(f"[parse_followup_response] Found {len(matches)} follow-up question(s) using pattern: {pattern[:30]}...")
                 for title, question in matches:
                     followup_questions.append({
                         "title": title.strip(),
