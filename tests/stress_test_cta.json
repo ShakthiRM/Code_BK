@@ -1,5 +1,5 @@
 {
-  "total_tests": 15,
+  "total_tests": 50,
   "num_workers": 1,
   "base_payload": {
     "parameters": {
