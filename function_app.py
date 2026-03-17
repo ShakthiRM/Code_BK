@@ -2,7 +2,9 @@
 #sudo docker compose --profile all up
 
 import azure.functions as func
+import azure.durable_functions as df
 import logging
+import uuid
 import pyodbc
 import pandas as pd
 import json
@@ -3651,4 +3653,480 @@ def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
             }),
             mimetype="application/json",
             status_code=500
+        )
+
+
+# ============================================================================
+# AZURE DURABLE FUNCTIONS - ASYNC PROMPTFLOW ORCHESTRATION
+# ============================================================================
+# 
+# This section implements Azure Durable Functions alongside the existing 
+# synchronous promptflow endpoint. Use /api/promptflow_durable for async 
+# processing with polling-based status checks.
+#
+# Endpoints:
+#   POST /api/promptflow_durable      - Start async orchestration (returns instance_id)
+#   GET  /api/promptflow_durable/{id} - Check status and get result
+#
+# ============================================================================
+
+@app.function_name(name="promptflow_durable_starter")
+@app.route(route="promptflow_durable", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.durable_client_input(client_name="client")
+async def promptflow_durable_starter(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    """
+    HTTP Starter for Durable Functions promptflow orchestration.
+    
+    Starts the orchestration asynchronously and returns immediately with an instance_id.
+    The client can then poll the status endpoint to check progress and get the result.
+    
+    Request:
+        POST /api/promptflow_durable
+        Content-Type: application/json
+        Body: Same as /api/promptflow
+        {
+            "parameters": {
+                "user_email": "string",
+                "chat_session_id": "string",
+                "query": "string",
+                "audience_selected": "string",
+                "audience_row_key": "string",
+                "task_type": "string",
+                ...
+            }
+        }
+    
+    Response:
+        HTTP 202 (Accepted):
+        {
+            "instance_id": "unique-orchestration-id",
+            "request_id": "short-tracking-id",
+            "status_url": "/api/promptflow_durable/{instance_id}",
+            "message": "Orchestration started. Poll status_url for results."
+        }
+    
+    Error:
+        HTTP 400/500: {"error": "error message", "request_id": "..."}
+    """
+    # Generate unique request_id for end-to-end tracing
+    request_id = str(uuid.uuid4())[:8]
+    logging.info(f"[DURABLE-STARTER][{request_id}] Received request")
+    
+    try:
+        # Parse the request body
+        try:
+            req_body = req.get_json()
+            logging.info(f"[DURABLE-STARTER][{request_id}] Parsed JSON body successfully")
+        except ValueError as ve:
+            logging.error(f"[DURABLE-STARTER][{request_id}] FAILED: Invalid JSON - {ve}")
+            return func.HttpResponse(
+                json.dumps({"error": "Invalid JSON in request body", "request_id": request_id}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Log key parameters for debugging
+        params = req_body.get("parameters", {})
+        logging.info(f"[DURABLE-STARTER][{request_id}] user_email: {params.get('user_email', 'N/A')}")
+        logging.info(f"[DURABLE-STARTER][{request_id}] task_type: {params.get('task_type', 'N/A')}")
+        logging.info(f"[DURABLE-STARTER][{request_id}] audiences_count: {len(params.get('audiences_list', []))}")
+        logging.info(f"[DURABLE-STARTER][{request_id}] chat_session_id: {params.get('chat_session_id', 'N/A')}")
+        
+        # Add tracking metadata to payload
+        req_body["_request_id"] = request_id
+        req_body["_start_time"] = time.time()
+        
+        # Start the orchestration with the request parameters
+        instance_id = await client.start_new(
+            orchestration_function_name="promptflow_orchestrator",
+            client_input=req_body
+        )
+        
+        logging.info(f"[DURABLE-STARTER][{request_id}] Started orchestration: instance_id={instance_id}")
+        
+        # Return immediately with status URLs
+        response_body = {
+            "instance_id": instance_id,
+            "request_id": request_id,
+            "status_url": f"/api/promptflow_durable/{instance_id}",
+            "message": "Orchestration started. Poll status_url for results."
+        }
+        
+        return func.HttpResponse(
+            json.dumps(response_body),
+            status_code=202,
+            mimetype="application/json"
+        )
+        
+    except Exception as e:
+        logging.exception(f"[DURABLE-STARTER][{request_id}] FATAL: Failed to start - {e}")
+        return func.HttpResponse(
+            json.dumps({"error": f"Failed to start orchestration: {str(e)}", "request_id": request_id}),
+            status_code=500,
+            mimetype="application/json"
+        )
+
+
+@app.function_name(name="promptflow_durable_status")
+@app.route(route="promptflow_durable/{instance_id}", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+@app.durable_client_input(client_name="client")
+async def promptflow_durable_status(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    """
+    Status endpoint for checking Durable Functions orchestration progress.
+    
+    Includes custom_status for real-time stage tracking.
+    
+    Request:
+        GET /api/promptflow_durable/{instance_id}
+    
+    Response:
+        Running (HTTP 202):
+        {
+            "instance_id": "...",
+            "runtime_status": "Running",
+            "custom_status": {"stage": "ACTIVITY_RUNNING", "message": "..."},
+            "message": "Orchestration is still running. Continue polling."
+        }
+        
+        Completed (HTTP 200):
+        {
+            "instance_id": "...",
+            "runtime_status": "Completed",
+            "custom_status": {"stage": "COMPLETED", ...},
+            "output": { ... full promptflow response ... }
+        }
+        
+        Failed (HTTP 500):
+        {
+            "instance_id": "...", 
+            "runtime_status": "Failed",
+            "custom_status": {"stage": "FAILED", ...},
+            "error": "error details"
+        }
+    """
+    try:
+        instance_id = req.route_params.get("instance_id")
+        
+        if not instance_id:
+            return func.HttpResponse(
+                json.dumps({"error": "instance_id is required"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Get the orchestration status (without history for performance)
+        status = await client.get_status(instance_id, show_history=False, show_history_output=False)
+        
+        if status is None:
+            logging.warning(f"[DURABLE-STATUS] No orchestration found: {instance_id}")
+            return func.HttpResponse(
+                json.dumps({"error": f"No orchestration found with instance_id: {instance_id}"}),
+                status_code=404,
+                mimetype="application/json"
+            )
+        
+        runtime_status = status.runtime_status.name if status.runtime_status else "Unknown"
+        
+        response_body = {
+            "instance_id": instance_id,
+            "runtime_status": runtime_status,
+            "created_time": status.created_time.isoformat() if status.created_time else None,
+            "last_updated_time": status.last_updated_time.isoformat() if status.last_updated_time else None,
+            "custom_status": status.custom_status  # Exposes stage tracking from orchestrator
+        }
+        
+        if runtime_status == "Completed":
+            logging.info(f"[DURABLE-STATUS] Orchestration completed: {instance_id}")
+            response_body["output"] = status.output
+            return func.HttpResponse(
+                json.dumps(response_body, default=str),
+                status_code=200,
+                mimetype="application/json"
+            )
+        elif runtime_status == "Failed":
+            logging.error(f"[DURABLE-STATUS] Orchestration failed: {instance_id}")
+            response_body["error"] = str(status.output) if status.output else "Unknown error"
+            return func.HttpResponse(
+                json.dumps(response_body, default=str),
+                status_code=500,
+                mimetype="application/json"
+            )
+        elif runtime_status == "Terminated":
+            logging.warning(f"[DURABLE-STATUS] Orchestration terminated: {instance_id}")
+            response_body["message"] = "Orchestration was terminated"
+            return func.HttpResponse(
+                json.dumps(response_body, default=str),
+                status_code=410,  # Gone
+                mimetype="application/json"
+            )
+        else:
+            # Still running (Pending, Running)
+            response_body["message"] = "Orchestration is still running. Continue polling."
+            return func.HttpResponse(
+                json.dumps(response_body, default=str),
+                status_code=202,
+                mimetype="application/json"
+            )
+            
+    except Exception as e:
+        logging.exception(f"[DURABLE-STATUS] Error checking status for {instance_id}: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": f"Failed to check status: {str(e)}"}),
+            status_code=500,
+            mimetype="application/json"
+        )
+
+
+@app.function_name(name="promptflow_orchestrator")
+@app.orchestration_trigger(context_name="context")
+def promptflow_orchestrator(context: df.DurableOrchestrationContext):
+    """
+    Orchestrator function that coordinates the promptflow workflow.
+    
+    This orchestrator calls the main promptflow activity function.
+    It provides built-in retry logic, state persistence, and stage tracking
+    via custom_status (visible when polling the status endpoint).
+    
+    Stages (tracked via custom_status):
+        - STARTING: Orchestration initialized
+        - ACTIVITY_RUNNING: Executing promptflow activity (RAG + LLM)
+        - COMPLETED: Orchestration completed successfully
+        - FAILED: Orchestration failed
+    
+    The orchestrator preserves state across potential restarts and provides
+    automatic retry for transient failures.
+    """
+    # Get the input parameters passed from the HTTP starter
+    input_params = context.get_input()
+    request_id = input_params.get("_request_id", "unknown")
+    
+    # Stage 1: STARTING
+    context.set_custom_status({
+        "stage": "STARTING",
+        "message": "Orchestration initialized",
+        "request_id": request_id,
+        "timestamp": context.current_utc_datetime.isoformat()
+    })
+    
+    # Only log on first execution (not on replays)
+    if not context.is_replaying:
+        logging.info(f"[ORCHESTRATOR][{request_id}] Starting promptflow orchestration")
+    
+    # Define retry policy for the activity
+    retry_options = df.RetryOptions(
+        first_retry_interval_in_milliseconds=5000,  # 5 seconds
+        max_number_of_attempts=3
+    )
+    
+    try:
+        # Stage 2: ACTIVITY_RUNNING
+        context.set_custom_status({
+            "stage": "ACTIVITY_RUNNING",
+            "message": "Executing promptflow activity (RAG + LLM generation)",
+            "request_id": request_id,
+            "timestamp": context.current_utc_datetime.isoformat()
+        })
+        
+        if not context.is_replaying:
+            logging.info(f"[ORCHESTRATOR][{request_id}] Calling activity_run_promptflow with retry policy")
+        
+        # Call the main promptflow activity
+        result = yield context.call_activity_with_retry(
+            name="activity_run_promptflow",
+            retry_options=retry_options,
+            input_=input_params
+        )
+        
+        # Stage 3: COMPLETED
+        context.set_custom_status({
+            "stage": "COMPLETED",
+            "message": "Orchestration completed successfully",
+            "request_id": request_id,
+            "timestamp": context.current_utc_datetime.isoformat()
+        })
+        
+        if not context.is_replaying:
+            logging.info(f"[ORCHESTRATOR][{request_id}] Activity completed successfully")
+        
+        return result
+        
+    except Exception as e:
+        # Stage: FAILED
+        context.set_custom_status({
+            "stage": "FAILED",
+            "message": f"Orchestration failed: {str(e)}",
+            "error_type": type(e).__name__,
+            "request_id": request_id,
+            "timestamp": context.current_utc_datetime.isoformat()
+        })
+        
+        logging.exception(f"[ORCHESTRATOR][{request_id}] FAILED after retries: {e}")
+        return {
+            "status": "error",
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "request_id": request_id,
+            "message": "Orchestration failed after retries"
+        }
+
+
+@app.function_name(name="activity_run_promptflow")
+@app.activity_trigger(input_name="input_params")
+def activity_run_promptflow(input_params: dict) -> dict:
+    """
+    Activity function that executes the main promptflow logic.
+    
+    This wraps the existing promptflow_local function to enable:
+    - Automatic retries on transient failures
+    - State persistence across function restarts
+    - Comprehensive stage logging for debugging
+    
+    Logging Stages:
+        - INIT: Activity started
+        - PARSE: Creating mock request
+        - PROMPTFLOW: Calling promptflow_local
+        - VALIDATE: Checking response validity
+        - FILTER: Filtering testing keys
+        - COMPLETE: Activity finished successfully
+        - ERROR: Activity failed
+    
+    Args:
+        input_params: Dictionary containing the request payload
+            (same structure as POST /api/promptflow body)
+    
+    Returns:
+        Dictionary containing the promptflow response
+        (same structure as /api/promptflow response)
+    """
+    request_id = input_params.get("_request_id", "unknown")
+    start_time = time.time()
+    
+    def log_stage(stage: str, message: str, elapsed: float = None):
+        """Helper to log with consistent format including request_id and stage"""
+        elapsed_str = f" [{elapsed:.2f}s]" if elapsed is not None else ""
+        logging.info(f"[ACTIVITY][{request_id}][{stage}] {message}{elapsed_str}")
+    
+    log_stage("INIT", "Activity started")
+    
+    # Log input summary
+    params = input_params.get("parameters", {})
+    log_stage("INIT", f"user_email={params.get('user_email', 'N/A')}, task_type={params.get('task_type', 'N/A')}")
+    log_stage("INIT", f"audiences_count={len(params.get('audiences_list', []))}, chat_session_id={params.get('chat_session_id', 'N/A')}")
+    
+    try:
+        # Stage: PARSE - Create mock request
+        log_stage("PARSE", "Creating mock request object")
+        
+        class MockRequest:
+            def __init__(self, json_data):
+                self._json = json_data
+            
+            def get_json(self):
+                return self._json
+        
+        mock_req = MockRequest(input_params)
+        parse_elapsed = time.time() - start_time
+        log_stage("PARSE", "Mock request created successfully", parse_elapsed)
+        
+        # Stage: PROMPTFLOW - Execute main logic
+        log_stage("PROMPTFLOW", "Calling promptflow_local...")
+        promptflow_start = time.time()
+        
+        output, status_code = promptflow_local(test_num=None, req=mock_req)
+        
+        promptflow_elapsed = time.time() - promptflow_start
+        log_stage("PROMPTFLOW", f"Completed with status_code={status_code}", promptflow_elapsed)
+        
+        # Stage: VALIDATE - Check response validity
+        log_stage("VALIDATE", "Checking response validity")
+        responses = output.get('responses', [])
+        is_valid = has_valid_response(responses)
+        log_stage("VALIDATE", f"Response valid={is_valid}, responses_count={len(responses)}")
+        
+        if status_code == 200 and not is_valid:
+            log_stage("VALIDATE", "WARNING: All LLM responses are invalid")
+            output["status"] = "error"
+            output["error"] = "All LLM responses are invalid"
+        
+        # Stage: FILTER - Remove testing keys
+        log_stage("FILTER", "Filtering testing keys from output")
+        filtered_output = dict(filter(lambda item: item[0] not in TESTING_KEYS, output.items()))
+        log_stage("FILTER", f"Filtered output keys: {list(filtered_output.keys())[:10]}...")  # Show first 10 keys
+        
+        # Add comprehensive metadata about the durable execution
+        total_elapsed = time.time() - start_time
+        filtered_output["_durable_metadata"] = {
+            "request_id": request_id,
+            "activity_latency": round(total_elapsed, 2),
+            "promptflow_latency": round(promptflow_elapsed, 2),
+            "status_code": status_code,
+            "execution_mode": "durable_function",
+            "response_valid": is_valid,
+            "responses_count": len(responses)
+        }
+        
+        log_stage("COMPLETE", f"Activity finished successfully with status_code={status_code}", total_elapsed)
+        
+        return filtered_output
+        
+    except Exception as e:
+        elapsed = time.time() - start_time
+        log_stage("ERROR", f"FAILED: {type(e).__name__}: {e}", elapsed)
+        logging.exception(f"[ACTIVITY][{request_id}][ERROR] Full traceback:")
+        
+        return {
+            "status": "error",
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "request_id": request_id,
+            "_durable_metadata": {
+                "request_id": request_id,
+                "activity_latency": round(elapsed, 2),
+                "status_code": 500,
+                "execution_mode": "durable_function",
+                "failed_at_stage": "PROMPTFLOW"  # Most likely failure point
+            }
+        }
+
+
+@app.function_name(name="promptflow_durable_terminate")
+@app.route(route="promptflow_durable/{instance_id}/terminate", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.durable_client_input(client_name="client")
+async def promptflow_durable_terminate(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    """
+    Terminate a running orchestration.
+    
+    Request:
+        POST /api/promptflow_durable/{instance_id}/terminate
+    
+    Response:
+        HTTP 200: {"status": "terminated", "instance_id": "..."}
+    """
+    try:
+        instance_id = req.route_params.get("instance_id")
+        
+        if not instance_id:
+            return func.HttpResponse(
+                json.dumps({"error": "instance_id is required"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        reason = "Terminated by user request"
+        await client.terminate(instance_id, reason)
+        
+        logging.info(f"[DURABLE] Terminated orchestration: {instance_id}")
+        
+        return func.HttpResponse(
+            json.dumps({"status": "terminated", "instance_id": instance_id, "reason": reason}),
+            status_code=200,
+            mimetype="application/json"
+        )
+        
+    except Exception as e:
+        logging.exception(f"[DURABLE] Error terminating orchestration: {e}")
+        return func.HttpResponse(
+            json.dumps({"error": f"Failed to terminate: {str(e)}"}),
+            status_code=500,
+            mimetype="application/json"
         )
