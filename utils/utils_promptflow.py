@@ -288,9 +288,11 @@ def promptflow_local(test_num:int, req):
         starttime = datetime.now(timezone.utc)
 
         # Insert initial response asynchronously to avoid blocking main request path
+        # Extract instance_id if present (from Durable Functions)
+        instance_id = params.get('_instance_id')
         db_insert_thread = threading.Thread(
             target=insert_initial_response,
-            args=(params['task_type'], params, trimmed_conversation),
+            args=(params['task_type'], params, trimmed_conversation, instance_id),
             daemon=False,
         )
         db_insert_thread.start()

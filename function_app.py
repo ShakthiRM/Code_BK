@@ -3930,6 +3930,12 @@ def promptflow_orchestrator(context: df.DurableOrchestrationContext):
         if not context.is_replaying:
             logging.info(f"[ORCHESTRATOR][{request_id}] Calling activity_run_promptflow with retry policy")
         
+        # Inject instance_id into params so it can be stored in DB
+        if "parameters" in input_params:
+            input_params["parameters"]["_instance_id"] = context.instance_id
+        else:
+            input_params["_instance_id"] = context.instance_id
+        
         # Call the main promptflow activity
         result = yield context.call_activity_with_retry(
             name="activity_run_promptflow",
@@ -4130,3 +4136,204 @@ async def promptflow_durable_terminate(req: func.HttpRequest, client: df.Durable
             status_code=500,
             mimetype="application/json"
         )
+
+
+# ============================================================================
+# UNIFIED ASYNC ENDPOINT: Single endpoint for start + poll
+# ============================================================================
+@app.function_name(name="promptflow_async")
+@app.route(route="promptflow_async", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+@app.durable_client_input(client_name="client")
+async def promptflow_async(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    """
+    Unified async endpoint that combines start and poll operations.
+    
+    This endpoint simplifies client integration by using a single URL for both:
+    1. Starting a new orchestration (when no instance_id provided)
+    2. Polling orchestration status (when instance_id is provided)
+    
+    Request:
+        POST /api/promptflow_async
+        Content-Type: application/json
+        
+        To START a new orchestration:
+        {
+            "parameters": {
+                "user_email": "string",
+                "chat_session_id": "string",
+                "query": "string",
+                "audiences_list": [...],
+                "task_type": "string",
+                ...
+            }
+        }
+        
+        To POLL an existing orchestration:
+        {
+            "instance_id": "string"
+        }
+    
+    Response:
+        When STARTING (HTTP 202):
+        {
+            "status": "accepted",
+            "instance_id": "string",
+            "request_id": "string",
+            "message": "Orchestration started"
+        }
+        
+        When POLLING - Running (HTTP 202):
+        {
+            "status": "running",
+            "instance_id": "string",
+            "runtime_status": "Running",
+            "custom_status": {...}
+        }
+        
+        When POLLING - Completed (HTTP 200):
+        {
+            "status": "completed",
+            "instance_id": "string",
+            "output": {...}  // Full promptflow response
+        }
+        
+        When POLLING - Failed (HTTP 200):
+        {
+            "status": "failed",
+            "instance_id": "string",
+            "error": "..."
+        }
+    """
+    try:
+        req_body = req.get_json()
+    except ValueError:
+        return func.HttpResponse(
+            json.dumps({"error": "Invalid JSON in request body"}),
+            status_code=400,
+            mimetype="application/json"
+        )
+    
+    # Check if this is a poll request (instance_id provided)
+    instance_id = req_body.get("instance_id")
+    
+    if instance_id:
+        # ===== POLL MODE =====
+        logging.info(f"[ASYNC] Polling status for instance_id: {instance_id}")
+        
+        try:
+            status = await client.get_status(instance_id)
+            
+            if status is None:
+                return func.HttpResponse(
+                    json.dumps({"error": f"No orchestration found with instance_id: {instance_id}"}),
+                    status_code=404,
+                    mimetype="application/json"
+                )
+            
+            runtime_status = status.runtime_status.name if status.runtime_status else "Unknown"
+            custom_status = status.custom_status or {}
+            
+            # Check if completed
+            if runtime_status == "Completed":
+                logging.info(f"[ASYNC] Orchestration {instance_id} completed")
+                return func.HttpResponse(
+                    json.dumps({
+                        "status": "completed",
+                        "instance_id": instance_id,
+                        "runtime_status": runtime_status,
+                        "output": status.output
+                    }, default=str),
+                    status_code=200,
+                    mimetype="application/json"
+                )
+            
+            # Check if failed
+            elif runtime_status == "Failed":
+                logging.warning(f"[ASYNC] Orchestration {instance_id} failed")
+                return func.HttpResponse(
+                    json.dumps({
+                        "status": "failed",
+                        "instance_id": instance_id,
+                        "runtime_status": runtime_status,
+                        "error": str(status.output) if status.output else "Unknown error",
+                        "custom_status": custom_status
+                    }, default=str),
+                    status_code=200,
+                    mimetype="application/json"
+                )
+            
+            # Still running
+            else:
+                logging.info(f"[ASYNC] Orchestration {instance_id} still running: {runtime_status}")
+                return func.HttpResponse(
+                    json.dumps({
+                        "status": "running",
+                        "instance_id": instance_id,
+                        "runtime_status": runtime_status,
+                        "custom_status": custom_status
+                    }, default=str),
+                    status_code=202,
+                    mimetype="application/json"
+                )
+                
+        except Exception as e:
+            logging.exception(f"[ASYNC] Error polling status: {e}")
+            return func.HttpResponse(
+                json.dumps({"error": f"Failed to check status: {str(e)}"}),
+                status_code=500,
+                mimetype="application/json"
+            )
+    
+    else:
+        # ===== START MODE =====
+        logging.info("[ASYNC] Starting new orchestration")
+        
+        # Validate required parameters
+        parameters = req_body.get("parameters", {})
+        if not parameters:
+            return func.HttpResponse(
+                json.dumps({"error": "Missing 'parameters' in request body"}),
+                status_code=400,
+                mimetype="application/json"
+            )
+        
+        # Generate request_id for tracing
+        request_id = str(uuid.uuid4())[:8]
+        start_time = datetime.now(timezone.utc).isoformat()
+        
+        # Inject tracing metadata
+        req_body["_request_id"] = request_id
+        req_body["_start_time"] = start_time
+        
+        logging.info(f"[ASYNC][{request_id}] Starting orchestration for user={parameters.get('user_email')}, task={parameters.get('task_type')}")
+        
+        try:
+            # Start the orchestration
+            instance_id = await client.start_new(
+                orchestration_function_name="promptflow_orchestrator",
+                client_input=req_body
+            )
+            
+            logging.info(f"[ASYNC][{request_id}] Orchestration started: instance_id={instance_id}")
+            
+            return func.HttpResponse(
+                json.dumps({
+                    "status": "accepted",
+                    "instance_id": instance_id,
+                    "request_id": request_id,
+                    "message": "Orchestration started. Poll this endpoint with instance_id to check status."
+                }),
+                status_code=202,
+                mimetype="application/json"
+            )
+            
+        except Exception as e:
+            logging.exception(f"[ASYNC][{request_id}] Failed to start orchestration: {e}")
+            return func.HttpResponse(
+                json.dumps({
+                    "error": f"Failed to start orchestration: {str(e)}",
+                    "request_id": request_id
+                }),
+                status_code=500,
+                mimetype="application/json"
+            )

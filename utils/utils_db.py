@@ -347,7 +347,7 @@ def update_response_failed(response_unformatted, retriever_type, rag_type, aoai_
     cursor.close()
     conn.close()
 
-def insert_initial_response(task_type, params, trimmed_conversation):
+def insert_initial_response(task_type, params, trimmed_conversation, instance_id=None):
     """
     Insert initial WIP response record into the database.
 
@@ -355,6 +355,7 @@ def insert_initial_response(task_type, params, trimmed_conversation):
         task_type (str): Type of task (e.g., "Blog Review & Refine", "Image").
         params (dict): Request parameters including audiences, user info, query.
         trimmed_conversation (str): Trimmed conversation history.
+        instance_id (str, optional): Durable Functions orchestration instance ID.
 
     Returns:
         None
@@ -373,7 +374,7 @@ def insert_initial_response(task_type, params, trimmed_conversation):
     base_fields = [
         "Partitionkey", "RowKey", "ChatSessionID", "user_email", "model_selected", "audience_row_key",
         "query", "conversation", "search_intents", "current_msg_intent",
-        "start_time", "status", "feedback", "task_type", "audience_selected", "tasks", "audience_id"
+        "start_time", "status", "feedback", "task_type", "audience_selected", "tasks", "audience_id", "instance_id"
     ]
 
     model_selected, _ = get_task_config(task='response')
@@ -382,7 +383,7 @@ def insert_initial_response(task_type, params, trimmed_conversation):
         DEFAULT_PARTITION_KEY, params['row_key'], params['chat_session_id'], params['user_email'],
         params.get('model_selected', model_selected), audience_row_keys, params['query'], trimmed_conversation,
         '', '', datetime.now(timezone.utc), 'WIP', params['feedback'], params['task_type'],
-        audience_selected_names, params['tasks'], audience_ids
+        audience_selected_names, params['tasks'], audience_ids, instance_id
     ]
 
     if task_type == "Blog Review & Refine" and params.get('blog_id'):
