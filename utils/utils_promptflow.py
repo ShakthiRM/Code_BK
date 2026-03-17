@@ -15,7 +15,7 @@ from utils.utils_chat import (
         is_multi_audience_request, run_multi_audience_queries,
         format_multi_audience_responses, generate_similarities_differences, update_followups, unified_message_prompt,
         generate_unified_message, get_persona_details, format_reply, replace_format_reply,
-        DEFAULT_RETRIEVER, convert_html_to_markdown
+        DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
@@ -296,6 +296,14 @@ def promptflow_local(test_num:int, req):
             daemon=False,
         )
         db_insert_thread.start()
+        # CRITICAL: Wait for initial insert to complete before proceeding
+        # If we don't wait, timeout might occur before row is created in database
+        # Then the UPDATE will fail because the row doesn't exist (causes NULL in backend table)
+        db_insert_thread.join(timeout=30)
+        if not db_insert_thread.is_alive():
+            logging.info("Initial database row created successfully")
+        else:
+            logging.error("WARNING: Initial insert thread still running after 30 seconds - row may not exist for update later!")
 
         # Create new event loop for this thread if needed
         try:
@@ -437,7 +445,7 @@ def promptflow_local(test_num:int, req):
                 # Wait for database update with timeout to ensure unified message is saved
                 db_update_thread.join(timeout=30)
                 if not db_update_thread.is_alive():
-                    logging.info("✅ Unified message response saved to database")
+                    logging.info("Unified message response saved to database")
                 else:
                     logging.error("⚠️  CRITICAL: Database update still running - unified message may not be saved!")
 
@@ -730,21 +738,58 @@ def promptflow_local(test_num:int, req):
         results['reply_unformatted'] = db_reply_unformatted
         results['reply_formatted'] = db_reply_formatted
         results['aoai_endpoint'] = combined_llm_url
+        results['rag_type'] = execution_rag_type
 
         endtime = datetime.now(timezone.utc)
 
+        # ════════════════════════════════════════════════════════════════════════
+        # EARLY DB SAVE: Persist response immediately BEFORE follow-up generation
+        # This prevents NULL responses in the backend table when timeout kills the
+        # process during follow-up/similarities generation (which can take 30-60s).
+        # Follow-ups and similarities will be added in a final DB update later.
+        # ════════════════════════════════════════════════════════════════════════
+        logging.info("Performing early DB save of main response (before follow-up generation)")
+        try:
+            early_save_thread = threading.Thread(
+                target=update_ama_response,
+                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+            )
+            early_save_thread.start()
+            early_save_thread.join(timeout=15)
+            if early_save_thread.is_alive():
+                logging.warning("Early DB save still running after 15s - continuing with follow-up generation")
+            else:
+                logging.info("Early DB save completed - response is persisted even if timeout occurs later")
+        except Exception as early_save_err:
+            logging.error(f"Early DB save failed: {early_save_err} - will retry in final save")
+
         # Generate follow-up questions using first audience's data
-        logging.info("Generating follow-up questions")
+        # Time budget check: skip follow-up LLM call if insufficient time remains
+        elapsed_so_far = time.time() - start_time_promptflow
+        followup_time_budget = 60  # seconds needed for follow-up LLM + DB update + response build
+        max_allowed_time = 230  # conservative gateway/APIM timeout limit
         
-        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query_with_critical_instructions,
-            audiences_list=audiences_list, 
-            formatted_responses=formatted_responses,
-            task_type=params['task_type'],
-            conversation=trimmed_conversation,
-            prompt_version=params['prompt_version'],
-            rag_type=execution_rag_type
-        )
+        if elapsed_so_far > (max_allowed_time - followup_time_budget):
+            logging.warning(f"TIME BUDGET EXCEEDED for follow-up generation: {elapsed_so_far:.1f}s elapsed, only {max_allowed_time - elapsed_so_far:.1f}s remaining (need {followup_time_budget}s). Using fallback follow-ups.")
+            flush_logs()
+            generated_title = f"{params['task_type']} - {audiences_list[0]['audience_selected']}"
+            followup_questions = [
+                {"title": "Refine Response", "Question": "How can we improve this response to better address the audience needs?"},
+                {"title": "Expand Details", "Question": "What additional details would strengthen this response?"},
+                {"title": "Adjust Approach", "Question": "What alternative approach might resonate better with this audience?"}
+            ]
+            followup_llm_logs = json.dumps({"status": "skipped", "reason": "time_budget_exceeded", "elapsed_seconds": round(elapsed_so_far, 2)})
+        else:
+            logging.info(f"Generating follow-up questions ({elapsed_so_far:.1f}s elapsed, {max_allowed_time - elapsed_so_far:.1f}s remaining)")
+            generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
+                query=query_with_critical_instructions,
+                audiences_list=audiences_list, 
+                formatted_responses=formatted_responses,
+                task_type=params['task_type'],
+                conversation=trimmed_conversation,
+                prompt_version=params['prompt_version'],
+                rag_type=execution_rag_type
+            )
         # Merge followup logs into comprehensive logs (followup comes after main response)
         comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
 
@@ -772,9 +817,9 @@ def promptflow_local(test_num:int, req):
             results['response_comparison'] = similarities_differences
             results['rag_type'] = execution_rag_type
 
-        # Update response in a separate thread and WAIT for completion to ensure DB consistency
-        # CRITICAL: We MUST wait for the database update to complete before returning
-        # If the request times out before this completes, the response stays NULL in backend table
+        # FINAL DB UPDATE: Add follow-ups, similarities, and comprehensive logs
+        # The main response was already persisted in the early save above,
+        # so even if this fails or times out, the user still sees the response.
         db_update_thread = threading.Thread(
             target=update_ama_response,
             args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
