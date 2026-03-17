@@ -1941,7 +1941,11 @@ def prepare_query(query, task_type, params):
 
 def generate_followup_questions(query, audiences_list, formatted_responses, task_type, conversation, prompt_version,rag_type):
     """
-    Generate follow-up questions based on query and response.
+    Generate follow-up questions based on query and response using direct LLM call.
+    
+    This function uses a direct LLM call instead of the RAG pipeline since all context
+    (query, response, audience, task_type, conversation) is already available in the
+    Jinja template. No retrieval is needed.
 
     Args:
         query (str): Original user query.
@@ -1949,46 +1953,110 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         formatted_responses (list): List of formatted response dictionaries.
         task_type (str): Type of task being performed.
         conversation (str): Conversation history.
-        prompt_version (int): Prompt version to use.
+        prompt_version (int): Prompt version to use (unused, kept for compatibility).
 
     Returns:
         tuple: (generated_title, followup_questions, llm_logs)
     """
+    start_time = time.time()
+    logging.info("Generating follow-up questions (direct LLM call - no RAG)")
+    
     ## Parsing first audience and response for followup
     first_audience = audiences_list[0]
     first_response = formatted_responses[0]
-    response=first_response['reply_unformatted']
-    audience=first_audience['audience_selected']
-    audience_key=first_audience['audience_row_key']
+    response = first_response['reply_unformatted']
+    audience = first_audience['audience_selected']
 
-    template = jinja_env.get_template('followup_prompt.jinja')
+    try:
+        template = jinja_env.get_template('followup_prompt.jinja')
 
-    followup_prompt = template.render(
-        query=query,
-        response_unformatted=response,
-        audience_selected=audience,
-        task_type=task_type,
-        trimmed_conversation=conversation
-    )
-    
+        followup_prompt = template.render(
+            query=query,
+            response_unformatted=response,
+            audience_selected=audience,
+            task_type=task_type,
+            trimmed_conversation=conversation
+        )
+        
+        # Get LLM instance - direct call, no RAG pipeline
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000)
+        
+        # Calculate input tokens
+        input_tokens = num_tokens_from_string(followup_prompt)
+        
+        logging.info(f"Calling LLM for follow-up generation (input tokens: {input_tokens})")
+        
+        # Make direct LLM call - bypasses vector store, embeddings, retrieval
+        response_obj = llm.complete(followup_prompt)
+        followup_response_str = str(response_obj.text).strip()
 
-    res_followup = run_marketingMessagesRAGSimple(
-        audience_row_key=audience_key,
-        query=followup_prompt,
-        conversation="",
-        no_of_iterations=1,
-        prompt_version=prompt_version,
-        task="follow_up",
-        retriever_type="simple",
-        rag_type=rag_type 
-    )
+        # Validate follow-up response
+        validate_llm_response(followup_response_str, context="Follow-up question generation")
+        
+        # Calculate metrics
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        output_tokens = num_tokens_from_string(followup_response_str)
+        
+        llm_logs = {
+            "status": "success",
+            "followup_generated": True,
+            "followup_latency_seconds": latency,
+            "followup_llm_used": f"{deployment_name} - {aoai_endpoint}",
+            "followup_input_tokens": input_tokens,
+            "followup_output_tokens": output_tokens,
+            "followup_success": True,
+            "followup_error": "",
+            "followup_method": "direct_llm",  # Indicates no RAG was used
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        logging.info(f"GPT followup response:\n{followup_response_str}")
+        logging.info(f"Follow-up generation completed in {latency}s (direct LLM)")
+        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
 
-    logging.info(f"GPT followup response:\n{res_followup}")
+        generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audiences_list)
 
-    followup_response_str = res_followup.get("reply", "")
-    generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audiences_list)
-
-    return generated_title, followup_questions, res_followup["llm_logs"]
+        return generated_title, followup_questions, json.dumps(llm_logs)
+        
+    except Exception as e:
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        
+        error_msg = f"Follow-up generation failed: {str(e)}"
+        logging.error(error_msg)
+        
+        llm_logs = {
+            "status": "failure",
+            "followup_generated": False,
+            "followup_latency_seconds": latency,
+            "followup_llm_used": "error",
+            "followup_input_tokens": 0,
+            "followup_output_tokens": 0,
+            "followup_success": False,
+            "followup_error": error_msg,
+            "followup_method": "direct_llm",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        # Return fallback follow-ups
+        fallback_title = f"{task_type} - {audience}"
+        fallback_questions = [
+            {
+                "title": "Refine Response",
+                "Question": "How can we improve this response to better address the audience needs?"
+            },
+            {
+                "title": "Expand Details",
+                "Question": "What additional details would strengthen this response?"
+            },
+            {
+                "title": "Adjust Approach",
+                "Question": "What alternative approach might resonate better with this audience?"
+            }
+        ]
+        
+        return fallback_title, fallback_questions, json.dumps(llm_logs)
 
 
 def generate_followup_questions_unified(query, unified_response, task_type, unified_audience_names):
@@ -2243,7 +2311,6 @@ async def run_multi_audience_queries(
             
             # Get the current event loop
             loop = asyncio.get_running_loop()
-
             result = await loop.run_in_executor(
                 None,
                 lambda: run_marketingMessagesRAGSimple(
