@@ -1898,6 +1898,7 @@ def extract_and_validate_parameters(req):
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),
         'is_unified_message': activity.get("is_unified_message", 0),
         'retriever_type': DEFAULT_RETRIEVER, # NEW PARAMETER
+        '_instance_id': activity.get("_instance_id"),  # Durable Functions instance ID for DB tracking
     }
 
     return params
