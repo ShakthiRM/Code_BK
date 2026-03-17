@@ -1,0 +1,22 @@
+{
+  "total_tests": 50,
+  "num_workers": 1,
+  "base_payload": {
+    "parameters": {
+      "query": "<p><strong>Input</strong>: You are given a set of messaging and positioning (MPF) statements for a product. Critically evaluate each section and refine it to maximize clarity, relevance, differentiation, and strategic fit.</p>  <p><strong>Product Name/Solution Play</strong>:Azure Migrate & Modernize</p>  <p><strong>Hero Statement/Elevator Pitch:</strong> Securely Migrate and Modernize to Accelerate AI Innovation</p>  <p><strong>Positioning Statement:</strong></p>  <div>     Organizations want to innovate with AI but are held back by rising costs, compliance needs, security risks, and complex, fragmented environments. Azure removes these barriers with a unified, secure platform for fast migration and modernization. It delivers elastic scale, pay-as-you-go value, and AI-ready infrastructure. With support for Microsoft and major third-party workloads, Azure gives you a resilient, compliant, end-to-end secure foundation to accelerate innovation. </div>  <p><strong>Messaging Pillars</strong></p>  <p><strong>Pillar 1:</strong> Maximize Business Agility</p>  <p><strong>Reasons to Believe (RTBs)</strong></p>  <ul>     <li>RTB 1: Respond rapidly to changing market & competitor landscapes</li>     <li>RTB 2: Bring new business opportunities to market faster</li> </ul>  <p><strong>Pillar 2:</strong> Unlock AI with Unified Data</p>  <p><strong>Reasons to Believe (RTBs)</strong></p>  <ul>     <li>RTB 1: Unify data estate in Azure</li>     <li>RTB 2: Modernize data for AI integration</li> </ul>  <p><strong>Pillar 3:</strong> Secure from Code to Cloud</p>  <p><strong>Reasons to Believe (RTBs)</strong></p>  <ul>     <li>RTB 1: Platform dedicated to security, resilience, and sovereignty</li>     <li>RTB 2: Enable cloud-native security</li> </ul>  <p><strong>Evaluation Table (Table 1: Original MPF Evaluation)</strong></p>  <p><strong>Evaluation Criteria (1\u201310 each):</strong></p>  <p>Score each section on all 4 criteria with brief reasoning.</p>  <ul>     <li><strong>Clarity:</strong> How quickly and clearly understandable is the message?</li>     <li><strong>Relevance:</strong> How well does it address the audience\u2019s needs or goals?</li>     <li><strong>Differentiation:</strong> How clearly does it stand apart from competitors? (Deduct points for generic messaging)</li>     <li><strong>Strategic Fit:</strong> Alignment with brand tone and positioning.</li> </ul>  <p><strong>Refinement Table (Table 2: Refined MPF)</strong></p>  <ul>     <li>Section</li>     <li>Original Content</li>     <li>Refined Content</li>     <li>Why Refined Version is Better</li> </ul>  <p><strong>Refinement Requirements:</strong></p>  <ul>     <li>Simplify for clarity and strengthen differentiation.</li>     <li>Keep confident, human tone aligned with trust and empowerment.</li>     <li>Maintain RTBs in bullet format, ranked by impact within each pillar.</li> </ul>  <p><strong>Summary of Performance</strong></p>  <p>Compare Original vs Refined scores across all 4 evaluation criteria (Clarity, Relevance, Differentiation, Strategic Fit).</p>  <p>For each section (Hero Statement, Positioning Statement, Pillar 1, Pillar 2, Pillar 3):</p>  <ul>     <li>Original Score</li>     <li>Refined Score</li>     <li>Improvement Indicator (Improved/Neutral/Declined)</li> </ul>",
+      "audiences_list": [
+        {
+          "audience_row_key": "532d45c4-16d5-475d-9851-d289491e4307",
+          "audience_id": "itdm",
+          "audience_selected": "ITDM"
+        }
+      ],
+      "user_email": "v-njailwal@microsoft.com",
+      "user_name": "Nilay Jailwal (LATENTVIEW ANALYTICS CORPORATION)",
+      "task_type": "Messaging & Positioning Framework (MPF) Refinement",
+      "tasks": "optimize",
+      "chat_session_id": "8050a541-6fg0b7-4ffc-ab4d-c06bfb6d318f",
+      "row_key": "a091f452-133d-4953-fg8984-851bd351bbd5"
+    }
+  }
+}
