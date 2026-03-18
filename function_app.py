@@ -126,18 +126,6 @@ class UploadSuccessResponse(BaseModel):
     success: bool = True
     data: UploadSuccessData
 
-class ValidateExtractData(BaseModel):
-    doc_id: str
-    file_size: int
-    file_type: str
-    status: str
-    extracted_data: dict
-
-class ValidateExtractResponse(BaseModel):
-    success: bool = True
-    data: ValidateExtractData
-
-
 MULTIMODAL_CONTAINER="ama-blog-content"
 # DOCUMENTINTELLIGENCE_ENDPOINT="https://cap-dev-dms-di.cognitiveservices.azure.com/"
 # account_url = "https://capdevdmssecurestorage.blob.core.windows.net"
@@ -3127,17 +3115,6 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         logging.info(f"[VALIDATE_EXTRACT] DB record created (status=pending_upload)")
         
-        response_data = ValidateExtractResponse(
-            success=True,
-            data=ValidateExtractData(
-                doc_id=doc_id,
-                file_size=len(file_content),
-                file_type=file_ext,
-                status="completed",
-                extracted_data=extraction_result.get('data', {})
-            )
-        )
-        
         thread = threading.Thread(
             target=async_upload_and_update,
             args=(doc_id, file_name, file_content, user_email),
@@ -3148,7 +3125,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         logging.info(f"[VALIDATE_EXTRACT] Background upload thread started (doc_id={doc_id})")
         
         return func.HttpResponse(
-            json.dumps(response_data.model_dump(mode='json'), ensure_ascii=False),
+            json.dumps(extraction_result, ensure_ascii=False),
             status_code=200, mimetype="application/json"
         )
         
