@@ -15,11 +15,11 @@ import time
 import concurrent.futures
 from pprint import pformat
 import uuid
+import threading
 import json
 import requests
-from docx import Document
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 # from rich.pretty import pretty_repr
 
 from azure.storage.blob import (    
@@ -32,7 +32,7 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, get_user_uploads, mark_upload_deleted
+from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted
 from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
@@ -48,6 +48,7 @@ from utils.utils_sharepoint import (
     upload_file,
     validate_and_extract_content,
     _get_content_type,
+    async_upload_and_update,
     SPN_CLIENT_ID, 
     TENANT_ID, 
     SITE_ID,
@@ -122,6 +123,17 @@ class UploadSuccessData(BaseModel):
 class UploadSuccessResponse(BaseModel):
     success: bool = True
     data: UploadSuccessData
+
+class ValidateExtractData(BaseModel):
+    doc_id: str
+    file_size: int
+    file_type: str
+    status: str
+    extracted_data: dict
+
+class ValidateExtractResponse(BaseModel):
+    success: bool = True
+    data: ValidateExtractData
 
 
 MULTIMODAL_CONTAINER="ama-blog-content"
@@ -2829,40 +2841,6 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 def test_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
     """
     Test SharePoint Graph API access using Azure Managed Identity.
-    
-    This endpoint verifies that the managed identity can:
-    1. Acquire an access token
-    2. Connect to Microsoft Graph API
-    3. Access SharePoint site information
-    4. Retrieve drive and folder contents
-    
-    Request:
-        Method: GET
-        URL: /api/test_sharepoint
-        
-    Response:
-        Success (HTTP 200):
-        {
-            "status": "success",
-            "site_root": {
-                "id": "<site_id>",
-                "name": "<site_name>",
-                "webUrl": "<url>"
-            },
-            "drive": {
-                "id": "<drive_id>",
-                "name": "<drive_name>",
-                "owner": "<owner_name>"
-            },
-            "root_items_count": <count>,
-            "root_items": [<item_details>]
-        }
-        
-        Error (HTTP 500):
-        {
-            "status": "error",
-            "error": "<error_message>"
-        }
     """
     try:
         logging.info("SharePoint access test initiated")
@@ -2961,59 +2939,6 @@ def explore_folder(req: func.HttpRequest) -> func.HttpResponse:
 def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
     """
     Upload file to SharePoint and record metadata in SQL table.
-    
-    This endpoint accepts a file upload via multipart form data and uploads it to SharePoint,
-    then records all metadata in the SQL database.
-    
-    Request:
-        Method: POST
-        URL: /api/upload_text_to_sharepoint
-        Content-Type: multipart/form-data
-        
-        Form Fields:
-        - file: The file to upload (required)
-        - doc_id: Document Identifier (required)
-        - user_email: User's email address (required)
-        
-    Response:
-        Success (HTTP 200):
-        {
-            "success": true,
-            "data": {
-                "doc_id": "doc_01JXZQ2E7YQ2Q1W0A8K3T9M4Y6",
-                "fileName": "ama-input.pdf",
-                "contentType": "application/pdf",
-                "sizeBytes": 182734,
-                "CreatedTime": "2026-02-26T10:15:21Z"
-            }
-        }
-        
-        Error (HTTP 400):
-        {
-            "success": false,
-            "error": {
-                "code": "VALIDATION_ERROR",
-                "message": "File is required"
-            }
-        }
-        
-        Error (HTTP 415):
-        {
-            "success": false,
-            "error": {
-                "code": "UNSUPPORTED_FILE_TYPE",
-                "message": "Supported file types are PDF, DOCX, CSV, XLSX, XLS"
-            }
-        }
-        
-        Error (HTTP 413):
-        {
-            "success": false,
-            "error": {
-                "code": "FILE_TOO_LARGE",
-                "message": "File exceeds max allowed size of 10 MB"
-            }
-        }
     """
     try:
         # Parse multipart form data
@@ -3096,69 +3021,6 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
 def read_document(req: func.HttpRequest) -> func.HttpResponse:
     """
     Read and extract structured content from SharePoint documents using MarkItDown with Azure Document Intelligence.
-    
-    Uses Azure Document Intelligence for intelligent document analysis with support for:
-    - Any document format (PDF, DOCX, XLSX, CSV, TXT, Images, etc.)
-    - Section-wise structured extraction with headlines and content hierarchy
-    - Markdown conversion with HTML formatting for tables and lists
-    - Fallback to basic extraction if Document Intelligence is unavailable
-    
-    Request:
-        Method: POST
-        URL: /api/read_document
-        Content-Type: application/json
-        
-        Body:
-        {
-            "item_id": "<sharepoint_item_id>",  # Required - SharePoint file item ID
-            "drive_id": "<custom_drive_id>"     # Optional - Custom drive ID (uses default if omitted)
-        }
-        
-    Response:
-        Success (HTTP 200):
-        {
-            "status": "success",
-            "file_name": "<filename>",
-            "file_size": <bytes>,
-            "Response": {
-                "sections": [
-                    {
-                        "headline": "<h1>Section Title</h1>",
-                        "content": [
-                            "<p>Paragraph text</p>",
-                            "<table>...</table>",
-                            "<ul><li>List item</li></ul>",
-                            "<ol><li>Ordered item</li></ol>"
-                        ],
-                        "subsections": [
-                            {
-                                "headline": "<h2>Subsection Title</h2>",
-                                "content": [...],
-                                "subsections": [...]
-                            }
-                        ]
-                    }
-                ]
-            }
-        }
-        
-        Error (HTTP 400):
-        {
-            "success": false,
-            "error": {
-                "code": "VALIDATION_ERROR",
-                "message": "Missing required parameter: item_id"
-            }
-        }
-        
-        Error (HTTP 500):
-        {
-            "success": false,
-            "error": {
-                "code": "EXTRACTION_FAILED|DOCUMENT_NOT_FOUND|INTERNAL_SERVER_ERROR",
-                "message": "<error_description>"
-            }
-        }
         
     """
     try:
@@ -3203,130 +3065,103 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
 @app.function_name(name="ValidateAndExtract")
 @app.route(route="validate_and_extract", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
+    doc_id = None
+    
+    def _map_error_code(error_msg: str) -> tuple[int, str]:
+        if any(w in error_msg.lower() for w in ["too large", "too long", "exceeds", "limit"]):
+            return 413, "FILE_TOO_LARGE"
+        if any(w in error_msg.lower() for w in ["unsupported", "format"]):
+            return 415, "UNSUPPORTED_FILE_TYPE"
+        return 400, "VALIDATION_ERROR"
+    
     try:
-        # Parse multipart form data
         form_data = req.form
         files = req.files
         
-        # Validate file upload
-        if 'file' not in files:
-            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="File is required"))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
+        if 'file' not in files or not files['file'].filename:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="File is required")).model_dump()),
+                status_code=400, mimetype="application/json"
+            )
+        
+        user_email = form_data.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="user_email required")).model_dump()),
+                status_code=400, mimetype="application/json"
+            )
         
         uploaded_file = files['file']
-        if not uploaded_file.filename:
-            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="No file selected"))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
-        
-        doc_id = str(uuid.uuid4())
-        user_email = form_data.get("user_email")
-        
-        if not user_email:
-            err = ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="user_email required"))
-            return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=400)
-        
         file_name = uploaded_file.filename
         file_content = uploaded_file.read()
         file_ext = os.path.splitext(file_name)[1].lstrip('.')
+        doc_id = str(uuid.uuid4())
         
-        # Create initial upload record
+        logging.info(f"[VALIDATE_EXTRACT] Starting extraction for {file_name} (doc_id={doc_id}, user={user_email})")
+        
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
         extraction_result = validate_and_extract_content(file_content, file_name, max_pages=10)
-        logging.info(f"[VALIDATE_EXTRACT_API] Extraction result: success={extraction_result.get('success')}, error={extraction_result.get('error')}")
         
-        if not extraction_result["success"]:
-            error_msg = extraction_result["error"]
-        
-            status_code = 400
-            error_code = "VALIDATION_ERROR"
-
-            # Check for File Size / Payload limits (30MB or 30k chars)
-            if any(word in error_msg.lower() for word in ["too large", "exceeds", "limit"]):
-                status_code = 413
-                error_code = "FILE_TOO_LARGE"
+        if not extraction_result.get("success"):
+            error_msg = extraction_result.get("error", "Extraction failed")
+            status_code, error_code = _map_error_code(error_msg)
             
-            # Check for File Type support
-            elif "unsupported" in error_msg.lower() or "format" in error_msg.lower():
-                status_code = 415
-                error_code = "UNSUPPORTED_FILE_TYPE"
+            logging.warning(f"[VALIDATE_EXTRACT] Extraction failed: {error_code} - {error_msg}")
             
-            # Log the failure in DB
-            update_upload_status(
-                doc_id, file_name, user_email, 
-                status='failed', 
-                error_message=error_msg, 
-                status_code=status_code
-            )
+            try:
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=status_code)
+            except Exception as e:
+                logging.error(f"[VALIDATE_EXTRACT] DB update failed: {e}")
             
-            # Construct the exact JSON structure requested
-            error_payload = {
-                "success": False,
-                "error": {
-                    "code": error_code,
-                    "message": error_msg
-                }
-            }
-
             return func.HttpResponse(
-                json.dumps(error_payload), 
-                mimetype="application/json", 
-                status_code=status_code
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code=error_code, message=error_msg)).model_dump()),
+                status_code=status_code, mimetype="application/json"
             )
-
-        # 3. Handle Success
-        try:
-            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='success')
-            logging.info(f"[VALIDATE_EXTRACT_API] Upload status updated to success for doc_id: {doc_id}")
-        except Exception as db_error:
-            logging.error(f"[VALIDATE_EXTRACT_API] Failed to update success status: {str(db_error)}")
         
-        # Build success response with extraction result + additional metadata
-        success_response = {
-            "success": True,
-            "data": {
-                "doc_id": doc_id,
-                "file_size": len(file_content),
-                "file_type": file_ext,
-                **extraction_result.get('data', extraction_result) # Include all extraction result fields
-                
-            }
-        }
+        logging.info(f"[VALIDATE_EXTRACT] Extraction completed")
         
-        logging.info(f"[VALIDATE_EXTRACT_API] Returning success response for doc_id: {doc_id}")
+        update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='pending_upload')
+        
+        logging.info(f"[VALIDATE_EXTRACT] DB record created (status=pending_upload)")
+        
+        response_data = ValidateExtractResponse(
+            success=True,
+            data=ValidateExtractData(
+                doc_id=doc_id,
+                file_size=len(file_content),
+                file_type=file_ext,
+                status="completed",
+                extracted_data=extraction_result.get('data', {})
+            )
+        )
+        
+        thread = threading.Thread(
+            target=async_upload_and_update,
+            args=(doc_id, file_name, file_content, user_email),
+            daemon=True
+        )
+        thread.start()
+        
+        logging.info(f"[VALIDATE_EXTRACT] Background upload thread started (doc_id={doc_id})")
+        
         return func.HttpResponse(
-            json.dumps(success_response, ensure_ascii=False, indent=2),
-            mimetype="application/json",
-            status_code=200
+            json.dumps(response_data.model_dump(mode='json'), ensure_ascii=False),
+            status_code=200, mimetype="application/json"
         )
         
     except Exception as e:
-        error_type = type(e).__name__
-        error_msg = str(e)
-        logging.error(f"[VALIDATE_EXTRACT_API] [FAILED] Exception type: {error_type}", exc_info=True)
-        logging.error(f"[VALIDATE_EXTRACT_API] [FAILED] Error message: {error_msg}", exc_info=True)
+        logging.error(f"[VALIDATE_EXTRACT] CRITICAL ERROR: {str(e)}", exc_info=True)
         
-        # Update DB with error status if doc_id and user_email were created
-        if doc_id and file_name and user_email:
+        if doc_id:
             try:
-                update_upload_status(
-                    doc_id=doc_id,
-                    file_name=file_name,
-                    user_email=user_email,
-                    status='failed',
-                    error_message=error_msg,
-                    status_code=500
-                )
-                logging.info(f"[VALIDATE_EXTRACT_API] Upload status updated to failed for doc_id: {doc_id}")
-            except Exception as db_error:
-                logging.error(f"[VALIDATE_EXTRACT_API] Failed to update error status in DB: {str(db_error)}")
+                update_upload_status(doc_id, form_data.get('file', {}).filename or 'unknown', form_data.get('user_email', ''), status='failed', error_message=str(e), status_code=500)
+            except:
+                pass
         
-        # Return error response using Pydantic models
-        err = ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=error_msg))
         return func.HttpResponse(
-            json.dumps(err.model_dump()),
-            status_code=500,
-            mimetype="application/json"
+            json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e))).model_dump()),
+            status_code=500, mimetype="application/json"
         )
 
 
@@ -3388,136 +3223,6 @@ def delete_document_from_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         logging.error(f"Error in delete_document_from_sharepoint: {str(e)}", exc_info=True)
         return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
 
-
-@app.function_name(name="ListUserDocuments")
-@app.route(route="my_blogs", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def my_blogs(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Get list of documents uploaded by user
-    
-    Request (JSON):
-        {
-            "parameters": {
-                "user_email": "john@company.com"
-            }
-        }
-    """
-    try:
-        req_json = req.get_json()
-        user_email = req_json.get("parameters", {}).get("user_email")
-        
-        if not user_email:
-            return func.HttpResponse(json.dumps({"error": "Missing user_email"}), status_code=400, mimetype="application/json")
-        
-        # QUERY: SELECT FROM DocumentUpload table
-        uploads = get_user_uploads(user_email=user_email)
-        
-        files = []
-        for upload in uploads:
-            files.append({
-                "doc_id": upload.get('DocId'),
-                "file_name": upload.get('FileName'),
-                "file_type": upload.get('FileType'),
-                "status": upload.get('Status'),
-                "created_time": upload.get('CreatedTime').isoformat() if isinstance(upload.get('CreatedTime'), (datetime,)) else str(upload.get('CreatedTime')),
-                "updated_time": upload.get('UpdatedTime').isoformat() if isinstance(upload.get('UpdatedTime'), (datetime,)) else str(upload.get('UpdatedTime')),
-                "file_size": upload.get('FileSizeBytes'),
-                "url": upload.get('SharepointWebUrl')
-            })
-        
-        return func.HttpResponse(
-            json.dumps({"status": "success", "total": len(files), "files": files}),
-            status_code=200,
-            mimetype="application/json"
-        )
-    
-    except Exception as e:
-        logging.error(f"Error in my_blogs: {str(e)}", exc_info=True)
-        return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
-
-
-@app.function_name(name="PreviewDocument")
-@app.route(route="preview", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def preview(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Preview document content
-    
-    Request (JSON):
-        {
-            "parameters": {
-                "user_email": "john@company.com",
-                "file_name": "document.pdf"
-            }
-        }
-    """
-    try:
-        req_json = req.get_json()
-        params = req_json.get("parameters", {})
-        user_email = params.get("user_email")
-        file_name = params.get("file_name")
-        
-        if not user_email or not file_name:
-            return func.HttpResponse(json.dumps({"error": "Missing parameters: user_email, file_name"}), status_code=400, mimetype="application/json")
-        
-        # QUERY: SELECT FROM DocumentUpload (get one record)
-        upload_record = get_upload_record(file_name, user_email)
-        
-        if not upload_record:
-            return func.HttpResponse(json.dumps({"error": "Document not found"}), status_code=404, mimetype="application/json")
-        
-        if upload_record.get('UserEmail') != user_email:
-            return func.HttpResponse(json.dumps({"error": "Unauthorized"}), status_code=403, mimetype="application/json")
-        
-        token = get_access_token_via_workload_identity_federation()
-        drive_info = get_site_drive_info(SITE_ID, token)
-        drive_id = drive_info.get('id')
-        
-        result = extract_text_from_document(
-            drive_id=drive_id,
-            item_id=upload_record.get('SharepointItemId'),
-            file_name=upload_record.get('FileName'),
-            token=token
-        )
-        
-        if result.get('status') == 'success':
-            return func.HttpResponse(
-                json.dumps({
-                    "status": "success",
-                    "content": result.get('content'),
-                    "truncated": result.get('content_truncated'),
-                    "file_name": upload_record.get('FileName')
-                }),
-                status_code=200,
-                mimetype="application/json"
-            )
-        else:
-            return func.HttpResponse(json.dumps({"status": "failed", "error": result.get('error')}), status_code=500, mimetype="application/json")
-    
-    except Exception as e:
-        logging.error(f"Error in preview: {str(e)}", exc_info=True)
-        return func.HttpResponse(json.dumps({"error": str(e)}), status_code=500, mimetype="application/json")
-    
-
-def sample_ml(endpoint_url, headers, payload):
-    try:
-        response = requests.post(endpoint_url, headers=headers, json=payload, timeout=60)
-
-        if response.status_code == 200:
-            return {
-                "status": "success",
-                "message": response.text
-            }
-        else:
-            return {
-                "status": "error",
-                "message": response.text
-            }
-
-    except Exception as e:
-        return {
-            "status": "error",
-            "message": str(e)
-        }
 
 @app.function_name(name="CallSampleEndpoint")
 @app.route(route="call-sample-endpoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)

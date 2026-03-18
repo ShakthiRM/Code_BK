@@ -1388,17 +1388,6 @@ def insert_upload_record(
 ) -> bool:
     """
     Insert new upload record in DocumentUpload table with Status='pending'
-    
-    Args:
-        doc_id: Document ID (from form input)
-        user_email: User email address
-        file_name: Original file name
-        file_type: File type/extension
-        status_code: HTTP status code (optional, defaults to None)
-        extraction_method: Extraction method used (optional, defaults to None)
-        
-    Returns:
-        bool: True if insertion successful
     """
     try:
         conn = get_sql_connection()
@@ -1458,23 +1447,6 @@ def update_upload_status(
 ) -> bool:
     """
     Update upload status in DocumentUpload table
-    
-    Args:
-        doc_id: Document ID from input form (maps to DocId column in database)
-        file_name: File name
-        user_email: User email address
-        status: New status (pending, uploading, success, failed)
-        sharepoint_item_id: SharePoint file ID
-        sharepoint_folder_path: SharePoint folder path
-        sharepoint_drive_id: SharePoint drive ID
-        sharepoint_web_url: SharePoint web URL
-        file_size_bytes: File size in bytes
-        error_message: Error details if status='failed'
-        status_code: HTTP status code (200, 400, 413, 422, 500, etc.)
-        extraction_method: Extraction method used (azure-document-intelligence, pypdf, python-docx, etc.)
-        
-    Returns:
-        bool: True if successful
     """
     try:
         conn = get_sql_connection()
@@ -1548,14 +1520,6 @@ def update_upload_status(
 def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str = None) -> Optional[Dict]:
     """
     Get upload record by doc_id and user_email, or by file_name and user_email
-    
-    Args:
-        doc_id: Document ID (primary key for lookup)
-        file_name: File name (alternative lookup key if doc_id not provided)
-        user_email: User email address
-        
-    Returns:
-        Dict: Upload record or None if not found
     """
     try:
         # Must have user_email
@@ -1613,56 +1577,6 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
         return None
 
 
-def get_user_uploads(
-    user_email: str,
-    limit: int = 100
-) -> List[Dict]:
-    """
-    Get all uploads for a specific user
-    
-    Args:
-        user_email: User email address
-        limit: Maximum records to return (default: 100)
-        
-    Returns:
-        List[Dict]: List of upload records sorted by UpdatedTime DESC
-    """
-    try:
-        conn = get_sql_connection()
-        cursor = conn.cursor()
-        
-        # Ensure limit is a positive integer
-        limit = max(1, min(int(limit), 10000))
-        
-        query = f"""
-        SELECT TOP {limit}
-            DocId, FileName, FileType, UserEmail,
-            SharepointFolderPath, SharepointItemId, SharepointDriveId,
-            SharepointWebUrl, FileSizeBytes, Status, ErrorMessage,
-            CreatedTime
-        FROM staging.{DOC_UPLOAD_TABLE}
-        WHERE UserEmail = ? AND Status != 'deleted'
-        ORDER BY UpdatedTime DESC
-        """
-        
-        cursor.execute(query, (user_email,))
-        rows = cursor.fetchall()
-        
-        # Map to list of dictionaries
-        columns = [desc[0] for desc in cursor.description]
-        records = [dict(zip(columns, row)) for row in rows]
-        
-        cursor.close()
-        conn.close()
-        
-        logging.info(f"Retrieved {len(records)} uploads for {user_email}")
-        return records
-        
-    except Exception as e:
-        logging.error(f"[ERROR] Failed to get user uploads: {str(e)}", exc_info=True)
-        return []
-
-
 def mark_upload_deleted(
     doc_id: str = None,
     file_name: str = None,
@@ -1670,14 +1584,6 @@ def mark_upload_deleted(
 ) -> bool:
     """
     Mark upload as deleted and create audit trail record
-    
-    Args:
-        doc_id: Document ID (primary key) - OR file_name if doc_id not provided
-        file_name: File name - OR user_email if using positional args
-        user_email: User email address
-        
-    Returns:
-        bool: True if successful
     """
     try:
         # Must have user_email

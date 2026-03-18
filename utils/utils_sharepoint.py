@@ -19,7 +19,6 @@ from typing import List, Dict, Optional
 from io import BytesIO
 from docx import Document
 from PIL import Image
-import pypdf
 import pandas as pd
 from markitdown import MarkItDown
 from azure.ai.documentintelligence import DocumentIntelligenceClient
@@ -27,6 +26,7 @@ from azure.ai.documentintelligence.models import DocumentContentFormat
 import markdown
 from html.parser import HTMLParser
 from openai import AzureOpenAI
+from utils.utils_db import update_upload_status
 
 logger = logging.getLogger(__name__)
 
@@ -637,10 +637,13 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
         
         # Debug logging
         logger.info(f"[VALIDATE_EXTRACT] DI result - pages: {page_count}, content length: {len(markdown_text)}, max_pages: {max_pages}")
+
+        if not markdown_text:
+            return {"success": False, "error": "Document contains no readable text."}
         
         if page_count > max_pages:
             logger.warning(f"[VALIDATE_EXTRACT] Page limit exceeded: {page_count} > {max_pages}")
-            return {"success": False, "error": f"Document too long ({page_count} pages). Max allowed: {max_pages}."}
+            return {"success": False, "error": f"Document too long ({page_count}pages), Max allowed({max_pages}pages)."}
         if len(markdown_text) > 30000:
             logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > 30000")
             return {"success": False, "error": "Content exceeds 30,000 character limit."}
@@ -661,7 +664,9 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
         )
 
         completion = oai_client.beta.chat.completions.parse(
-            model="gpt-4.1-nano_ama_app_dz",
+            model="gpt-4.1-mini_ama_app_dz",
+            temperature=0,
+            top_p=1,
             messages=[
                 {"role": "system", "content": "You are a strategic analyst specializing in industry frameworks."},
                 {"role": "user", "content": final_prompt} # <-- PASS THE RENDERED PROMPT HERE
@@ -683,6 +688,49 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
     except Exception as e:
         logger.error(f"[EXTRACT_ERROR] {str(e)}", exc_info=True)
         return {"success": False, "error": str(e)}
+
+def async_upload_and_update(doc_id, file_name, file_content, user_email):
+    try:
+        logging.info(f"[ASYNC_UPLOAD] Starting background upload (doc_id={doc_id}, file={file_name})")
+        
+        token = get_access_token_via_workload_identity_federation() 
+        site_drive = get_site_drive_info(SITE_ID, token)
+        drive_id = site_drive.get('id')
+        
+        upload_result = upload_file(
+            drive_id=drive_id,
+            folder_path=SHAREPOINT_MAIN_FOLDER,
+            file_name=file_name,
+            file_content=file_content,
+            token=token,
+            user_email=user_email
+        )
+        
+        if upload_result.get("status") != "success":
+            logging.error(f"[ASYNC_UPLOAD] Upload failed: {upload_result.get('error')}")
+            update_upload_status(doc_id, file_name, user_email, status='failed')
+            return
+        
+        update_upload_status(
+            doc_id=doc_id,
+            file_name=file_name,
+            user_email=user_email,
+            status='success',
+            sharepoint_item_id=upload_result.get('file_id'),
+            sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
+            sharepoint_drive_id=drive_id,
+            sharepoint_web_url=upload_result.get('webUrl'),
+            file_size_bytes=upload_result.get('size')
+        )
+        
+        logging.info(f"[ASYNC_UPLOAD] Upload completed successfully (doc_id={doc_id}, url={upload_result.get('webUrl')})")
+        
+    except Exception as e:
+        logging.error(f"[ASYNC_UPLOAD] CRITICAL ERROR (doc_id={doc_id}): {str(e)}", exc_info=True)
+        try:
+            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=str(e))
+        except:
+            logging.error(f"[ASYNC_UPLOAD] Failed to update DB for doc_id={doc_id}")
     
 
 def extract_content_with_document_intelligence(file_content: bytes, file_name: str) -> Dict:
@@ -1041,21 +1089,21 @@ def extract_text_from_document(
                     extraction_method = "docx_error"
                     text = f"[Error reading DOCX file: {str(de)}]"
             
-            # Try PDF
-            elif lower_name.endswith('.pdf'):
-                try:
-                    from pypdf import PdfReader
-                    bio = io.BytesIO(file_content)
-                    reader = pypdf.PdfReader(bio)
-                    pages = []
-                    for page in reader.pages:
-                        pages.append(page.extract_text() or "")
-                    text = "\n".join(pages)
-                    extraction_method = "pypdf"
-                except ImportError:
-                    logger.warning("pypdf not installed, returning raw content")
-                    extraction_method = "raw_binary"
-                    text = f"[Binary content: {len(file_content)} bytes]"
+            # # Try PDF
+            # elif lower_name.endswith('.pdf'):
+            #     try:
+            #         from pypdf import PdfReader
+            #         bio = io.BytesIO(file_content)
+            #         reader = pypdf.PdfReader(bio)
+            #         pages = []
+            #         for page in reader.pages:
+            #             pages.append(page.extract_text() or "")
+            #         text = "\n".join(pages)
+            #         extraction_method = "pypdf"
+            #     except ImportError:
+            #         logger.warning("pypdf not installed, returning raw content")
+            #         extraction_method = "raw_binary"
+            #         text = f"[Binary content: {len(file_content)} bytes]"
             
             # Try Excel file
             elif lower_name.endswith(('.xlsx', '.xls')):
