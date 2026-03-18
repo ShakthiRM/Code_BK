@@ -5,6 +5,7 @@ import re
 import time
 import asyncio
 import nest_asyncio
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import datetime
 from typing import Dict, Any, List, Tuple, Optional
 
@@ -1267,13 +1268,14 @@ async def _execute_query_with_retry(
                 flush_logs()  # Ensure success is logged
                 return response_text, metrics, execution_rag_type
 
-            except requests.exceptions.Timeout as timeout_err:
-                # Handle requests.exceptions.Timeout (includes ConnectTimeout, ReadTimeout, Timeout)
+            except (requests.exceptions.Timeout, FuturesTimeoutError) as timeout_err:
+                # Handle both socket idle timeout and hard wall-clock timeout
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(timeout_err)
-                fallback_reason = f"ML Endpoint Timeout: {ml_error_details}"
+                timeout_kind = "Wall-clock" if isinstance(timeout_err, FuturesTimeoutError) else "Socket idle"
+                fallback_reason = f"ML Endpoint {timeout_kind} Timeout: {ml_error_details}"
                 fallback_used = True
-                logging.error(f"[Iteration {iteration}] ML ENDPOINT TIMEOUT CAUGHT (Exception Handler)")
+                logging.error(f"[Iteration {iteration}] ML ENDPOINT TIMEOUT CAUGHT ({timeout_kind} timeout)")
                 logging.error(f"[Iteration {iteration}]  ML Endpoint TIMEOUT after {ml_attempt_duration}s")
                 logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
                 logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
