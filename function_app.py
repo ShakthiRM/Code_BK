@@ -20,7 +20,6 @@ import uuid
 import threading
 import json
 import requests
-from PIL import Image
 from pydantic import BaseModel
 # from rich.pretty import pretty_repr
 

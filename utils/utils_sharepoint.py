@@ -18,7 +18,6 @@ from azure.identity import ManagedIdentityCredential, ClientAssertionCredential,
 from typing import List, Dict, Optional
 from io import BytesIO
 from docx import Document
-from PIL import Image
 import pandas as pd
 from markitdown import MarkItDown
 from azure.ai.documentintelligence import DocumentIntelligenceClient
