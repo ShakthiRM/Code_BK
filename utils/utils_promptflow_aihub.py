@@ -2,6 +2,7 @@ import requests
 import json
 import logging
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from utils.utils_creds import token_provider_ml
 from utils.utils_app import validate_llm_response, EmptyResponseError
 import os
@@ -41,12 +42,22 @@ def call_azure_ml_endpoint(data):
     }
     
     try:
-        response = requests.post(
-            AI_HUB_ENDPOINT_URL,
-            headers=headers,
-            json=data,
-            timeout=Timeout_Seconds
-        )
+        # Use a thread-based hard wall-clock timeout.
+        # requests.post(timeout=N) only triggers if the socket is IDLE for N seconds.
+        # Azure infra sends TCP keep-alives that reset the idle timer, so the
+        # requests timeout may never fire.  This wrapper kills the call after
+        # Timeout_Seconds of total elapsed wall-clock time.
+        def _do_post():
+            return requests.post(
+                AI_HUB_ENDPOINT_URL,
+                headers=headers,
+                json=data,
+                timeout=(10, Timeout_Seconds)  # (connect=10s, read=TIMEOUT_SECONDS)
+            )
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(_do_post)
+            response = future.result(timeout=Timeout_Seconds)  # Hard wall-clock deadline
         
         # Raise exception for HTTP errors
         response.raise_for_status()
@@ -105,12 +116,16 @@ def call_azure_ml_endpoint(data):
         
         return response_text, metrics
     
-    except requests.exceptions.Timeout as timeout_error:
-        # Handle timeout specifically - this includes ConnectTimeout, ReadTimeout, Timeout
+    except (requests.exceptions.Timeout, FuturesTimeoutError) as timeout_error:
+        # Handle both requests.Timeout (socket idle) and FuturesTimeoutError (wall-clock)
         latency_seconds = round(time.time() - start_time, 2)
-        error_details = f"Timeout Error (after {Timeout_Seconds}s): {str(timeout_error)}"
+        if isinstance(timeout_error, FuturesTimeoutError):
+            timeout_kind = "Wall-clock hard timeout"
+        else:
+            timeout_kind = "Socket idle timeout"
+        error_details = f"{timeout_kind} (after {Timeout_Seconds}s, actual: {latency_seconds}s): {str(timeout_error)}"
         logging.error(f"Azure ML Endpoint timeout: {error_details}")
-        logging.error(f"Request timeout exceeded {Timeout_Seconds} seconds", exc_info=False)
+        logging.error(f"Request timeout exceeded {Timeout_Seconds} seconds ({timeout_kind})", exc_info=False)
         
         # Return empty response and metrics with error details
         error_metrics = [{
@@ -118,6 +133,7 @@ def call_azure_ml_endpoint(data):
             "endpoint_latency_seconds": latency_seconds,
             "status_code": 504,  # Gateway Timeout
             "error_type": type(timeout_error).__name__,
+            "timeout_kind": timeout_kind,
             "is_error": True,
             "timeout_seconds": Timeout_Seconds,
             "timestamp": datetime.now().isoformat()
