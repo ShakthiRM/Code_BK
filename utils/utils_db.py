@@ -1384,8 +1384,8 @@ def insert_upload_record(
     user_email: str,
     file_name: str,
     file_type: str,
-    status_code: Optional[int] = None,
-    extraction_method: Optional[str] = None
+    created_time: Optional[str] = None,
+    status_code: Optional[int] = None
 ) -> bool:
     """
     Insert new upload record in DocumentUpload table with Status='pending'
@@ -1394,27 +1394,28 @@ def insert_upload_record(
         conn = get_sql_connection()
         cursor = conn.cursor()
         
-        curr_time = get_curr_time()
+        # Use provided created_time if available, otherwise use current time
+        insert_created_time = created_time if created_time else get_curr_time()
         
-        if status_code or extraction_method:
+        if status_code:
             query = f"""
             INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-                DocId, FileName, FileType, UserEmail, Status, StatusCode, ExtractionMethod, CreatedTime
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                DocId, FileName, FileType, UserEmail, Status, StatusCode, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """
             cursor.execute(query, (
                 doc_id, file_name, file_type, user_email,
-                'pending', status_code, extraction_method, curr_time
+                'pending', status_code, insert_created_time
             ))
         else:
             query = f"""
             INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-                DocId, FileName, FileType, UserEmail, Status,CreatedTime
+                DocId, FileName, FileType, UserEmail, Status, CreatedTime
             ) VALUES (?, ?, ?, ?, ?, ?)
             """
             cursor.execute(query, (
                 doc_id, file_name, file_type, user_email,
-                'pending', curr_time
+                'pending', insert_created_time
             ))
         
         rows_inserted = cursor.rowcount
@@ -1434,9 +1435,9 @@ def insert_upload_record(
 
 def update_upload_status(
     doc_id: str,
-    file_name: str,
     user_email: str,
     status: str,
+    created_time: Optional[str] = None,
     sharepoint_item_id: Optional[str] = None,
     sharepoint_folder_path: Optional[str] = None,
     sharepoint_drive_id: Optional[str] = None,
@@ -1444,7 +1445,6 @@ def update_upload_status(
     file_size_bytes: Optional[int] = None,
     error_message: Optional[str] = None,
     status_code: Optional[int] = None,
-    extraction_method: Optional[str] = None
 ) -> bool:
     """
     Update upload status in DocumentUpload table
@@ -1453,11 +1453,13 @@ def update_upload_status(
         conn = get_sql_connection()
         cursor = conn.cursor()
         
-        curr_time = get_curr_time()
-        
         # Build dynamic update query
-        updates = ["Status = ?", "UpdatedTime = ?"]
-        params = [status, curr_time]
+        updates = ["Status = ?"]
+        params = [status]
+        
+        if created_time:
+            updates.append("CreatedTime = ?")
+            params.append(created_time)
         
         if sharepoint_item_id:
             updates.append("SharepointItemId = ?")
@@ -1486,10 +1488,6 @@ def update_upload_status(
         if status_code:
             updates.append("StatusCode = ?")
             params.append(status_code)
-        
-        if extraction_method:
-            updates.append("ExtractionMethod = ?")
-            params.append(extraction_method)
         
         # Add where clause - map doc_id parameter to DocId column
         params.append(doc_id)

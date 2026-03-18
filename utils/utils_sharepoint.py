@@ -41,6 +41,8 @@ GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
 SHAREPOINT_MAIN_FOLDER = os.getenv("SHAREPOINT_MAIN_FOLDER", "User Uploaded Documents")
 MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
+SUPPORTED_EXTENSIONS = ['.pdf', '.docx', '.xlsx']
+SUPPORTED_FORMATS = "PDF, DOCX, XLSX,PNG, JPG, JPEG"
 
 
 def _format_exception_error(e: Exception) -> str:
@@ -608,9 +610,9 @@ class MPFExtractionSchema(BaseModel):
             "MESSAGING PILLARS": []
         }
 
-        for i, pillar in enumerate(self.messaging_pillars, 1):
+        for pillar in self.messaging_pillars:
             pillar_entry = {
-                f"Pillar Name {i}": f"<h2>{pillar.pillar_name}</h2>",
+                "Pillar Name": f"<h2>{pillar.pillar_name}</h2>",
                 "Pillar description": f"<p>{pillar.pillar_description or 'N/A'}</p>",
                 "Tagline/Headline [25 char max]": f"<h3>{pillar.tagline_25_char or 'N/A'}</h3>",
                 "Medium copy block [50 words]": f"<p>{pillar.medium_copy_50_words or 'N/A'}</p>",
@@ -622,11 +624,16 @@ class MPFExtractionSchema(BaseModel):
 
 def validate_and_extract_content(file_content: bytes, file_name: str, template_path: str = "templates", max_pages: int = 15) -> Dict:
     try:
-        # 1. Byte and Extension Validation
+        # 1. File Size Validation
         if len(file_content) > 30 * 1024 * 1024:
             return {"success": False, "error": "File size exceeds 30MB limit."}
+        
+        # 2. File Extension Validation
+        file_ext = os.path.splitext(file_name)[1].lower()
+        if file_ext not in SUPPORTED_EXTENSIONS:
+            return {"success": False, "error": f"File format'{file_ext}'is not supported. Supported formats:{SUPPORTED_FORMATS}"}
             
-        # 2. Azure OCR Extraction
+        # 3. Azure OCR Extraction
         credential = DefaultAzureCredential(require_envvar=True)
         di_client = DocumentIntelligenceClient(endpoint=os.getenv("DOCUMENTINTELLIGENCE_ENDPOINT"), credential=credential)
         
@@ -679,9 +686,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
         return {
             "success": True,
             "data": {
-                "status": "completed",
-                "extracted data": parsed_data.to_html_expressions(),
-                "extractedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                "extracted data": parsed_data.to_html_expressions()
             }
         }
 
@@ -716,6 +721,7 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
             file_name=file_name,
             user_email=user_email,
             status='success',
+            created_time=upload_result.get('created'),
             sharepoint_item_id=upload_result.get('file_id'),
             sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
             sharepoint_drive_id=drive_id,
@@ -1301,8 +1307,6 @@ def upload_file(
                     "sharepoint_folder_path": folder_path_clean,
                     "sharepoint_drive_id": drive_id,
                     "created": file_metadata.get('createdDateTime'),
-                    "modified": file_metadata.get('lastModifiedDateTime'),
-                    "upload_timestamp": datetime.now(timezone.utc).isoformat(),
                     "attempts": attempt
                 }
                 
