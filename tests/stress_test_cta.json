@@ -1,0 +1,22 @@
+{
+  "total_tests": 50,
+  "num_workers": 1,
+  "base_payload": {
+    "parameters": {
+      "query": "<p>\tGenerate\t<span>\t\t5\t</span>\tclear, compelling call-to-action (CTA) options for the\t<span>\t\tMicrosoft 365 product\t</span>\t:</p><p>\t<strong>\t\tProduct benefit:\t</strong>\t<span>\t\tHelps you write, analyze, plan, and create faster using AI built into Word, Excel, Outlook, and more.\t</span></p><p>\tUse best practices for CTAs:</p><ul>\t<li>\t\tUse strong, actionable verbs (e.g., Try, Discover, Get, Explore, Start)\t</li>\t<li>\t\tCreate a sense of urgency or benefit (e.g., Now, Today, Instantly)\t</li>\t<li>\t\tKeep it short and direct (3\u20136 words)\t</li>\t<li>\t\tMake the CTA relevant to the benefit or next logical step\t</li>\t<li>\t\tUse emotional or motivational language when appropriate\t</li>\t\t<li>\t\tConsider channel/context: CTAs may appear in website buttons, emails, in-app prompts, or social posts; tone should match.\t</li></ul><p>\tReturn your results in a table with these columns:</p><ol>\t<li>\t\t<strong>\t\t\tCTA Text\t\t</strong>\t</li>\t<li>\t\t<strong>\t\t\tCTA Type\t\t</strong>\t\t(e.g., Primary, Secondary, Button, Link)\t</li>\t<li>\t\t<strong>\t\t\tAction Encouraged\t\t</strong>\t\t(e.g., Sign up,\t\t<u>\t\t\tLearn\t\t</u>\t\tmore, Try free)\t</li>\t<li>\t\t<strong>\t\t\tEmotional Trigger\t\t</strong>\t\t(e.g., urgency, curiosity, empowerment, trust)\t</li>\t<li>\t\t<strong>\t\tBest Channels\t\t</strong>\t</li>\t<li>\t\t<strong>\t\t\tChannel Fit Rationale\t\t</strong>\t</li></ol> <p>After the table, provide a short summary: </p>     <ul>\t<li>2\u20133 strongest CTA\u2019s and why they feel enduring and on-brand. </li>\t    <li>Key emotional and linguistic patterns that make them effective. </li>\t    <li>2\u20133 actionable takeaways for future CTA creation. </li></ul>",
+      "audiences_list": [
+        {
+          "audience_row_key": "d70e06a1-0a07-49dc-9df5-07d7bf11ad02",
+          "audience_id": "developers",
+          "audience_selected": "AI Developer"
+        }
+      ],
+      "user_email": "v-njailwal@microsoft.com",
+      "user_name": "Nilay Jailwal (LATENTVIEW ANALYTICS CORPORATION)",
+      "task_type": "Create Call to Action (CTA)",
+      "tasks": "create",
+      "chat_session_id": "627e3730-fcf8-4924-bedc-19f6c2188960",
+      "row_key": "e31ca9c7-56e9-4d52-b6cd-94fc3f98afd6"
+    }
+  }
+}

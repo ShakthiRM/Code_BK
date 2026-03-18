@@ -42,6 +42,20 @@ from llama_index.core.callbacks import (
 llama_debug = LlamaDebugHandler(print_trace_on_end=True)
 
 
+def flush_logs():
+    """
+    Force flush all log handlers to ensure logs are written to storage.
+    Critical for ensuring logs are persisted before process termination 
+    (especially during timeout scenarios).
+    """
+    try:
+        for handler in logging.root.handlers:
+            handler.flush()
+        logging.getLogger().handlers[0].flush() if logging.getLogger().handlers else None
+    except Exception as e:
+        logging.error(f"Error flushing logs: {e}")
+
+
 """
 Chat Utilities Module
 ======================
@@ -1175,11 +1189,40 @@ async def _execute_query_with_retry(
         logging.info(f"[Iteration {iteration}] RAG_TYPE: '{execution_rag_type}'")
         logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
 
+        # PREEMPTIVE TIMEOUT GUARD: Check if we have enough time for ML endpoint
+        # IMPORTANT: Your queries take 70+ seconds, so we CANNOT use short timeouts
+        # ML endpoint timeout: 120 seconds (to support 70+ sec queries)
+        # Fallback (Azure Function RAG): ~120 seconds (same slow queries, just different path)
+        # Total needed: ~240 seconds
+        # Azure Functions hard limit: 230 seconds - VERY TIGHT!
+        # 
+        # NEW STRATEGY: We will TRY ML endpoint, knowing both paths take ~120s each
+        # If we get close to 230s limit, the Azure Functions runtime ITSELF will force shutdown
+        # This is acceptable because fallback will at least get some time to execute
+        max_ml_endpoint_time = 120  # ML endpoint timeout set in TIMEOUT_SECONDS
+        min_fallback_time_needed = 120  # Fallback needs ~120s for 70+ second queries
+        preemptive_total_buffer = 20  # Safety margin
+        
         if execution_rag_type == "azure_ml_endpoint":
-            # 🔄 SINGLE ML ENDPOINT ATTEMPT (no retries)
+            elapsed_time = round(time.time() - start_time, 2)
+            time_remaining = 230 - elapsed_time  # Azure Functions hard timeout
+            time_needed = max_ml_endpoint_time + min_fallback_time_needed + preemptive_total_buffer
+            
+            if time_remaining < time_needed:
+                logging.warning(f"[Iteration {iteration}] TIMING CONSTRAINT DETECTED")
+                logging.warning(f"[Iteration {iteration}] Time remaining: {time_remaining}s, Ideal time: {time_needed}s")
+                logging.warning(f"[Iteration {iteration}] Note: Both ML and fallback are slow")
+                logging.warning(f"[Iteration {iteration}] Proceeding with ML endpoint, but timing is tight - fallback may have limited time")
+                flush_logs()
+            else:
+                logging.info(f"[Iteration {iteration}] Time check OK: {time_remaining}s remaining, {time_needed}s needed")
+
+        if execution_rag_type == "azure_ml_endpoint":
+            # SINGLE ML ENDPOINT ATTEMPT (no retries)
             attempt_start = time.time()
             try:
                 logging.info(f"[Iteration {iteration}]  Attempting ML Endpoint (Single attempt, no retries)...")
+                flush_logs()  # Ensure this log is persisted
 
                 response_text, ml_metrics = call_azure_ml_endpoint(
                     data={
@@ -1221,38 +1264,46 @@ async def _execute_query_with_retry(
                 logging.info(f"[Iteration {iteration}]  ML Endpoint SUCCESS - Latency: {ml_attempt_duration}s")
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Response retrieved successfully from ML Endpoint")
+                flush_logs()  # Ensure success is logged
                 return response_text, metrics, execution_rag_type
 
             except requests.exceptions.Timeout as timeout_err:
                 # Handle requests.exceptions.Timeout (includes ConnectTimeout, ReadTimeout, Timeout)
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(timeout_err)
-                fallback_reason = f"Timeout Error: {ml_error_details}"
+                fallback_reason = f"ML Endpoint Timeout: {ml_error_details}"
                 fallback_used = True
-                logging.warning(f"[Iteration {iteration}]  ML Endpoint TIMEOUT after {ml_attempt_duration}s")
-                logging.warning(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] ML ENDPOINT TIMEOUT CAUGHT (Exception Handler)")
+                logging.error(f"[Iteration {iteration}]  ML Endpoint TIMEOUT after {ml_attempt_duration}s")
+                logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                flush_logs()  # CRITICAL: Flush logs after timeout
 
             except requests.exceptions.RequestException as req_err:
                 # Catch other requests exceptions (ConnectionError, HTTPError, ProxyError, etc.)
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(req_err)
                 error_type = type(req_err).__name__
-                fallback_reason = f"{error_type}: {ml_error_details}"
+                fallback_reason = f"ML Endpoint {error_type}: {ml_error_details}"
                 fallback_used = True
-                logging.warning(f"[Iteration {iteration}]  ML Endpoint {error_type} after {ml_attempt_duration}s")
-                logging.warning(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}]  ML Endpoint {error_type} after {ml_attempt_duration}s")
+                logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                flush_logs()
 
             except Exception as e:
                 # Catch any other errors (validation, auth, etc.)
                 ml_attempt_duration = round(time.time() - attempt_start, 2)
                 ml_error_details = str(e)
                 error_type = type(e).__name__
-                fallback_reason = f"{error_type}: {ml_error_details}"
+                fallback_reason = f"ML Endpoint {error_type}: {ml_error_details}"
                 fallback_used = True
                 logging.error(f"[Iteration {iteration}]  ML Endpoint {error_type} after {ml_attempt_duration}s")
                 logging.error(f"[Iteration {iteration}] Error: {ml_error_details}")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                flush_logs()
 
-            # Add error metric for ML endpoint failure
+            # Add error metric for ML endpoint failure ONLY if error occurred
             if fallback_used:
                 ml_total_duration = round(time.time() - start_time, 2)
                 error_metric = {
@@ -1269,17 +1320,25 @@ async def _execute_query_with_retry(
                     "timestamp": datetime.utcnow().isoformat()
                 }
                 metrics.append(error_metric)
-            
-            # Switch to Azure Function as fallback
-            execution_rag_type = "azure_function"
-            logging.warning(f"[Iteration {iteration}]  FALLBACK TRIGGERED")
-            logging.warning(f"[Iteration {iteration}] Switching FROM: 'azure_ml_endpoint' TO: 'azure_function'")
-            logging.warning(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
-            logging.info(f"[Iteration {iteration}] Starting Azure Function RAG as fallback...")
+                
+                # Switch to Azure Function as fallback ONLY after error confirmed
+                execution_rag_type = "azure_function"
+                logging.error(f"[Iteration {iteration}] **CRITICAL: FALLBACK TRIGGERED**")
+                logging.error(f"[Iteration {iteration}] Switching FROM: 'azure_ml_endpoint' TO: 'azure_function'")
+                logging.error(f"[Iteration {iteration}] Fallback Reason: {fallback_reason}")
+                logging.info(f"[Iteration {iteration}] Starting Azure Function RAG as fallback...")
+                flush_logs()  # CRITICAL: Flush before starting fallback
 
         if execution_rag_type == "azure_function":
             az_func_start = time.time()
             is_fallback = RAG_TYPE == "azure_ml_endpoint" and fallback_used  # Track if this is fallback
+            
+            logging.info(f"[Iteration {iteration}] ✅ ENTERING AZURE FUNCTION RAG EXECUTION")
+            if is_fallback:
+                logging.info(f"[Iteration {iteration}]  Mode: FALLBACK from ML Endpoint")
+            else:
+                logging.info(f"[Iteration {iteration}]  Mode: PRIMARY execution")
+            flush_logs()
             
             if params.task == "follow_up":
                 qa_prompt = None
@@ -1360,12 +1419,14 @@ async def _execute_query_with_retry(
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Azure Function Latency: {az_func_duration}s | Total Time: {total_time}s")
                 logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
+                logging.info(f"[Iteration {iteration}] FALLBACK RECOVERY SUCCESSFUL")
             else:
                 logging.info(f"[Iteration {iteration}] Azure Function RAG SUCCESS")
                 logging.info(f"[Iteration {iteration}] ✓ Final RAG_TYPE for DB: {execution_rag_type}")
                 logging.info(f"[Iteration {iteration}] Latency: {az_func_duration}s")
                 logging.info(f"[Iteration {iteration}] ════════════════════════════════════════")
             
+            flush_logs()  # Flush after successful execution
             return response_text, metrics, execution_rag_type
     except Exception as outer_error:
 
@@ -1387,7 +1448,8 @@ async def _execute_query_with_retry(
             rag_type=execution_rag_type
         ))
 
-        return None, metrics,execution_rag_type
+        flush_logs()  # CRITICAL: Flush logs even on fatal error
+        return None, metrics, execution_rag_type
 
 async def _run_parallel_queries(
     params: RAGExecutionParams,
@@ -1836,6 +1898,7 @@ def extract_and_validate_parameters(req):
         'questionType_reason': activity.get("questionType_reason", "Default Routing"),
         'is_unified_message': activity.get("is_unified_message", 0),
         'retriever_type': DEFAULT_RETRIEVER, # NEW PARAMETER
+        '_instance_id': activity.get("_instance_id"),  # Durable Functions instance ID for DB tracking
     }
 
     return params
@@ -1879,7 +1942,11 @@ def prepare_query(query, task_type, params):
 
 def generate_followup_questions(query, audiences_list, formatted_responses, task_type, conversation, prompt_version,rag_type):
     """
-    Generate follow-up questions based on query and response.
+    Generate follow-up questions based on query and response using direct LLM call.
+    
+    This function uses a direct LLM call instead of the RAG pipeline since all context
+    (query, response, audience, task_type, conversation) is already available in the
+    Jinja template. No retrieval is needed.
 
     Args:
         query (str): Original user query.
@@ -1887,46 +1954,111 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         formatted_responses (list): List of formatted response dictionaries.
         task_type (str): Type of task being performed.
         conversation (str): Conversation history.
-        prompt_version (int): Prompt version to use.
+        prompt_version (int): Prompt version to use (unused, kept for compatibility).
 
     Returns:
         tuple: (generated_title, followup_questions, llm_logs)
     """
+    start_time = time.time()
+    logging.info("Generating follow-up questions (direct LLM call - no RAG)")
+    
     ## Parsing first audience and response for followup
     first_audience = audiences_list[0]
     first_response = formatted_responses[0]
-    response=first_response['reply_unformatted']
-    audience=first_audience['audience_selected']
-    audience_key=first_audience['audience_row_key']
+    response = first_response['reply_unformatted']
+    audience = first_audience['audience_selected']
 
-    template = jinja_env.get_template('followup_prompt.jinja')
+    try:
+        template = jinja_env.get_template('followup_prompt.jinja')
 
-    followup_prompt = template.render(
-        query=query,
-        response_unformatted=response,
-        audience_selected=audience,
-        task_type=task_type,
-        trimmed_conversation=conversation
-    )
-    
+        followup_prompt = template.render(
+            query=query,
+            response_unformatted=response,
+            audience_selected=audience,
+            task_type=task_type,
+            trimmed_conversation=conversation
+        )
+        
+        # Get LLM instance - direct call, no RAG pipeline
+        # Use task='follow_up' for correct timeout (45s) instead of default 'response' (360s)
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000, task='follow_up')
+        
+        # Calculate input tokens
+        input_tokens = num_tokens_from_string(followup_prompt)
+        
+        logging.info(f"Calling LLM for follow-up generation (input tokens: {input_tokens})")
+        
+        # Make direct LLM call - bypasses vector store, embeddings, retrieval
+        response_obj = llm.complete(followup_prompt)
+        followup_response_str = str(response_obj.text).strip()
 
-    res_followup = run_marketingMessagesRAGSimple(
-        audience_row_key=audience_key,
-        query=followup_prompt,
-        conversation="",
-        no_of_iterations=1,
-        prompt_version=prompt_version,
-        task="follow_up",
-        retriever_type="simple",
-        rag_type=rag_type 
-    )
+        # Validate follow-up response
+        validate_llm_response(followup_response_str, context="Follow-up question generation")
+        
+        # Calculate metrics
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        output_tokens = num_tokens_from_string(followup_response_str)
+        
+        llm_logs = {
+            "status": "success",
+            "followup_generated": True,
+            "followup_latency_seconds": latency,
+            "followup_llm_used": f"{deployment_name} - {aoai_endpoint}",
+            "followup_input_tokens": input_tokens,
+            "followup_output_tokens": output_tokens,
+            "followup_success": True,
+            "followup_error": "",
+            "followup_method": "direct_llm",  # Indicates no RAG was used
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        logging.info(f"GPT followup response:\n{followup_response_str}")
+        logging.info(f"Follow-up generation completed in {latency}s (direct LLM)")
+        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
 
-    logging.info(f"GPT followup response:\n{res_followup}")
+        generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audiences_list)
 
-    followup_response_str = res_followup.get("reply", "")
-    generated_title, followup_questions = parse_followup_response(followup_response_str, task_type, audiences_list)
-
-    return generated_title, followup_questions, res_followup["llm_logs"]
+        return generated_title, followup_questions, json.dumps(llm_logs)
+        
+    except Exception as e:
+        end_time = time.time()
+        latency = round(end_time - start_time, 2)
+        
+        error_msg = f"Follow-up generation failed: {str(e)}"
+        logging.error(error_msg)
+        
+        llm_logs = {
+            "status": "failure",
+            "followup_generated": False,
+            "followup_latency_seconds": latency,
+            "followup_llm_used": "error",
+            "followup_input_tokens": 0,
+            "followup_output_tokens": 0,
+            "followup_success": False,
+            "followup_error": error_msg,
+            "followup_method": "direct_llm",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+        
+        # Return fallback follow-ups
+        fallback_title = f"{task_type} - {audience}"
+        fallback_questions = [
+            {
+                "title": "Refine Response",
+                "Question": "How can we improve this response to better address the audience needs?"
+            },
+            {
+                "title": "Expand Details",
+                "Question": "What additional details would strengthen this response?"
+            },
+            {
+                "title": "Adjust Approach",
+                "Question": "What alternative approach might resonate better with this audience?"
+            }
+        ]
+        
+        return fallback_title, fallback_questions, json.dumps(llm_logs)
 
 
 def generate_followup_questions_unified(query, unified_response, task_type, unified_audience_names):
@@ -2059,20 +2191,20 @@ def parse_followup_response(response_text, task_type, audiences_list):
     logging.info("[parse_followup_response] Raw GPT follow-up response:\n" + response_text)
 
     try:
-        # ✅ Extract main prompt title (case-insensitive, accepts small variations)
+        # Extract main prompt title (case-insensitive, accepts small variations)
         title_match = re.search(r"(?i)prompt\s*title[:\-]?\s*(.+)", response_text)
         if title_match:
             generated_title = title_match.group(1).strip()
             logging.info(f"[parse_followup_response] ✅ Extracted Prompt Title: '{generated_title}'")
         else:
-            logging.warning("[parse_followup_response] ⚠︝ Prompt title not found in GPT response.")
+            logging.warning("[parse_followup_response] Prompt title not found in GPT response.")
             generated_title = f"{task_type} - {audience_names_formatted}"
     except Exception as e:
         logging.error(f"[parse_followup_response] Error extracting prompt title: {e}")
         generated_title = f"{task_type} - {audience_names_formatted}"
 
     try:
-        # ✅ Handle both new structured (numbered) and fallback non-numbered formats
+        # Handle both new structured (numbered) and fallback non-numbered formats
         patterns = [
             # For numbered format (recommended by new Jinja)
             r"\d+\.\s*Title[:\-]?\s*(.*?)\s*Question[:\-]?\s*(.*?)(?=\n\d+\.|$)",
@@ -2083,7 +2215,7 @@ def parse_followup_response(response_text, task_type, audiences_list):
         for pattern in patterns:
             matches = re.findall(pattern, response_text, re.DOTALL)
             if matches:
-                logging.info(f"[parse_followup_response] ✅ Found {len(matches)} follow-up question(s) using pattern: {pattern[:30]}...")
+                logging.info(f"[parse_followup_response] Found {len(matches)} follow-up question(s) using pattern: {pattern[:30]}...")
                 for title, question in matches:
                     followup_questions.append({
                         "title": title.strip(),
@@ -2181,7 +2313,6 @@ async def run_multi_audience_queries(
             
             # Get the current event loop
             loop = asyncio.get_running_loop()
-
             result = await loop.run_in_executor(
                 None,
                 lambda: run_marketingMessagesRAGSimple(

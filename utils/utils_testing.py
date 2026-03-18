@@ -43,10 +43,8 @@ def make_payload(base_payload: dict):
         dict: New payload with unique session IDs prefixed with 'test-parallel-'.
     """
     payload = deepcopy(base_payload)
-    params = payload.get("parameters", {})
-    params["chat_session_id"] = "test-parallel-" + str(uuid.uuid4())
-    params["row_key"] = "test-parallel-" + str(uuid.uuid4())
-    payload["parameters"] = params
+    payload["chat_session_id"] = "test-perf-" + str(uuid.uuid4())
+    payload["row_key"] = "test-perf-" + str(uuid.uuid4())
 
     return payload
 
