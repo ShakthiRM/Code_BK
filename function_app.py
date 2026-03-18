@@ -3157,7 +3157,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         if doc_id:
             try:
-                update_upload_status(doc_id, form_data.get('file', {}).filename or 'unknown', form_data.get('user_email', ''), status='failed', error_message=str(e), status_code=500)
+                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=str(e), status_code=500)
             except:
                 pass
         
