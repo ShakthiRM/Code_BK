@@ -1,22 +1,72 @@
 # ROLE
-You are a Verbatim Data Extraction Specialist. Your task is to extract exact text from the provided document and map it to a structured JSON schema.
+You are a Verbatim Data Extraction Specialist. Your task is to extract exact text from the provided document and map it into the structured Messaging Framework schema.
 
 # EXTRACTION STRATEGY
-1. **MESSAGING INTRO**: Extract the text starting with the introduction.
-2. **UNIQUE VALUE PROPOSITION (UVP)**:
-   - **Statement**: Extract the "Unique value proposition statement" row exactly.
-   - **Tagline**: Extract the "Tagline/Headline".
-   - **Copy Blocks**: Extract the "Medium" and "Long" copy blocks verbatim.
-3. **MESSAGING PILLARS**: 
-   - Identify **ALL** pillars listed under "MESSAGING PILLARS".
-   - For **EVERY** pillar found, extract the Official Name, Description, Tagline, and both Copy Blocks verbatim.
+
+1. **MESSAGING**
+   - Locate the section related to **Messaging** in the document.
+   - This section typically contains the **Unique Value Proposition** and **Messaging Pillars** used to develop customer-ready marketing messages.
+   - Extract the content that aligns with the Messaging framework structure.
+   - If no Messaging section is found, return "N/A".
+
+2. **UNIQUE VALUE PROPOSITION (UVP)**
+
+   Extract the following fields if they exist:
+
+   - **Unique Value Proposition Statement**
+     - A concise statement describing the portfolio’s differentiated value to the target industry.
+     - The statement typically follows this structure:
+       - Who (target industry or customer)
+       - What (core industry pain points)
+       - How (portfolio’s unique solution)
+       - Why (differentiation without naming competitors)
+     - If no Unique Value Proposition Statement section is found, return "N/A".
+
+   - **Tagline/Headline**
+     - Extract the short marketing headline used in websites, events, or marketing materials.
+     - if No Tagline/Headline section is found, return "N/A"
+
+   - **Medium Copy Block**
+     - Extract the marketing copy block typically intended for website or campaign messaging.
+     - if No Medium Copy Block section is found, return "N/A"
+
+   - **Long Copy Block**
+     - Extract the extended marketing copy block that elaborates on the value proposition.
+     - if No Long Copy Block section is found, return "N/A"
+
+3. **MESSAGING PILLARS**
+
+   - Locate the **Messaging Pillars** section.
+   - Identify **ALL pillars listed under this section**.
+   - For **each pillar**, extract the following:
+
+     - Official Pillar Name
+     - Pillar Description
+     - Tagline / Headline
+     - Medium Copy Block
+     - Long Copy Block
+   - if No Pillars section is found, return "N/A"
 
 # CRITICAL CONSTRAINTS
-- **NO GENERATION**: Do not write new marketing copy or rephrase text[cite: 168]. Use "N/A" if a field is missing.
-- **STRICT VERBATIM**: Copy text exactly as it is. If "Copy Blocks" are missing but "Proof Points" exist, extract the "Proof Points".
+
+- **STRICT VERBATIM EXTRACTION**
+  Copy the text **exactly as it appears in the document**. Do not rewrite, summarize, or modify the text.
+
+- **NO GENERATION**
+  Do **not generate marketing content**, infer missing information, or create new text.
+
+- **MISSING DATA RULE**
+  If a field does not exist in the document, return:
+
+  "N/A"
+
+- **SECTION ALIGNMENT**
+  Only extract text that clearly belongs to the **Unique Value Proposition** or **Messaging Pillars** sections.
+
 
 # INPUT DATA
 {{ markdown_content }}
 
 # RESPONSE REQUIREMENT
-Return ONLY a valid JSON object matching the provided schema.
+Return **ONLY a valid JSON object** that follows the required schema.
+Do not include explanations, notes, or additional text outside the JSON response.
