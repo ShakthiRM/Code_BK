@@ -293,17 +293,15 @@ def promptflow_local(test_num:int, req):
         db_insert_thread = threading.Thread(
             target=insert_initial_response,
             args=(params['task_type'], params, trimmed_conversation, instance_id),
-            daemon=False,
+            daemon=True,  # Mark as daemon to prevent blocking process exit
         )
         db_insert_thread.start()
-        # CRITICAL: Wait for initial insert to complete before proceeding
-        # If we don't wait, timeout might occur before row is created in database
-        # Then the UPDATE will fail because the row doesn't exist (causes NULL in backend table)
+        # Switch to a DB upsert in the update path to avoid dependence on insert ordering
         db_insert_thread.join(timeout=30)
         if not db_insert_thread.is_alive():
             logging.info("Initial database row created successfully")
         else:
-            logging.error("WARNING: Initial insert thread still running after 30 seconds - row may not exist for update later!")
+            logging.warning("Initial insert thread still running after 30 seconds - proceeding with upsert strategy")
 
         # Create new event loop for this thread if needed
         try:
@@ -757,7 +755,9 @@ def promptflow_local(test_num:int, req):
             early_save_thread.start()
             early_save_thread.join(timeout=15)
             if early_save_thread.is_alive():
-                logging.warning("Early DB save still running after 15s - continuing with follow-up generation")
+                logging.warning("Early DB save still running after 15s - waiting for completion to avoid concurrent updates")
+                early_save_thread.join()  # Wait indefinitely for the thread to finish
+                logging.info("Early DB save completed after waiting")
             else:
                 logging.info("Early DB save completed - response is persisted even if timeout occurs later")
         except Exception as early_save_err:
@@ -822,7 +822,8 @@ def promptflow_local(test_num:int, req):
         # so even if this fails or times out, the user still sees the response.
         db_update_thread = threading.Thread(
             target=update_ama_response,
-            args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+            args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1),
+            daemon=True
         )
         db_update_thread.start()
         
