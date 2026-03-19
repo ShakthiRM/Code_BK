@@ -3099,7 +3099,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
             logging.warning(f"[VALIDATE_EXTRACT] Extraction failed: {error_code} - {error_msg}")
             
             try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=error_msg, status_code=status_code)
+                update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=error_msg, status_code=status_code)
             except Exception as e:
                 logging.error(f"[VALIDATE_EXTRACT] DB update failed: {e}")
             
@@ -3133,7 +3133,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         if doc_id:
             try:
-                update_upload_status(doc_id, file_name, user_email, status='failed', error_message=str(e), status_code=500)
+                update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e), status_code=500)
             except:
                 pass
         
@@ -3235,7 +3235,7 @@ def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
             futures = [
-                executor.submit(call_ml_endpoint, endpoint_url, headers, payload)
+                executor.submit(sample_ml, endpoint_url, headers, payload)
                 for _ in range(parallel_calls)
             ]
 
