@@ -712,7 +712,7 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
         
         if upload_result.get("status") != "success":
             logging.error(f"[ASYNC_UPLOAD] Upload failed: {upload_result.get('error')}")
-            update_upload_status(doc_id, file_name, user_email, status='failed')
+            update_upload_status(doc_id, user_email, status='failed', file_name=file_name)
             return
         
         update_upload_status(
@@ -733,7 +733,7 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
     except Exception as e:
         logging.error(f"[ASYNC_UPLOAD] CRITICAL ERROR (doc_id={doc_id}): {str(e)}", exc_info=True)
         try:
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=str(e))
+            update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e))
         except:
             logging.error(f"[ASYNC_UPLOAD] Failed to update DB for doc_id={doc_id}")
     

@@ -1437,6 +1437,7 @@ def update_upload_status(
     doc_id: str,
     user_email: str,
     status: str,
+    file_name: Optional[str] = None,
     created_time: Optional[str] = None,
     sharepoint_item_id: Optional[str] = None,
     sharepoint_folder_path: Optional[str] = None,
@@ -1457,6 +1458,10 @@ def update_upload_status(
         updates = ["Status = ?"]
         params = [status]
         
+        if file_name:
+            updates.append("FileName = ?")
+            params.append(file_name)
+   
         if created_time:
             updates.append("CreatedTime = ?")
             params.append(created_time)
