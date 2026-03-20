@@ -7,7 +7,7 @@ import os
 import io
 import json
 import logging
-from pydantic import Field, BaseModel
+from pydantic import Field, BaseModel, create_model
 import requests
 import time
 import zipfile
@@ -577,46 +577,62 @@ def _get_content_type(filename: str) -> str:
         'png': 'image/png'
     }
     return content_types.get(ext, 'application/octet-stream')
-class MessagingPillar(BaseModel):
-    """Fields for Official Pillar Name #1, #2, etc. - All Optional"""
 
-    pillar_name: Optional[str] = Field(default="N/A",description="EXACT Official Pillar Name.")
-    pillar_description: Optional[str] = Field(default="N/A", description="EXACT Pillar description.")
-    tagline_25_char: Optional[str] = Field(default="N/A", description="Tagline/Headline [25 char max].")
-    medium_copy_50_words: Optional[str] = Field(default="N/A", description="Medium copy block [50 words].")
-    long_copy_100_words: Optional[str] = Field(default="N/A", description="Long copy block [100 words].")
+# --- Load config ---
+CONFIG = json.loads(os.getenv("SCHEMA_CONFIG", "{}"))
 
-class MPFExtractionSchema(BaseModel):
-    """Unified schema for Messaging, UVP, and Dynamic Pillars - All Optional"""
-    messaging_intro: Optional[str] = Field(default="N/A", description="Text starting 'Provides the unique value proposition...'")
-    uvp_statement: Optional[str] = Field(default="N/A", description="EXACT Unique value proposition statement.")
-    uvp_tagline_25_char: Optional[str] = Field(default="N/A", description="UVP Tagline [25 char max].")
-    uvp_medium_copy_50_words: Optional[str] = Field(default="N/A", description="UVP Medium copy block [50 words].")
-    uvp_long_copy_100_words: Optional[str] = Field(default="N/A", description="UVP Long copy block [100 words].")
-    
-    messaging_pillars: List[MessagingPillar] = Field(default_factory=list, description="List of ALL pillars found.")
+# --- Dynamic model builder ---
+def build_model(name, fields):
+    return create_model(
+        name,
+        **{
+            k: (Optional[str], Field(default="N/A"))
+            for k in fields.keys()
+        }
+    )
+
+# --- Models ---
+MessagingPillar = build_model("MessagingPillar", CONFIG.get("MessagingPillar", {}))
+BaseMPF = build_model("BaseMPF", CONFIG.get("MPFExtractionSchema", {}))
+
+
+class MPFExtractionSchema(BaseMPF):
+    messaging_pillars: List[MessagingPillar] = []  # type: ignore[reportInvalidTypeForm]
+
+    def _wrap(self, tag, value):
+        return f"<{tag}>{value or 'N/A'}</{tag}>"
 
     def to_html_expressions(self) -> Dict:
-        """Renders extracted data - handles None/N/A values gracefully"""
+        data = self.model_dump()
+
         html_output = {
-            "MESSAGING": f"<p>{self.messaging_intro or 'N/A'}</p>",
-            "UNIQUE VALUE PROPOSITION": {
-                "Unique value proposition statement": f"<p>{self.uvp_statement or 'N/A'}</p>",
-                "Tagline/Headline [25 char max]": f"<h1>{self.uvp_tagline_25_char or 'N/A'}</h1>",
-                "Medium copy block [50 words]": f"<p>{self.uvp_medium_copy_50_words or 'N/A'}</p>",
-                "Long copy block [100 words]": f"<p>{self.uvp_long_copy_100_words or 'N/A'}</p>"
-            },
+            "MESSAGING": "",
+            "UNIQUE VALUE PROPOSITION": {},
             "MESSAGING PILLARS": []
         }
 
+        # --- Handle main fields dynamically ---
+        for field, meta in CONFIG.get("MPFExtractionSchema", {}).items():
+            value = data.get(field)
+            tag = meta.get("tag", "p")
+            section = meta.get("section", "UVP")
+
+            if section == "MESSAGING":
+                html_output["MESSAGING"] = self._wrap(tag, value)
+            else:
+                label = meta.get("label", field)
+                html_output["UNIQUE VALUE PROPOSITION"][label] = self._wrap(tag, value)
+
+        # --- Handle pillars dynamically ---
         for pillar in self.messaging_pillars:
-            pillar_entry = {
-                "Pillar Name": f"<h2>{pillar.pillar_name}</h2>",
-                "Pillar description": f"<p>{pillar.pillar_description or 'N/A'}</p>",
-                "Tagline/Headline [25 char max]": f"<h3>{pillar.tagline_25_char or 'N/A'}</h3>",
-                "Medium copy block [50 words]": f"<p>{pillar.medium_copy_50_words or 'N/A'}</p>",
-                "Long copy block [100 words]": f"<p>{pillar.long_copy_100_words or 'N/A'}</p>"
-            }
+            pillar_dict = pillar.model_dump()
+            pillar_entry = {}
+
+            for field, meta in CONFIG.get("MessagingPillar", {}).items():
+                label = meta.get("label", field)
+                tag = meta.get("tag", "p")
+                pillar_entry[label] = self._wrap(tag, pillar_dict.get(field))
+
             html_output["MESSAGING PILLARS"].append(pillar_entry)
 
         return html_output
