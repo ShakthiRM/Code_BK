@@ -3240,7 +3240,7 @@ def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
             futures = [
-                executor.submit(sample_ml, endpoint_url, headers, payload)
+                executor.submit(call_ml_endpoint, endpoint_url, headers, payload)
                 for _ in range(parallel_calls)
             ]
 
