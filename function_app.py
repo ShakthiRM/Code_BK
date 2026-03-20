@@ -2545,8 +2545,8 @@ def impacttracker_snooze(req: func.HttpRequest) -> func.HttpResponse:
 
 
 
-# @app.function_name(name="impacttracker_mail_trigger")
-# @app.timer_trigger(schedule="0 0 9 * * 5",arg_name="impact_mail_timer",run_on_startup=False)
+@app.function_name(name="impacttracker_mail_trigger")
+@app.timer_trigger(schedule="0 0 9 * * 5",arg_name="impact_mail_timer",run_on_startup=False)
 def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
     
     if impact_mail_timer.past_due:
@@ -2607,8 +2607,8 @@ def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
 
 
 
-# @app.function_name(name="health_check_timer")
-# @app.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
+@app.function_name(name="health_check_timer")
+@app.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
 def health_check_timer(health_timer: func.TimerRequest) -> None:
     """
     Timer trigger that runs every 1 hour to test critical functions.
