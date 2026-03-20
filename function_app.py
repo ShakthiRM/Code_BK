@@ -59,7 +59,7 @@ from utils.utils_sharepoint import (
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 logger = logging.getLogger(__name__)
-# logging.getLogger().setLevel(logging.ERROR)
+logging.getLogger().setLevel(logging.ERROR)
 
 # ============================================================================
 # STARTUP INITIALIZATION: Verify SentenceTransformer Model is Available
@@ -3117,11 +3117,16 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         thread = threading.Thread(
             target=async_upload_and_update,
             args=(doc_id, file_name, file_content, user_email),
-            daemon=True
+            daemon=False 
         )
         thread.start()
         
-        logging.info(f"[VALIDATE_EXTRACT] Background upload thread started (doc_id={doc_id})")
+        thread.join(timeout=30)
+        
+        if thread.is_alive():
+            logging.warning(f"Upload thread still running after 30 seconds (doc_id={doc_id})")
+        else:
+            logging.info(f"Upload completed successfully (doc_id={doc_id})")
         
         return func.HttpResponse(
             json.dumps(extraction_result, ensure_ascii=False),
