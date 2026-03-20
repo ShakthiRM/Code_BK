@@ -579,12 +579,13 @@ def _get_content_type(filename: str) -> str:
     return content_types.get(ext, 'application/octet-stream')
 class MessagingPillar(BaseModel):
     """Fields for Official Pillar Name #1, #2, etc. - All Optional"""
-
+    
     pillar_name: Optional[str] = Field(default="N/A",description="EXACT Official Pillar Name.")
     pillar_description: Optional[str] = Field(default="N/A", description="EXACT Pillar description.")
     tagline_25_char: Optional[str] = Field(default="N/A", description="Tagline/Headline [25 char max].")
     medium_copy_50_words: Optional[str] = Field(default="N/A", description="Medium copy block [50 words].")
     long_copy_100_words: Optional[str] = Field(default="N/A", description="Long copy block [100 words].")
+
 
 class MPFExtractionSchema(BaseModel):
     """Unified schema for Messaging, UVP, and Dynamic Pillars - All Optional"""
