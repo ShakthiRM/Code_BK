@@ -579,7 +579,7 @@ def _get_content_type(filename: str) -> str:
     return content_types.get(ext, 'application/octet-stream')
 
 # --- Load config ---
-CONFIG = json.loads(os.getenv("SCHEMA_CONFIG", "{}").replace("'",'"'))
+CONFIG = json.loads(os.getenv("SCHEMA_CONFIG", "{}"))
 
 # --- Dynamic model builder ---
 def build_model(name, fields):
