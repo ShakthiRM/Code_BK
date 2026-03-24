@@ -397,16 +397,89 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
     placeholders = ', '.join(['?' for _ in base_values])
     fields_str = ', '.join(base_fields)
 
-    insert_query = f"""
-        INSERT INTO {GAI_Responses} ({fields_str})
-        VALUES ({placeholders})
+    # MERGE/UPSERT: handles both sync path (no pre-existing row) and
+    # async Submit/Status path (row pre-created by insert_submit_row)
+    update_fields = [f for f in base_fields if f != 'RowKey']
+    update_sets = ', '.join([f'{field} = ?' for field in update_fields])
+    update_values = [v for f, v in zip(base_fields, base_values) if f != 'RowKey']
+
+    merge_query = f"""
+        MERGE INTO {GAI_Responses} WITH (HOLDLOCK) AS target
+        USING (SELECT ? AS RowKey) AS source
+        ON target.RowKey = source.RowKey
+        WHEN MATCHED THEN
+            UPDATE SET {update_sets}
+        WHEN NOT MATCHED THEN
+            INSERT ({fields_str})
+            VALUES ({placeholders});
     """
 
-    cursor.execute(insert_query, tuple(base_values))
+    merge_params = [params['row_key']] + update_values + list(base_values)
+    cursor.execute(merge_query, tuple(merge_params))
     conn.commit()
 
     cursor.close()
     conn.close()
+
+def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query):
+    """
+    Insert a minimal ACCEPTED row when a submit request is received.
+    Creates the row before the durable orchestration runs so the status
+    endpoint can find the job immediately.
+
+    Args:
+        row_key (str): Unique row key for this request.
+        chat_session_id (str): Chat session identifier.
+        user_email (str): User email address.
+        instance_id (str): Durable Functions orchestration instance ID.
+        task_type (str): Type of task.
+        query (str): User's query text.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        insert_query = f"""
+            INSERT INTO {GAI_Responses}
+                (Partitionkey, RowKey, ChatSessionID, user_email, instance_id, status, start_time, task_type, query)
+            VALUES (?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?)
+        """
+        cursor.execute(insert_query, (
+            DEFAULT_PARTITION_KEY, row_key, chat_session_id, user_email,
+            instance_id, datetime.now(timezone.utc), task_type, query
+        ))
+        conn.commit()
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def get_job_status(chat_session_id, row_key):
+    """
+    Look up the instance_id and current status for a submitted job.
+
+    Args:
+        chat_session_id (str): Chat session identifier.
+        row_key (str): Database row key identifier.
+
+    Returns:
+        dict: {"instance_id": str, "status": str} or None if not found.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"SELECT instance_id, status FROM {GAI_Responses} "
+            f"WHERE ChatSessionID = ? AND RowKey = ?",
+            (chat_session_id, row_key)
+        )
+        row = cursor.fetchone()
+        if row:
+            return {"instance_id": row[0], "status": row[1]}
+        return None
+    finally:
+        cursor.close()
+        conn.close()
+
 
 def update_ama_response(row_key, chat_session_id, user_email, results, status_flag=None):
     """

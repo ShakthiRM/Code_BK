@@ -166,6 +166,7 @@ class RAGExecutionParams(BaseModel):
     task: str = Field(default="response", description="Task type ('response' or 'follow_up')")
     retriever_type: Optional[str] = Field(default=None, description="Type of retriever to use")
     rag_type: Optional[str] = Field(default=None, description="RAG type used in execution")
+    audience_index: Optional[int] = Field(default=None, description="Index for endpoint pinning in multi-audience requests (None=random)")
     
     class Config:
         arbitrary_types_allowed = True
@@ -1353,8 +1354,8 @@ async def _execute_query_with_retry(
                     prompt_version=params.prompt_version
                 )
 
-            llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=params.task)
-            embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
+            llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(selected_instance=params.audience_index, task=params.task)
+            embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance(selected_instance=params.audience_index)
 
             token_counter = TokenCountingHandler(
                 tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
@@ -1525,12 +1526,13 @@ async def _run_parallel_queries(
     return responses, all_metrics, error_message, execution_rag_type
 
 
-def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
+def apply_brand_guidelines(response_text: str, audience_index: int = None) -> Tuple[str, Dict[str, Any]]:
     """
     Apply brand guidelines refinement to a response using LLM.
 
     Args:
         response_text (str): Original response text to refine.
+        audience_index (int, optional): Endpoint index for multi-audience pinning.
 
     Returns:
         tuple: (refined_text, metrics_dict) - Refined response and processing metrics.
@@ -1545,7 +1547,7 @@ def apply_brand_guidelines(response_text: str) -> Tuple[str, Dict[str, Any]]:
         refinement_prompt = template.render(original_response=response_text)
 
         # Get LLM instance for refinement
-        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=16000, task="brand_guidelines")
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(selected_instance=audience_index, maxTokens=16000, task="brand_guidelines")
 
         logging.info("Applying brand guidelines to response...")
 
@@ -1614,7 +1616,7 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None) -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None, audience_index: int = None) -> dict:
 
     """
     Execute RAG-based marketing message generation with parallel iterations.
@@ -1651,7 +1653,8 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             query=query,
             task=task,
             retriever_type=retriever_type,
-            rag_type=rag_type
+            rag_type=rag_type,
+            audience_index=audience_index
         )
 
         loop = asyncio.get_event_loop()
@@ -1707,7 +1710,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     if need_brand_guidelines==1 and task!="follow_up":
         logging.info("Applying brand guidelines to response...")
-        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
+        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations, audience_index=audience_index)
         reply_with_citations = replace_em_dashes(reply_with_citations)
 
     else:
@@ -2304,14 +2307,14 @@ async def run_multi_audience_queries(
 
     logging.info(f"Running queries for {len(audiences_list)} audience(s)")
 
-    async def run_single_query(audience: dict) -> dict:
+    async def run_single_query(audience: dict, audience_index: int) -> dict:
         """Run a single audience query in the event loop."""
         try:
             audience_row_key = audience['audience_row_key']
             audience_id = audience['audience_id']
             audience_selected = audience['audience_selected']
             
-            logging.info(f"Processing audience - Row Key: {audience_row_key}, ID: {audience_id}, Selected: {audience_selected}")
+            logging.info(f"Processing audience - Row Key: {audience_row_key}, ID: {audience_id}, Selected: {audience_selected}, Endpoint Index: {audience_index}")
             
             # Get the current event loop
             loop = asyncio.get_running_loop()
@@ -2324,7 +2327,8 @@ async def run_multi_audience_queries(
                     no_of_iterations=no_of_iterations,
                     prompt_version=prompt_version,
                     retriever_type=retriever_type,
-                    rag_type=rag_type
+                    rag_type=rag_type,
+                    audience_index=audience_index
                     
                 )
             )
@@ -2377,7 +2381,7 @@ async def run_multi_audience_queries(
 
     # Execute all queries in parallel
     results = await asyncio.gather(
-        *[run_single_query(audience) for audience in audiences_list],
+        *[run_single_query(audience, idx) for idx, audience in enumerate(audiences_list)],
         return_exceptions=True
     )
 

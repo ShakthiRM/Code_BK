@@ -102,7 +102,8 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
     if maxTokens is None:
         maxTokens=AzOAImodels_maxTokens[model_selected]
 
-    curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0] if selected_instance is None else AzOAImodels[model_selected][selected_instance]
+    endpoints = AzOAImodels[model_selected]
+    curr_AzOAI_details = random.choices(endpoints)[0] if selected_instance is None else endpoints[selected_instance % len(endpoints)]
     
     curr_AzOAI_model = curr_AzOAI_details['conn']
     aoai_endpoint = curr_AzOAI_model["api_base"]
@@ -141,7 +142,8 @@ def get_llm_embed_instance(selected_instance=None):
             - aoai_embed_endpoint: Azure OpenAI endpoint URL
             - deployment_name: Embedding model deployment name
     """
-    curr_AzOAI_embed_details = random.choices(AzOAImodels['embedding'])[0] if selected_instance is None else AzOAImodels['embedding'][selected_instance]
+    embed_endpoints = AzOAImodels['embedding']
+    curr_AzOAI_embed_details = random.choices(embed_endpoints)[0] if selected_instance is None else embed_endpoints[selected_instance % len(embed_endpoints)]
 
     curr_AzOAI_embed_model = curr_AzOAI_embed_details['conn']
     aoai_embed_endpoint = curr_AzOAI_embed_model["api_base"]

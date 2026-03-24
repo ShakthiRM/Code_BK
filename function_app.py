@@ -33,7 +33,7 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted
+from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, insert_submit_row, get_job_status
 from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
@@ -59,7 +59,7 @@ from utils.utils_sharepoint import (
 
 from tests.test_data import TEST_PROMPTFLOW_PARAMS
 logger = logging.getLogger(__name__)
-logging.getLogger().setLevel(logging.ERROR)
+# logging.getLogger().setLevel(logging.ERROR)
 
 # ============================================================================
 # STARTUP INITIALIZATION: Verify SentenceTransformer Model is Available
@@ -3117,16 +3117,11 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         thread = threading.Thread(
             target=async_upload_and_update,
             args=(doc_id, file_name, file_content, user_email),
-            daemon=False 
+            daemon=True
         )
         thread.start()
         
-        thread.join(timeout=30)
-        
-        if thread.is_alive():
-            logging.warning(f"Upload thread still running after 30 seconds (doc_id={doc_id})")
-        else:
-            logging.info(f"Upload completed successfully (doc_id={doc_id})")
+        logging.info(f"[VALIDATE_EXTRACT] Background upload thread started (doc_id={doc_id})")
         
         return func.HttpResponse(
             json.dumps(extraction_result, ensure_ascii=False),
@@ -3343,225 +3338,237 @@ def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
 
 
 # ============================================================================
-# AZURE DURABLE FUNCTIONS - ASYNC PROMPTFLOW ORCHESTRATION
+# SUBMIT / STATUS API  -  Django-friendly polling pattern
 # ============================================================================
-# 
-# This section implements Azure Durable Functions alongside the existing 
-# synchronous promptflow endpoint. Use /api/promptflow_durable for async 
-# processing with polling-based status checks.
+#
+# These endpoints expose a simple submit-then-poll interface using
+# chat_session_id + row_key as the polling key (no instance_id exposed).
 #
 # Endpoints:
-#   POST /api/promptflow_durable      - Start async orchestration (returns instance_id)
-#   GET  /api/promptflow_durable/{id} - Check status and get result
-#
+#   POST /api/promptflow/submit  - Submit job, returns 202 with row_key
+#   GET  /api/promptflow/status   - Poll by chat_session_id + row_key
 # ============================================================================
 
-@app.function_name(name="promptflow_durable_starter")
-@app.route(route="promptflow_durable", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def _format_status_response(output: dict) -> dict:
+    """Extract the frontend-facing response fields from durable function output."""
+    return {
+        "row_key": output.get("row_key", ""),
+        "chat_session_id": output.get("chat_session_id", ""),
+        "responses": output.get("responses", []),
+        "similarities_differences": output.get("similarities_differences", ""),
+        "followup_questions": output.get("followup_questions", [])
+    }
+
+
+@app.function_name(name="promptflow_submit")
+@app.route(route="promptflow/submit", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 @app.durable_client_input(client_name="client")
-async def promptflow_durable_starter(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+async def promptflow_submit(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
     """
-    HTTP Starter for Durable Functions promptflow orchestration.
-    
-    Starts the orchestration asynchronously and returns immediately with an instance_id.
-    The client can then poll the status endpoint to check progress and get the result.
-    
+    Submit a promptflow job for async processing.
+
+    Starts a durable orchestration and inserts a minimal ACCEPTED row in the DB.
+    Returns immediately with chat_session_id + row_key for status polling.
+
     Request:
-        POST /api/promptflow_durable
-        Content-Type: application/json
+        POST /api/promptflow/submit
         Body: Same as /api/promptflow
-        {
-            "parameters": {
-                "user_email": "string",
-                "chat_session_id": "string",
-                "query": "string",
-                "audience_selected": "string",
-                "audience_row_key": "string",
-                "task_type": "string",
-                ...
-            }
-        }
-    
+
     Response:
-        HTTP 202 (Accepted):
+        HTTP 202:
         {
-            "instance_id": "unique-orchestration-id",
-            "request_id": "short-tracking-id",
-            "status_url": "/api/promptflow_durable/{instance_id}",
-            "message": "Orchestration started. Poll status_url for results."
+            "success": true,
+            "status": "accepted",
+            "chat_session_id": "string",
+            "row_key": "string"
         }
-    
-    Error:
-        HTTP 400/500: {"error": "error message", "request_id": "..."}
     """
-    # Generate unique request_id for end-to-end tracing
     request_id = str(uuid.uuid4())[:8]
-    logging.info(f"[DURABLE-STARTER][{request_id}] Received request")
-    
+    logging.info(f"[SUBMIT][{request_id}] Received submit request")
+
     try:
-        # Parse the request body
         try:
             req_body = req.get_json()
-            logging.info(f"[DURABLE-STARTER][{request_id}] Parsed JSON body successfully")
-        except ValueError as ve:
-            logging.error(f"[DURABLE-STARTER][{request_id}] FAILED: Invalid JSON - {ve}")
+        except ValueError:
             return func.HttpResponse(
-                json.dumps({"error": "Invalid JSON in request body", "request_id": request_id}),
-                status_code=400,
-                mimetype="application/json"
+                json.dumps({"success": False, "error": "InvalidJSON", "message": "Invalid JSON in request body"}),
+                status_code=400, mimetype="application/json"
             )
-        
-        # Log key parameters for debugging
+
         params = req_body.get("parameters", {})
-        logging.info(f"[DURABLE-STARTER][{request_id}] user_email: {params.get('user_email', 'N/A')}")
-        logging.info(f"[DURABLE-STARTER][{request_id}] task_type: {params.get('task_type', 'N/A')}")
-        logging.info(f"[DURABLE-STARTER][{request_id}] audiences_count: {len(params.get('audiences_list', []))}")
-        logging.info(f"[DURABLE-STARTER][{request_id}] chat_session_id: {params.get('chat_session_id', 'N/A')}")
-        
-        # Add tracking metadata to payload
+        if not params:
+            return func.HttpResponse(
+                json.dumps({"success": False, "error": "MissingParameters", "message": "Missing 'parameters' in request body"}),
+                status_code=400, mimetype="application/json"
+            )
+
+        chat_session_id = params.get("chat_session_id", "")
+        if not chat_session_id:
+            return func.HttpResponse(
+                json.dumps({"success": False, "error": "MissingField", "message": "chat_session_id is required"}),
+                status_code=400, mimetype="application/json"
+            )
+
+        # Generate row_key and inject into params for downstream code
+        row_key = str(uuid.uuid4())
+        params["row_key"] = row_key
+        req_body["parameters"] = params
         req_body["_request_id"] = request_id
         req_body["_start_time"] = time.time()
-        
-        # Start the orchestration with the request parameters
+
+        # Start durable orchestration
         instance_id = await client.start_new(
             orchestration_function_name="promptflow_orchestrator",
             client_input=req_body
         )
-        
-        logging.info(f"[DURABLE-STARTER][{request_id}] Started orchestration: instance_id={instance_id}")
-        
-        # Return immediately with status URLs
-        response_body = {
-            "instance_id": instance_id,
-            "request_id": request_id,
-            "status_url": f"/api/promptflow_durable/{instance_id}",
-            "message": "Orchestration started. Poll status_url for results."
-        }
-        
-        return func.HttpResponse(
-            json.dumps(response_body),
-            status_code=202,
-            mimetype="application/json"
+
+        logging.info(f"[SUBMIT][{request_id}] Orchestration started: instance_id={instance_id}, row_key={row_key}")
+
+        # Insert minimal ACCEPTED row so status endpoint finds it immediately
+        insert_submit_row(
+            row_key=row_key,
+            chat_session_id=chat_session_id,
+            user_email=params.get("user_email", ""),
+            instance_id=instance_id,
+            task_type=params.get("task_type", ""),
+            query=params.get("query", "")
         )
-        
+
+        return func.HttpResponse(
+            json.dumps({
+                "success": True,
+                "status": "accepted",
+                "chat_session_id": chat_session_id,
+                "row_key": row_key
+            }),
+            status_code=202, mimetype="application/json"
+        )
+
     except Exception as e:
-        logging.exception(f"[DURABLE-STARTER][{request_id}] FATAL: Failed to start - {e}")
+        logging.exception(f"[SUBMIT][{request_id}] Failed: {e}")
         return func.HttpResponse(
-            json.dumps({"error": f"Failed to start orchestration: {str(e)}", "request_id": request_id}),
-            status_code=500,
-            mimetype="application/json"
+            json.dumps({"success": False, "error": "InternalError", "message": str(e)}),
+            status_code=500, mimetype="application/json"
         )
 
 
-@app.function_name(name="promptflow_durable_status")
-@app.route(route="promptflow_durable/{instance_id}", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+@app.function_name(name="promptflow_status")
+@app.route(route="promptflow/status", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 @app.durable_client_input(client_name="client")
-async def promptflow_durable_status(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+async def promptflow_status(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
     """
-    Status endpoint for checking Durable Functions orchestration progress.
-    
-    Includes custom_status for real-time stage tracking.
-    
+    Check the status of a submitted promptflow job.
+
+    Uses chat_session_id + row_key to look up the job in the DB,
+    then checks durable orchestration status for the full result.
+
     Request:
-        GET /api/promptflow_durable/{instance_id}
-    
+        GET /api/promptflow/status?chat_session_id=...&row_key=...
+
     Response:
-        Running (HTTP 202):
-        {
-            "instance_id": "...",
-            "runtime_status": "Running",
-            "custom_status": {"stage": "ACTIVITY_RUNNING", "message": "..."},
-            "message": "Orchestration is still running. Continue polling."
-        }
-        
+        Processing (HTTP 202):
+        {"success": true, "status": "processing", "stage": "ACTIVITY_RUNNING"}
+
         Completed (HTTP 200):
-        {
-            "instance_id": "...",
-            "runtime_status": "Completed",
-            "custom_status": {"stage": "COMPLETED", ...},
-            "output": { ... full promptflow response ... }
-        }
-        
-        Failed (HTTP 500):
-        {
-            "instance_id": "...", 
-            "runtime_status": "Failed",
-            "custom_status": {"stage": "FAILED", ...},
-            "error": "error details"
-        }
+        {"success": true, "status": "completed", "data": {...}}
+
+        Failed (HTTP 200):
+        {"success": false, "status": "failed", "error": "...", "message": "..."}
+
+        Not Found (HTTP 404):
+        {"success": false, "error": "NotFound", "message": "Job not found or expired"}
     """
-    try:
-        instance_id = req.route_params.get("instance_id")
-        
-        if not instance_id:
-            return func.HttpResponse(
-                json.dumps({"error": "instance_id is required"}),
-                status_code=400,
-                mimetype="application/json"
-            )
-        
-        # Get the orchestration status (without history for performance)
-        status = await client.get_status(instance_id, show_history=False, show_history_output=False)
-        
-        if status is None:
-            logging.warning(f"[DURABLE-STATUS] No orchestration found: {instance_id}")
-            return func.HttpResponse(
-                json.dumps({"error": f"No orchestration found with instance_id: {instance_id}"}),
-                status_code=404,
-                mimetype="application/json"
-            )
-        
-        runtime_status = status.runtime_status.name if status.runtime_status else "Unknown"
-        
-        response_body = {
-            "instance_id": instance_id,
-            "runtime_status": runtime_status,
-            "created_time": status.created_time.isoformat() if status.created_time else None,
-            "last_updated_time": status.last_updated_time.isoformat() if status.last_updated_time else None,
-            "custom_status": status.custom_status  # Exposes stage tracking from orchestrator
-        }
-        
-        if runtime_status == "Completed":
-            logging.info(f"[DURABLE-STATUS] Orchestration completed: {instance_id}")
-            response_body["output"] = status.output
-            return func.HttpResponse(
-                json.dumps(response_body, default=str),
-                status_code=200,
-                mimetype="application/json"
-            )
-        elif runtime_status == "Failed":
-            logging.error(f"[DURABLE-STATUS] Orchestration failed: {instance_id}")
-            response_body["error"] = str(status.output) if status.output else "Unknown error"
-            return func.HttpResponse(
-                json.dumps(response_body, default=str),
-                status_code=500,
-                mimetype="application/json"
-            )
-        elif runtime_status == "Terminated":
-            logging.warning(f"[DURABLE-STATUS] Orchestration terminated: {instance_id}")
-            response_body["message"] = "Orchestration was terminated"
-            return func.HttpResponse(
-                json.dumps(response_body, default=str),
-                status_code=410,  # Gone
-                mimetype="application/json"
-            )
-        else:
-            # Still running (Pending, Running)
-            response_body["message"] = "Orchestration is still running. Continue polling."
-            return func.HttpResponse(
-                json.dumps(response_body, default=str),
-                status_code=202,
-                mimetype="application/json"
-            )
-            
-    except Exception as e:
-        logging.exception(f"[DURABLE-STATUS] Error checking status for {instance_id}: {e}")
+    chat_session_id = req.params.get("chat_session_id", "")
+    row_key = req.params.get("row_key", "")
+
+    if not chat_session_id or not row_key:
         return func.HttpResponse(
-            json.dumps({"error": f"Failed to check status: {str(e)}"}),
-            status_code=500,
-            mimetype="application/json"
+            json.dumps({"success": False, "error": "MissingParameters", "message": "chat_session_id and row_key are required"}),
+            status_code=400, mimetype="application/json"
         )
 
+    logging.info(f"[STATUS] Checking: chat_session_id={chat_session_id}, row_key={row_key}")
+
+    try:
+        job = get_job_status(chat_session_id, row_key)
+
+        if not job:
+            return func.HttpResponse(
+                json.dumps({"success": False, "error": "NotFound", "message": "Job not found or expired"}),
+                status_code=404, mimetype="application/json"
+            )
+
+        db_status = job["status"]
+        instance_id = job.get("instance_id")
+
+        # ---- COMPLETED ----
+        if db_status == "DONE" and instance_id:
+            try:
+                durable_status = await client.get_status(instance_id)
+                if (durable_status
+                        and durable_status.runtime_status
+                        and durable_status.runtime_status.name == "Completed"
+                        and durable_status.output):
+                    return func.HttpResponse(
+                        json.dumps({
+                            "success": True,
+                            "status": "completed",
+                            "data": _format_status_response(durable_status.output)
+                        }, default=str),
+                        status_code=200, mimetype="application/json"
+                    )
+            except Exception as e:
+                logging.warning(f"[STATUS] Durable output unavailable for {instance_id}: {e}")
+
+            # Durable output expired but DB says DONE
+            return func.HttpResponse(
+                json.dumps({
+                    "success": True,
+                    "status": "completed",
+                    "data": {"row_key": row_key, "chat_session_id": chat_session_id}
+                }, default=str),
+                status_code=200, mimetype="application/json"
+            )
+
+        # ---- FAILED ----
+        if db_status == "FAILED":
+            return func.HttpResponse(
+                json.dumps({"success": False, "status": "failed", "error": "GenerationFailed", "message": "Content generation failed"}),
+                status_code=200, mimetype="application/json"
+            )
+
+        # ---- ACCEPTED / WIP  (still processing) ----
+        custom_status = {}
+        if instance_id:
+            try:
+                durable_status = await client.get_status(instance_id)
+                if durable_status and durable_status.custom_status:
+                    custom_status = durable_status.custom_status
+            except Exception:
+                pass
+
+        return func.HttpResponse(
+            json.dumps({
+                "success": True,
+                "status": "processing",
+                "stage": custom_status.get("stage", db_status)
+            }),
+            status_code=202, mimetype="application/json"
+        )
+
+    except Exception as e:
+        logging.exception(f"[STATUS] Error: {e}")
+        return func.HttpResponse(
+            json.dumps({"success": False, "error": "InternalError", "message": str(e)}),
+            status_code=500, mimetype="application/json"
+        )
+
+
+# ============================================================================
+# DURABLE FUNCTIONS ENGINE - Orchestrator + Activity
+# ============================================================================
+# Used by promptflow_submit (and the sync path via insert_initial_response).
+# ============================================================================
 
 @app.function_name(name="promptflow_orchestrator")
 @app.orchestration_trigger(context_name="context")
@@ -3779,247 +3786,3 @@ def activity_run_promptflow(input_params: dict) -> dict:
                 "failed_at_stage": "PROMPTFLOW"  # Most likely failure point
             }
         }
-
-
-@app.function_name(name="promptflow_durable_terminate")
-@app.route(route="promptflow_durable/{instance_id}/terminate", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-@app.durable_client_input(client_name="client")
-async def promptflow_durable_terminate(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
-    """
-    Terminate a running orchestration.
-    
-    Request:
-        POST /api/promptflow_durable/{instance_id}/terminate
-    
-    Response:
-        HTTP 200: {"status": "terminated", "instance_id": "..."}
-    """
-    try:
-        instance_id = req.route_params.get("instance_id")
-        
-        if not instance_id:
-            return func.HttpResponse(
-                json.dumps({"error": "instance_id is required"}),
-                status_code=400,
-                mimetype="application/json"
-            )
-        
-        reason = "Terminated by user request"
-        await client.terminate(instance_id, reason)
-        
-        logging.info(f"[DURABLE] Terminated orchestration: {instance_id}")
-        
-        return func.HttpResponse(
-            json.dumps({"status": "terminated", "instance_id": instance_id, "reason": reason}),
-            status_code=200,
-            mimetype="application/json"
-        )
-        
-    except Exception as e:
-        logging.exception(f"[DURABLE] Error terminating orchestration: {e}")
-        return func.HttpResponse(
-            json.dumps({"error": f"Failed to terminate: {str(e)}"}),
-            status_code=500,
-            mimetype="application/json"
-        )
-
-
-# ============================================================================
-# UNIFIED ASYNC ENDPOINT: Single endpoint for start + poll
-# ============================================================================
-@app.function_name(name="promptflow_async")
-@app.route(route="promptflow_async", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-@app.durable_client_input(client_name="client")
-async def promptflow_async(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
-    """
-    Unified async endpoint that combines start and poll operations.
-    
-    This endpoint simplifies client integration by using a single URL for both:
-    1. Starting a new orchestration (when no instance_id provided)
-    2. Polling orchestration status (when instance_id is provided)
-    
-    Request:
-        POST /api/promptflow_async
-        Content-Type: application/json
-        
-        To START a new orchestration:
-        {
-            "parameters": {
-                "user_email": "string",
-                "chat_session_id": "string",
-                "query": "string",
-                "audiences_list": [...],
-                "task_type": "string",
-                ...
-            }
-        }
-        
-        To POLL an existing orchestration:
-        {
-            "instance_id": "string"
-        }
-    
-    Response:
-        When STARTING (HTTP 202):
-        {
-            "status": "accepted",
-            "instance_id": "string",
-            "request_id": "string",
-            "message": "Orchestration started"
-        }
-        
-        When POLLING - Running (HTTP 202):
-        {
-            "status": "running",
-            "instance_id": "string",
-            "runtime_status": "Running",
-            "custom_status": {...}
-        }
-        
-        When POLLING - Completed (HTTP 200):
-        {
-            "status": "completed",
-            "instance_id": "string",
-            "output": {...}  // Full promptflow response
-        }
-        
-        When POLLING - Failed (HTTP 200):
-        {
-            "status": "failed",
-            "instance_id": "string",
-            "error": "..."
-        }
-    """
-    try:
-        req_body = req.get_json()
-    except ValueError:
-        return func.HttpResponse(
-            json.dumps({"error": "Invalid JSON in request body"}),
-            status_code=400,
-            mimetype="application/json"
-        )
-    
-    # Check if this is a poll request (instance_id provided)
-    instance_id = req_body.get("instance_id")
-    
-    if instance_id:
-        # ===== POLL MODE =====
-        logging.info(f"[ASYNC] Polling status for instance_id: {instance_id}")
-        
-        try:
-            status = await client.get_status(instance_id)
-            
-            if status is None:
-                return func.HttpResponse(
-                    json.dumps({"error": f"No orchestration found with instance_id: {instance_id}"}),
-                    status_code=404,
-                    mimetype="application/json"
-                )
-            
-            runtime_status = status.runtime_status.name if status.runtime_status else "Unknown"
-            custom_status = status.custom_status or {}
-            
-            # Check if completed
-            if runtime_status == "Completed":
-                logging.info(f"[ASYNC] Orchestration {instance_id} completed")
-                return func.HttpResponse(
-                    json.dumps({
-                        "status": "completed",
-                        "instance_id": instance_id,
-                        "runtime_status": runtime_status,
-                        "output": status.output
-                    }, default=str),
-                    status_code=200,
-                    mimetype="application/json"
-                )
-            
-            # Check if failed
-            elif runtime_status == "Failed":
-                logging.warning(f"[ASYNC] Orchestration {instance_id} failed")
-                return func.HttpResponse(
-                    json.dumps({
-                        "status": "failed",
-                        "instance_id": instance_id,
-                        "runtime_status": runtime_status,
-                        "error": str(status.output) if status.output else "Unknown error",
-                        "custom_status": custom_status
-                    }, default=str),
-                    status_code=200,
-                    mimetype="application/json"
-                )
-            
-            # Still running
-            else:
-                logging.info(f"[ASYNC] Orchestration {instance_id} still running: {runtime_status}")
-                return func.HttpResponse(
-                    json.dumps({
-                        "status": "running",
-                        "instance_id": instance_id,
-                        "runtime_status": runtime_status,
-                        "custom_status": custom_status
-                    }, default=str),
-                    status_code=202,
-                    mimetype="application/json"
-                )
-                
-        except Exception as e:
-            logging.exception(f"[ASYNC] Error polling status: {e}")
-            return func.HttpResponse(
-                json.dumps({"error": f"Failed to check status: {str(e)}"}),
-                status_code=500,
-                mimetype="application/json"
-            )
-    
-    else:
-        # ===== START MODE =====
-        logging.info("[ASYNC] Starting new orchestration")
-        
-        # Validate required parameters
-        parameters = req_body.get("parameters", {})
-        if not parameters:
-            return func.HttpResponse(
-                json.dumps({"error": "Missing 'parameters' in request body"}),
-                status_code=400,
-                mimetype="application/json"
-            )
-        
-        # Generate request_id for tracing
-        request_id = str(uuid.uuid4())[:8]
-        start_time = datetime.now(timezone.utc).isoformat()
-        
-        # Inject tracing metadata
-        req_body["_request_id"] = request_id
-        req_body["_start_time"] = start_time
-        
-        logging.info(f"[ASYNC][{request_id}] Starting orchestration for user={parameters.get('user_email')}, task={parameters.get('task_type')}")
-        
-        try:
-            # Start the orchestration
-            instance_id = await client.start_new(
-                orchestration_function_name="promptflow_orchestrator",
-                client_input=req_body
-            )
-            
-            logging.info(f"[ASYNC][{request_id}] Orchestration started: instance_id={instance_id}")
-            
-            return func.HttpResponse(
-                json.dumps({
-                    "status": "accepted",
-                    "instance_id": instance_id,
-                    "request_id": request_id,
-                    "message": "Orchestration started. Poll this endpoint with instance_id to check status."
-                }),
-                status_code=202,
-                mimetype="application/json"
-            )
-            
-        except Exception as e:
-            logging.exception(f"[ASYNC][{request_id}] Failed to start orchestration: {e}")
-            return func.HttpResponse(
-                json.dumps({
-                    "error": f"Failed to start orchestration: {str(e)}",
-                    "request_id": request_id
-                }),
-                status_code=500,
-                mimetype="application/json"
-            )
