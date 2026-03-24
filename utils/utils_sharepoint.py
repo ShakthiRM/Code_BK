@@ -592,8 +592,8 @@ def build_model(name, fields):
     )
 
 # --- Models ---
-MessagingPillar = build_model("MessagingPillar", CONFIG.get("MessagingPillar", {}))
-BaseMPF = build_model("BaseMPF", CONFIG.get("MPFExtractionSchema", {}))
+MessagingPillar = build_model("MessagingPillar", CONFIG[0].get("MessagingPillar", {}))
+BaseMPF = build_model("BaseMPF", CONFIG[0].get("MPFExtractionSchema", {}))
 
 
 class MPFExtractionSchema(BaseMPF):
@@ -612,7 +612,8 @@ class MPFExtractionSchema(BaseMPF):
         }
 
         # --- Handle main fields dynamically ---
-        for field, meta in CONFIG.get("MPFExtractionSchema", {}).items():
+        extraction_cfg = CONFIG[0].get("MPFExtractionSchema", {})
+        for field, meta in extraction_cfg.items():
             value = data.get(field)
             tag = meta.get("tag", "p")
             section = meta.get("section", "UVP")
@@ -623,12 +624,13 @@ class MPFExtractionSchema(BaseMPF):
                 label = meta.get("label", field)
                 html_output["UNIQUE VALUE PROPOSITION"][label] = self._wrap(tag, value)
 
-        # --- Handle pillars dynamically ---
+        # --- Handle pillars dynamically (cached config) ---
+        pillar_cfg = CONFIG[0].get("MessagingPillar", {})
         for pillar in self.messaging_pillars:
             pillar_dict = pillar.model_dump()
             pillar_entry = {}
 
-            for field, meta in CONFIG.get("MessagingPillar", {}).items():
+            for field, meta in pillar_cfg.items():
                 label = meta.get("label", field)
                 tag = meta.get("tag", "p")
                 pillar_entry[label] = self._wrap(tag, pillar_dict.get(field))
