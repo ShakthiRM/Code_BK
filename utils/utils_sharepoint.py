@@ -743,7 +743,8 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
             sharepoint_folder_path=SHAREPOINT_MAIN_FOLDER,
             sharepoint_drive_id=drive_id,
             sharepoint_web_url=upload_result.get('webUrl'),
-            file_size_bytes=upload_result.get('size')
+            file_size_bytes=upload_result.get('size'),
+            StatusCode=200
         )
         
         logging.info(f"[ASYNC_UPLOAD] Upload completed successfully (doc_id={doc_id}, url={upload_result.get('webUrl')})")

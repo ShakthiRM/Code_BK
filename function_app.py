@@ -448,6 +448,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             }
             grouped_output.append(audience_obj)
         
+        grouped_output.sort(key=lambda x: x["title"].lower())
         logging.info(f"Generated grouped output for {len(grouped_output)} audience types.")
 
         return func.HttpResponse(
