@@ -579,12 +579,13 @@ def _get_content_type(filename: str) -> str:
     return content_types.get(ext, 'application/octet-stream')
 class MessagingPillar(BaseModel):
     """Fields for Official Pillar Name #1, #2, etc. - All Optional"""
-
+    
     pillar_name: Optional[str] = Field(default="N/A",description="EXACT Official Pillar Name.")
     pillar_description: Optional[str] = Field(default="N/A", description="EXACT Pillar description.")
     tagline_25_char: Optional[str] = Field(default="N/A", description="Tagline/Headline [25 char max].")
     medium_copy_50_words: Optional[str] = Field(default="N/A", description="Medium copy block [50 words].")
     long_copy_100_words: Optional[str] = Field(default="N/A", description="Long copy block [100 words].")
+
 
 class MPFExtractionSchema(BaseModel):
     """Unified schema for Messaging, UVP, and Dynamic Pillars - All Optional"""
@@ -712,7 +713,7 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
         
         if upload_result.get("status") != "success":
             logging.error(f"[ASYNC_UPLOAD] Upload failed: {upload_result.get('error')}")
-            update_upload_status(doc_id, file_name, user_email, status='failed')
+            update_upload_status(doc_id, user_email, status='failed', file_name=file_name)
             return
         
         update_upload_status(
@@ -733,7 +734,7 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
     except Exception as e:
         logging.error(f"[ASYNC_UPLOAD] CRITICAL ERROR (doc_id={doc_id}): {str(e)}", exc_info=True)
         try:
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=str(e))
+            update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e))
         except:
             logging.error(f"[ASYNC_UPLOAD] Failed to update DB for doc_id={doc_id}")
     
