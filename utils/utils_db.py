@@ -438,12 +438,16 @@ def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_ty
     conn = get_sql_connection()
     cursor = conn.cursor()
     try:
-        insert_query = f"""
-            INSERT INTO {GAI_Responses}
-                (Partitionkey, RowKey, ChatSessionID, user_email, instance_id, status, start_time, task_type, query)
-            VALUES (?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?)
+        merge_query = f"""
+            MERGE {GAI_Responses} AS target
+            USING (SELECT ? AS RowKey) AS source
+            ON target.RowKey = source.RowKey
+            WHEN NOT MATCHED THEN
+                INSERT (Partitionkey, RowKey, ChatSessionID, user_email, instance_id, status, start_time, task_type, query)
+                VALUES (?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?);
         """
-        cursor.execute(insert_query, (
+        cursor.execute(merge_query, (
+            row_key,
             DEFAULT_PARTITION_KEY, row_key, chat_session_id, user_email,
             instance_id, datetime.now(timezone.utc), task_type, query
         ))
