@@ -1126,6 +1126,15 @@ def get_prompt_history(user_email, chat_session_id):
         chat_history = []
         for row in rows:
             row_dict = dict(zip(column_names, row))
+
+            # Skip incomplete rows (ACCEPTED/WIP with no response yet).
+            # This prevents the disclaimer from being prepended to an empty reply,
+            # which would show a "Thank you" note with no actual content.
+            row_status = row_dict.get("status", "")
+            if row_status in ("ACCEPTED", "WIP") and not row_dict["reply_formatted"]:
+                logging.info(f"Skipping incomplete row RowKey={row_dict['RowKey']} (status={row_status}, no reply yet)")
+                continue
+
             reply_formatted = row_dict["reply_formatted"]
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
