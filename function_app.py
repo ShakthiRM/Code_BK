@@ -3412,9 +3412,12 @@ async def promptflow_submit(req: func.HttpRequest, client: df.DurableOrchestrati
                 status_code=400, mimetype="application/json"
             )
 
-        # Generate row_key and inject into params for downstream code
-        row_key = str(uuid.uuid4())
-        params["row_key"] = row_key
+        row_key = params.get("row_key", "")
+        if not row_key:
+            return func.HttpResponse(
+                json.dumps({"success": False, "error": "MissingField", "message": "row_key is required"}),
+                status_code=400, mimetype="application/json"
+            )
         req_body["parameters"] = params
         req_body["_request_id"] = request_id
         req_body["_start_time"] = time.time()
