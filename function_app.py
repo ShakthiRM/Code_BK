@@ -3548,8 +3548,55 @@ async def promptflow_status(req: func.HttpRequest, client: df.DurableOrchestrati
         if instance_id:
             try:
                 durable_status = await client.get_status(instance_id)
-                if durable_status and durable_status.custom_status:
-                    custom_status = durable_status.custom_status
+                if durable_status:
+                    if durable_status.custom_status:
+                        custom_status = durable_status.custom_status
+
+                    runtime = durable_status.runtime_status
+                    # Durable completed but DB never updated (daemon thread failed)
+                    if runtime and runtime.name == "Completed":
+                        output = durable_status.output
+                        if output and isinstance(output, dict):
+                            if output.get("status") == "error":
+                                return func.HttpResponse(
+                                    json.dumps({
+                                        "success": False,
+                                        "status": "failed",
+                                        "error": output.get("error_type", "GenerationFailed"),
+                                        "message": output.get("message", "Content generation failed")
+                                    }),
+                                    status_code=200, mimetype="application/json"
+                                )
+                            return func.HttpResponse(
+                                json.dumps({
+                                    "success": True,
+                                    "status": "completed",
+                                    "data": _format_status_response(output)
+                                }, default=str),
+                                status_code=200, mimetype="application/json"
+                            )
+                        # Completed with no usable output
+                        return func.HttpResponse(
+                            json.dumps({
+                                "success": False,
+                                "status": "failed",
+                                "error": "EmptyOutput",
+                                "message": "Orchestration completed but produced no output"
+                            }),
+                            status_code=200, mimetype="application/json"
+                        )
+
+                    # Durable framework itself failed
+                    if runtime and runtime.name == "Failed":
+                        return func.HttpResponse(
+                            json.dumps({
+                                "success": False,
+                                "status": "failed",
+                                "error": "OrchestrationFailed",
+                                "message": "Orchestration failed unexpectedly"
+                            }),
+                            status_code=200, mimetype="application/json"
+                        )
             except Exception:
                 pass
 
