@@ -448,6 +448,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             }
             grouped_output.append(audience_obj)
         
+        grouped_output.sort(key=lambda x: x["title"].lower())
         logging.info(f"Generated grouped output for {len(grouped_output)} audience types.")
 
         return func.HttpResponse(
@@ -2604,9 +2605,6 @@ def impacttracker_mail(req: func.HttpRequest) -> func.HttpResponse:
             status_code=500
         )
 
-
-
-
 @app.function_name(name="health_check_timer")
 @app.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
 def health_check_timer(health_timer: func.TimerRequest) -> None:
@@ -3117,11 +3115,16 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         thread = threading.Thread(
             target=async_upload_and_update,
             args=(doc_id, file_name, file_content, user_email),
-            daemon=True
+            daemon=False 
         )
         thread.start()
         
-        logging.info(f"[VALIDATE_EXTRACT] Background upload thread started (doc_id={doc_id})")
+        thread.join(timeout=30)
+        
+        if thread.is_alive():
+            logging.warning(f"Upload thread still running after 30 seconds (doc_id={doc_id})")
+        else:
+            logging.info(f"Upload completed successfully (doc_id={doc_id})")
         
         return func.HttpResponse(
             json.dumps(extraction_result, ensure_ascii=False),
