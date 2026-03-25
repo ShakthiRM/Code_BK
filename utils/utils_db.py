@@ -485,6 +485,102 @@ def get_job_status(chat_session_id, row_key):
         conn.close()
 
 
+def get_completed_job_response(chat_session_id, row_key):
+    """
+    Read the full completed response from DB for the status endpoint fallback.
+
+    Used when durable output is unavailable (expired / not yet persisted)
+    but the DB row already has the response data.
+
+    Returns the same shape as _format_status_response so the caller can
+    drop it straight into the API response, or None when the row has no
+    usable reply yet.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"""SELECT reply_formatted, reply_unformatted,
+                       audience_row_key, audience_selected, audience_id,
+                       response_comparison,
+                       Followup_Title1, Followup_Question1,
+                       Followup_Title2, Followup_Question2,
+                       Followup_Title3, Followup_Question3,
+                       Feedback
+                FROM {GAI_Responses}
+                WHERE ChatSessionID = ? AND RowKey = ?""",
+            (chat_session_id, row_key)
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+
+        (reply_formatted, reply_unformatted,
+         audience_row_key_str, audience_selected_str, audience_id_str,
+         response_comparison,
+         ft1, fq1, ft2, fq2, ft3, fq3,
+         feedback_value) = row
+
+        # No reply yet — the DB write hasn't committed the response columns
+        if not reply_formatted:
+            return None
+
+        # --- Parse audiences ---
+        aud_keys = [k.strip() for k in (audience_row_key_str or "").split(";") if k.strip()]
+        aud_names = [n.strip() for n in (audience_selected_str or "").split(";") if n.strip()]
+        aud_ids = [i.strip() for i in (audience_id_str or "").split(";") if i.strip()]
+
+        # --- Build responses list (mirrors get_prompt_history logic) ---
+        responses = []
+        try:
+            if reply_formatted.strip().startswith("{"):
+                reply_dict = json.loads(reply_formatted)
+                reply_unf_dict = json.loads(reply_unformatted) if reply_unformatted else {}
+                feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
+                for ak in aud_keys:
+                    responses.append({
+                        "audience_row_key": ak,
+                        "reply": reply_dict.get(ak, ""),
+                        "reply_unformatted": reply_unf_dict.get(ak, ""),
+                        "feedback": feedback_dict.get(ak, "") if feedback_dict else ""
+                    })
+            else:
+                responses.append({
+                    "audience_row_key": ";".join(aud_keys) if len(aud_keys) > 1 else (aud_keys[0] if aud_keys else ""),
+                    "reply": reply_formatted or "",
+                    "reply_unformatted": reply_unformatted or "",
+                    "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                })
+        except (json.JSONDecodeError, TypeError, AttributeError) as e:
+            logging.warning(f"[get_completed_job_response] JSON parse fallback: {e}")
+            responses.append({
+                "audience_row_key": aud_keys[0] if aud_keys else "",
+                "reply": reply_formatted or "",
+                "reply_unformatted": reply_unformatted or "",
+                "feedback": feedback_value if isinstance(feedback_value, str) else ""
+            })
+
+        # Add Responsible AI disclaimer (same as _build_new_response_output)
+        frontend_responses = [add_responsible_ai_disclaimer(r) for r in responses]
+        frontend_sim_diff = add_disclaimer_to_similarities_differences(response_comparison)
+
+        # Build followup_questions list
+        followup_questions = []
+        for title, question in [(ft1, fq1), (ft2, fq2), (ft3, fq3)]:
+            followup_questions.append({"title": title or "", "Question": question or ""})
+
+        return {
+            "row_key": row_key,
+            "chat_session_id": chat_session_id,
+            "responses": frontend_responses,
+            "similarities_differences": frontend_sim_diff,
+            "followup_questions": followup_questions
+        }
+    finally:
+        cursor.close()
+        conn.close()
+
+
 def update_ama_response(row_key, chat_session_id, user_email, results, status_flag=None):
     """
     Update response record with results, followups, and status.
