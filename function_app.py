@@ -3418,13 +3418,20 @@ async def promptflow_submit(req: func.HttpRequest, client: df.DurableOrchestrati
                 json.dumps({"success": False, "error": "MissingField", "message": "row_key is required"}),
                 status_code=400, mimetype="application/json"
             )
+        # Generate a stable instance_id upfront so the activity can
+        # carry it through to insert_initial_response (prevents the
+        # MERGE UPDATE from wiping the value set by insert_submit_row).
+        instance_id = f"{row_key}-orch"
+        params["_instance_id"] = instance_id
+
         req_body["parameters"] = params
         req_body["_request_id"] = request_id
         req_body["_start_time"] = time.time()
 
-        # Start durable orchestration
+        # Start durable orchestration with explicit instance_id
         instance_id = await client.start_new(
             orchestration_function_name="promptflow_orchestrator",
+            instance_id=instance_id,
             client_input=req_body
         )
 
