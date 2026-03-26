@@ -399,9 +399,14 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
 
     # MERGE/UPSERT: handles both sync path (no pre-existing row) and
     # async Submit/Status path (row pre-created by insert_submit_row)
-    update_fields = [f for f in base_fields if f != 'RowKey']
+    # When instance_id is None (sync path), exclude it from the UPDATE
+    # so we never overwrite the value already stored by insert_submit_row.
+    skip_on_update = {'RowKey'}
+    if instance_id is None:
+        skip_on_update.add('instance_id')
+    update_fields = [f for f in base_fields if f not in skip_on_update]
     update_sets = ', '.join([f'{field} = ?' for field in update_fields])
-    update_values = [v for f, v in zip(base_fields, base_values) if f != 'RowKey']
+    update_values = [v for f, v in zip(base_fields, base_values) if f not in skip_on_update]
 
     merge_query = f"""
         MERGE INTO {GAI_Responses} WITH (HOLDLOCK) AS target
