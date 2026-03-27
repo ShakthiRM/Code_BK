@@ -33,7 +33,7 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, insert_submit_row, get_job_status
+from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, insert_submit_row, get_job_status, get_completed_job_response
 from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
@@ -448,6 +448,7 @@ def get_audience_details(req: func.HttpRequest) -> func.HttpResponse:
             }
             grouped_output.append(audience_obj)
         
+        grouped_output.sort(key=lambda x: x["title"].lower())
         logging.info(f"Generated grouped output for {len(grouped_output)} audience types.")
 
         return func.HttpResponse(
@@ -3411,16 +3412,26 @@ async def promptflow_submit(req: func.HttpRequest, client: df.DurableOrchestrati
                 status_code=400, mimetype="application/json"
             )
 
-        # Generate row_key and inject into params for downstream code
-        row_key = str(uuid.uuid4())
-        params["row_key"] = row_key
+        row_key = params.get("row_key", "")
+        if not row_key:
+            return func.HttpResponse(
+                json.dumps({"success": False, "error": "MissingField", "message": "row_key is required"}),
+                status_code=400, mimetype="application/json"
+            )
+        # Generate a stable instance_id upfront so the activity can
+        # carry it through to insert_initial_response (prevents the
+        # MERGE UPDATE from wiping the value set by insert_submit_row).
+        instance_id = f"{row_key}-orch"
+        params["_instance_id"] = instance_id
+
         req_body["parameters"] = params
         req_body["_request_id"] = request_id
         req_body["_start_time"] = time.time()
 
-        # Start durable orchestration
+        # Start durable orchestration with explicit instance_id
         instance_id = await client.start_new(
             orchestration_function_name="promptflow_orchestrator",
+            instance_id=instance_id,
             client_input=req_body
         )
 
@@ -3507,29 +3518,46 @@ async def promptflow_status(req: func.HttpRequest, client: df.DurableOrchestrati
         if db_status == "DONE" and instance_id:
             try:
                 durable_status = await client.get_status(instance_id)
-                if (durable_status
-                        and durable_status.runtime_status
-                        and durable_status.runtime_status.name == "Completed"
-                        and durable_status.output):
-                    return func.HttpResponse(
-                        json.dumps({
-                            "success": True,
-                            "status": "completed",
-                            "data": _format_status_response(durable_status.output)
-                        }, default=str),
-                        status_code=200, mimetype="application/json"
-                    )
-            except Exception as e:
-                logging.warning(f"[STATUS] Durable output unavailable for {instance_id}: {e}")
+                if durable_status and durable_status.runtime_status:
+                    runtime_name = durable_status.runtime_status.name
 
-            # Durable output expired but DB says DONE
+                    # Happy path: durable has full output
+                    if runtime_name == "Completed" and durable_status.output:
+                        return func.HttpResponse(
+                            json.dumps({
+                                "success": True,
+                                "status": "completed",
+                                "data": _format_status_response(durable_status.output)
+                            }, default=str),
+                            status_code=200, mimetype="application/json"
+                        )
+
+                    # Race condition: DB wrote DONE but orchestrator still running
+                    if runtime_name in ("Running", "Pending"):
+                        logging.warning(f"[STATUS] Race detected: DB=DONE but durable={runtime_name} for {instance_id}")
+                        stage = "ACTIVITY_RUNNING"
+                        if durable_status.custom_status and isinstance(durable_status.custom_status, dict):
+                            stage = durable_status.custom_status.get("stage", stage)
+                        return func.HttpResponse(
+                            json.dumps({"success": True, "status": "processing", "stage": stage}),
+                            status_code=202, mimetype="application/json"
+                        )
+            except Exception as e:
+                logging.warning(f"[STATUS] Durable check failed for {instance_id}: {e}")
+
+            # Fallback: durable output expired / unavailable — read full response from DB
+            db_response = get_completed_job_response(chat_session_id, row_key)
+            if db_response:
+                return func.HttpResponse(
+                    json.dumps({"success": True, "status": "completed", "data": db_response}, default=str),
+                    status_code=200, mimetype="application/json"
+                )
+
+            # DB response columns not committed yet — keep polling
+            logging.warning(f"[STATUS] DB=DONE but no response data yet for row_key={row_key}")
             return func.HttpResponse(
-                json.dumps({
-                    "success": True,
-                    "status": "completed",
-                    "data": {"row_key": row_key, "chat_session_id": chat_session_id}
-                }, default=str),
-                status_code=200, mimetype="application/json"
+                json.dumps({"success": True, "status": "processing", "stage": "FINALIZING"}),
+                status_code=202, mimetype="application/json"
             )
 
         # ---- FAILED ----
@@ -3544,8 +3572,55 @@ async def promptflow_status(req: func.HttpRequest, client: df.DurableOrchestrati
         if instance_id:
             try:
                 durable_status = await client.get_status(instance_id)
-                if durable_status and durable_status.custom_status:
-                    custom_status = durable_status.custom_status
+                if durable_status:
+                    if durable_status.custom_status:
+                        custom_status = durable_status.custom_status
+
+                    runtime = durable_status.runtime_status
+                    # Durable completed but DB never updated (daemon thread failed)
+                    if runtime and runtime.name == "Completed":
+                        output = durable_status.output
+                        if output and isinstance(output, dict):
+                            if output.get("status") == "error":
+                                return func.HttpResponse(
+                                    json.dumps({
+                                        "success": False,
+                                        "status": "failed",
+                                        "error": output.get("error_type", "GenerationFailed"),
+                                        "message": output.get("message", "Content generation failed")
+                                    }),
+                                    status_code=200, mimetype="application/json"
+                                )
+                            return func.HttpResponse(
+                                json.dumps({
+                                    "success": True,
+                                    "status": "completed",
+                                    "data": _format_status_response(output)
+                                }, default=str),
+                                status_code=200, mimetype="application/json"
+                            )
+                        # Completed with no usable output
+                        return func.HttpResponse(
+                            json.dumps({
+                                "success": False,
+                                "status": "failed",
+                                "error": "EmptyOutput",
+                                "message": "Orchestration completed but produced no output"
+                            }),
+                            status_code=200, mimetype="application/json"
+                        )
+
+                    # Durable framework itself failed
+                    if runtime and runtime.name == "Failed":
+                        return func.HttpResponse(
+                            json.dumps({
+                                "success": False,
+                                "status": "failed",
+                                "error": "OrchestrationFailed",
+                                "message": "Orchestration failed unexpectedly"
+                            }),
+                            status_code=200, mimetype="application/json"
+                        )
             except Exception:
                 pass
 
