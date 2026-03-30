@@ -226,7 +226,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
         allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
-        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group] FROM {PromptTable}"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema FROM {PromptTable}"
         cursor.execute(sql_query)
         rows = cursor.fetchall()
         # user_email_blog = [
@@ -270,12 +270,21 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
             if task_name == "Image" and user_email not in user_email_image:
                 continue
            
+            # Parse PromptSchema JSON if present
+            prompt_schema = None
+            if row[6]:
+                try:
+                    prompt_schema = json.loads(row[6])
+                except (json.JSONDecodeError, TypeError):
+                    prompt_schema = None
+
             item = {
                 "id": row[0],
                 "title": row[2],
                 "prompt": row[3],
                 "order": row[4],
-                "group":row[5]
+                "group":row[5],
+                "prompt_schema": prompt_schema
             }
 
             if tile not in grouped_result:
