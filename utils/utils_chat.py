@@ -204,7 +204,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
         SELECT query, reply_unformatted
         FROM {GAI_Responses}
         WHERE ChatSessionID = ? AND user_email = ?
-          AND reply_unformatted IS NOT NULL AND reply_unformatted != ''
+          AND reply_unformatted IS NOT NULL AND LTRIM(RTRIM(reply_unformatted)) <> ''
         ORDER BY start_time ASC
     """, (chat_session_id, user_email))
     

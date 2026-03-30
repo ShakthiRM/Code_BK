@@ -350,6 +350,9 @@ def run_all_health_checks(trigger="manual"):
             output, status_code = promptflow_local(test_num=None, req=mock_req)
             run_latency = round(time.time() - run_start, 3)
 
+            if status_code != 200:
+                raise ValueError(f"Non-200 status code returned: {status_code}")
+
             responses = output.get("responses", [])
             if not responses:
                 raise ValueError("No responses returned")
@@ -421,7 +424,7 @@ def run_all_health_checks(trigger="manual"):
                 "instance": f"{'Single' if expected_audiences == 1 else 'Multi'}-Audience Pipeline",
                 "status": "healthy",
                 "latency_seconds": run_latency,
-                "endpoint": output.get("llm_logs", {}).get("llm_endpoints_used", [""])[0] if isinstance(output.get("llm_logs"), dict) else "",
+                "endpoint": llm_logs.get("llm_endpoints_used", [""])[0] if isinstance(llm_logs, dict) else "",
                 "details": " | ".join(details_parts),
                 "is_slow": is_slow,
                 "latency_breakdown": latency_breakdown,
