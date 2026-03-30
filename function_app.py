@@ -226,9 +226,10 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
         allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
-        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema FROM {PromptTable}"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema FROM [{PromptTable}]"
         cursor.execute(sql_query)
-        rows = cursor.fetchall()
+        columns = [col[0] for col in cursor.description]
+        rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
         # user_email_blog = [
         #     "v-sabirami@microsoft.com",
         #     "v-pgatiyala@microsoft.com",
@@ -261,8 +262,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         # Step 3: Format results
         grouped_result = {}
         for row in rows:
-            task_name = row[2].strip()
-            tile = row[1]  # TileName
+            task_name = row["Task"].strip()
+            tile = row["TileName"]
             if task_name == "Blank Workbook" and user_email not in allowed_emails:
                 continue
             # if task_name == "Blog Review & Refine" and user_email not in user_email_blog:
@@ -272,18 +273,18 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
            
             # Parse PromptSchema JSON if present
             prompt_schema = None
-            if row[6]:
+            if row.get("PromptSchema"):
                 try:
-                    prompt_schema = json.loads(row[6])
+                    prompt_schema = json.loads(row["PromptSchema"])
                 except (json.JSONDecodeError, TypeError):
                     prompt_schema = None
 
             item = {
-                "id": row[0],
-                "title": row[2],
-                "prompt": row[3],
-                "order": row[4],
-                "group":row[5],
+                "id": row["ID"],
+                "title": row["Task"],
+                "prompt": row["Prompt_HTML"],
+                "order": row["Order"],
+                "group": row["Group"],
                 "prompt_schema": prompt_schema
             }
 
