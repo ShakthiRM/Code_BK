@@ -29,7 +29,8 @@ from azure.storage.blob import (
 )
 
 from utils.utils_app import has_valid_response
-from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, DefaultAzureCredential, BlobServiceClient
+from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, BlobServiceClient
+from utils.utils_secure_azure_credential import get_secure_credential
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
@@ -1627,7 +1628,7 @@ def blogPreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             try:
                 blob_service_client = BlobServiceClient(
                     account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential(require_envvar=True)
+                    credential=get_secure_credential()
                 )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
                 expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
@@ -1718,7 +1719,7 @@ def upload_images(req: func.HttpRequest) -> func.HttpResponse:
         partition_key = "img785-89ac-51d0-a16e-187530"
 
 
-        blob_service_client = BlobServiceClient(account_url, credential=DefaultAzureCredential(require_envvar=True))
+        blob_service_client = BlobServiceClient(account_url, credential=get_secure_credential())
         results = []
 
         for idx, uploaded_image in enumerate(uploaded_images):
@@ -2094,7 +2095,7 @@ def imagePreviewFiles(req: func.HttpRequest) -> func.HttpResponse:
             try:
                 blob_service_client = BlobServiceClient(
                     account_url=f"https://{storage_acct_name}.blob.core.windows.net",
-                    credential=DefaultAzureCredential(require_envvar=True)
+                    credential=get_secure_credential()
                 )
                 user_delegation_key = request_user_delegation_key(blob_service_client)
                 expiry_time = datetime.now(timezone.utc) + timedelta(hours=2)
@@ -2780,7 +2781,7 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
         # --------------------------------------------------
         # 3. Get AAD token using Managed Identity
         # --------------------------------------------------
-        credential = DefaultAzureCredential(require_envvar=True)
+        credential = get_secure_credential()
         token = credential.get_token("https://ml.azure.com/.default").token
 
         # --------------------------------------------------
@@ -3225,7 +3226,7 @@ def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=500
             )
 
-        credential = DefaultAzureCredential(require_envvar=True)
+        credential = get_secure_credential()
         token = credential.get_token("https://ml.azure.com/.default").token
 
         headers = {
@@ -3302,7 +3303,7 @@ def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
         deployment_name = payload.get("deployment_name", os.getenv("OPENAI_TEST_DEPLOYMENT_NAME"))
         parallel_calls = payload.get("parallel_calls", 1)
 
-        credential = DefaultAzureCredential(require_envvar=True)
+        credential = get_secure_credential()
         token = credential.get_token("https://ml.azure.com/.default").token
 
         headers = {

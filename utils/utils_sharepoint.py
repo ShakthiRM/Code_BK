@@ -14,7 +14,7 @@ import zipfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 from jinja2 import Environment, FileSystemLoader
-from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
+from azure.identity import ManagedIdentityCredential, ClientAssertionCredential
 from typing import List, Dict, Optional
 from io import BytesIO
 from docx import Document
@@ -26,6 +26,7 @@ import markdown
 from html.parser import HTMLParser
 from openai import AzureOpenAI
 from utils.utils_db import update_upload_status
+from utils.utils_secure_azure_credential import get_secure_credential
 
 logger = logging.getLogger(__name__)
 
@@ -651,7 +652,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
             return {"success": False, "error": f"File format'{file_ext}'is not supported. Supported formats:{SUPPORTED_FORMATS}"}
             
         # 3. Azure OCR Extraction
-        credential = DefaultAzureCredential(require_envvar=True)
+        credential = get_secure_credential()
         di_client = DocumentIntelligenceClient(endpoint=os.getenv("DOCUMENTINTELLIGENCE_ENDPOINT"), credential=credential)
         
         poller = di_client.begin_analyze_document("prebuilt-layout", body=BytesIO(file_content), output_content_format=DocumentContentFormat.MARKDOWN)
