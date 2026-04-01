@@ -33,7 +33,7 @@ from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_dat
 from utils.utils_image import  process_single_image_async,update_sql_table_image
 from utils.utils_creds import request_user_delegation_key
 from utils.utils_connections import get_sql_connection
-from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, insert_submit_row, get_job_status, get_completed_job_response
+from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker, insert_initial_response, update_followup_questions, update_followup_error, get_prompt_history, get_share_session_history, insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, insert_submit_row, get_job_status, get_completed_job_response,load_prompt_schema_config
 from utils.utils_email import process_impact_tracker_emails
 from utils.utils_chat import generate_followup_questions
 from utils.utils_promptflow import promptflow_local
@@ -3088,6 +3088,28 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=400, mimetype="application/json"
             )
         
+        tile_name= form_data.get("tile_name")
+        if not tile_name:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="TileName required")).model_dump()),
+                status_code=400, mimetype="application/json"
+            )
+        
+        task_id= form_data.get("task_id")
+        if not task_id:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="task_id required")).model_dump()),
+                status_code=400, mimetype="application/json"
+            )
+        # Fetch the Schema from DB using TileName and TaskID
+        schema_config = load_prompt_schema_config(tile_name=tile_name, task_id=task_id)
+        
+        if not schema_config or schema_config == [{}]:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="SCHEMA_NOT_FOUND", message="Schema not found in DB")).model_dump()),
+                status_code=404, mimetype="application/json"
+            )
+
         uploaded_file = files['file']
         file_name = uploaded_file.filename
         file_content = uploaded_file.read()
@@ -3098,7 +3120,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
-        extraction_result = validate_and_extract_content(file_content, file_name, max_pages=10)
+        extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=10)
         
         if not extraction_result.get("success"):
             error_msg = extraction_result.get("error", "Extraction failed")

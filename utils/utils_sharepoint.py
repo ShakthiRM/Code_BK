@@ -5,13 +5,11 @@ Includes document management, upload/download/delete operations
 
 import os
 import io
-import json
 import logging
-from pydantic import Field, BaseModel, create_model
+from pydantic import Field,BaseModel,create_model
 import requests
 import time
 import zipfile
-from datetime import datetime, timezone
 from urllib.parse import quote
 from jinja2 import Environment, FileSystemLoader
 from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
@@ -23,9 +21,8 @@ from markitdown import MarkItDown
 from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
 import markdown
-from html.parser import HTMLParser
 from openai import AzureOpenAI
-from utils.utils_db import update_upload_status
+from utils.utils_db import load_prompt_schema_config, update_upload_status
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +59,6 @@ def _format_exception_error(e: Exception) -> str:
     qualname = exc_type.__qualname__
     error_type = "BUILTIN_ERROR" if module == "builtins" else "EXTERNAL_ERROR"
     return f"{error_type}: {qualname}: {e}"
-
 
 def get_assertion() -> str:
     """
@@ -578,68 +574,22 @@ def _get_content_type(filename: str) -> str:
     }
     return content_types.get(ext, 'application/octet-stream')
 
-# --- Load config ---
-CONFIG = json.loads(os.getenv("SCHEMA_CONFIG", "{}").replace("'",'"'))
+# Explicit Model for Competitors ---
+class CompetitorEntry(BaseModel):
+    company: str = Field(default="")
+    positioning: str = Field(default="")
+    ms_wins: str = Field(default="")
 
-# --- Dynamic model builder ---
-def build_model(name, fields):
-    return create_model(
-        name,
-        **{
-            k: (Optional[str], Field(default="N/A"))
-            for k in fields.keys()
-        }
-    )
+# Helper to map JSON fields ---
+def get_fields_by_section_id(sections, section_id, sub_key=None):
+    for section in sections:
+        if section.get("id") == section_id:
+            if sub_key:
+                return {f["id"]: f for f in section.get(sub_key, {}).get("fields", [])}
+            return {f["id"]: f for f in section.get("fields", [])}
+    return {}
 
-# --- Models ---
-MessagingPillar = build_model("MessagingPillar", CONFIG[0].get("MessagingPillar", {}))
-BaseMPF = build_model("BaseMPF", CONFIG[0].get("MPFExtractionSchema", {}))
-
-
-class MPFExtractionSchema(BaseMPF):
-    messaging_pillars: List[MessagingPillar] = []  # type: ignore[reportInvalidTypeForm]
-
-    def _wrap(self, tag, value):
-        return f"<{tag}>{value or 'N/A'}</{tag}>"
-
-    def to_html_expressions(self) -> Dict:
-        data = self.model_dump()
-
-        html_output = {
-            "MESSAGING": "",
-            "UNIQUE VALUE PROPOSITION": {},
-            "MESSAGING PILLARS": []
-        }
-
-        # --- Handle main fields dynamically ---
-        extraction_cfg = CONFIG[0].get("MPFExtractionSchema", {})
-        for field, meta in extraction_cfg.items():
-            value = data.get(field)
-            tag = meta.get("tag", "p")
-            section = meta.get("section", "UVP")
-
-            if section == "MESSAGING":
-                html_output["MESSAGING"] = self._wrap(tag, value)
-            else:
-                label = meta.get("label", field)
-                html_output["UNIQUE VALUE PROPOSITION"][label] = self._wrap(tag, value)
-
-        # --- Handle pillars dynamically (cached config) ---
-        pillar_cfg = CONFIG[0].get("MessagingPillar", {})
-        for pillar in self.messaging_pillars:
-            pillar_dict = pillar.model_dump()
-            pillar_entry = {}
-
-            for field, meta in pillar_cfg.items():
-                label = meta.get("label", field)
-                tag = meta.get("tag", "p")
-                pillar_entry[label] = self._wrap(tag, pillar_dict.get(field))
-
-            html_output["MESSAGING PILLARS"].append(pillar_entry)
-
-        return html_output
-
-def validate_and_extract_content(file_content: bytes, file_name: str, template_path: str = "templates", max_pages: int = 15) -> Dict:
+def validate_and_extract_content(file_content: bytes, file_name: str, schema_config: dict, template_path: str = "templates", max_pages: int = 15) -> Dict:
     try:
         # 1. File Size Validation
         if len(file_content) > 30 * 1024 * 1024:
@@ -649,7 +599,63 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
         file_ext = os.path.splitext(file_name)[1].lower()
         if file_ext not in SUPPORTED_EXTENSIONS:
             return {"success": False, "error": f"File format'{file_ext}'is not supported. Supported formats:{SUPPORTED_FORMATS}"}
-            
+
+        # --- DYNAMIC SCHEMA BUILDING ---
+        config_dict = schema_config[0] if isinstance(schema_config, list) else schema_config
+        sections_list = config_dict.get("sections", [])
+        
+        base_field_map = {}
+        pillar_field_map = {}
+
+        for section in sections_list:
+            if section.get("id") == "pillars":
+                pillar_field_map = {f["id"]: f for f in section.get("repeatableGroup", {}).get("fields", [])}
+            else:
+                for f in section.get("fields", []):
+                    field_id = f["id"]
+                    if f.get("type") == "competitor_table":
+                        base_field_map[field_id] = (List[CompetitorEntry], Field(default_factory=list))
+                    else:
+                        base_field_map[field_id] = (str, Field(default=""))
+
+        # Create Dynamic Pillar Model
+        MessagingPillar = create_model(
+            "MessagingPillar",
+            **{k: (str, Field(default="", description=v.get("placeholder", ""))) 
+               for k, v in pillar_field_map.items()}
+        )
+
+        # Create Dynamic Main Schema Class
+        class MPFExtractionSchema(create_model("BaseMPF", **base_field_map)): # type: ignore
+            messaging_pillars: List[MessagingPillar] = Field(default_factory=list) # type: ignore
+
+            def to_flattened_dict(self) -> Dict:
+                ordered_result = {}
+                data = self.model_dump(mode='json')
+
+                # 1. Add UVP Fields first (MPF001 - MPF004)
+                for k in ["MPF001", "MPF002", "MPF003", "MPF004"]:
+                    ordered_result[k] = data.get(k, "")
+
+                # 2. Add Flattened Pillars in the middle
+                for i, pillar in enumerate(self.messaging_pillars):
+                    p_dict = pillar.model_dump()
+                    for key, val in p_dict.items():
+                        ordered_result[f"pillar_{i}_{key}"] = val or ""
+
+                # 3. Add Competitors (MPF005)
+                competitors = data.get("MPF005", [])
+                if not competitors or len(competitors) == 0:
+                    # Returns list with one empty object instead of just []
+                    ordered_result["MPF005"] = [{"company": "", "positioning": "", "ms_wins": ""}]
+                else:
+                    ordered_result["MPF005"] = competitors
+
+                # 4. Add Additional Context (MPF006)
+                ordered_result["MPF006"] = data.get("MPF006", "")
+
+                return ordered_result
+
         # 3. Azure OCR Extraction
         credential = DefaultAzureCredential(require_envvar=True)
         di_client = DocumentIntelligenceClient(endpoint=os.getenv("DOCUMENTINTELLIGENCE_ENDPOINT"), credential=credential)
@@ -680,7 +686,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
         # Pass the extracted markdown into the template
         final_prompt = template.render(markdown_content=markdown_text)
 
-        # 4. GPT-4.1 Nano Extraction
+        # 4. GPT-4.1 Mini Extraction
         oai_client = AzureOpenAI(
             azure_endpoint=os.getenv("AzOAIConn_API_BASE_1", ""),
             api_version="2024-08-01-preview",
@@ -693,7 +699,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
             top_p=1,
             messages=[
                 {"role": "system", "content": "You are a strategic analyst specializing in industry frameworks."},
-                {"role": "user", "content": final_prompt} # <-- PASS THE RENDERED PROMPT HERE
+                {"role": "user", "content": final_prompt}
             ],
             response_format=MPFExtractionSchema,
         )
@@ -702,15 +708,16 @@ def validate_and_extract_content(file_content: bytes, file_name: str, template_p
 
         return {
             "success": True,
-            "data": {
-                "extracted data": parsed_data.to_html_expressions()
+            "values": parsed_data.to_flattened_dict(),
+            "instanceCounts": {
+                "pillar": len(parsed_data.messaging_pillars)
             }
         }
 
     except Exception as e:
         logger.error(f"[EXTRACT_ERROR] {str(e)}", exc_info=True)
-        return {"success": False, "error": str(e)}
-
+        return {"success": False, "error": str(e)} 
+       
 def async_upload_and_update(doc_id, file_name, file_content, user_email):
     try:
         logging.info(f"[ASYNC_UPLOAD] Starting background upload (doc_id={doc_id}, file={file_name})")
@@ -758,51 +765,7 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
     
 
 def extract_content_with_document_intelligence(file_content: bytes, file_name: str) -> Dict:
-    """
-    Extract structured content from documents using MarkItDown with Document Intelligence support.
     
-    Conversion flow:
-    1. Use MarkItDown to convert documents to markdown
-    2. Convert markdown to HTML using markdown library with tables extension
-    3. Parse HTML into section-wise content maintaining full formatting
-    4. Return JSON format with proper structure
-    
-    Supports: PDF, DOCX, PPTX, Images (JPG, PNG), TXT, CSV.
-    
-    Args:
-        file_content: File content as bytes
-        file_name: File name (for logging)
-        
-    Returns:
-        Dict: Structured extraction result with formatted sections
-            
-            On success:
-            {
-                "status": "success",
-                "file_name": "<name>",
-                "Response": {
-                    "sections": [
-                        {
-                            "headline": "<h1>Section Title</h1>",
-                            "content": [
-                                "<p>Paragraph with <b>bold</b> text</p>",
-                                "<ol><li>Item 1</li><li>Item 2</li></ol>",
-                                "<table>...</table>"
-                            ],
-                            "subsections": [...]
-                        }
-                    ]
-                }
-            }
-            
-            On error:
-            {
-                "status": "error",
-                "error": "<error_message>",
-                "error_type": "<exception_type>",
-                "file_name": file_name
-            }
-    """
     try:
         
         # Step 1: Initialize MarkItDown with Document Intelligence endpoint
