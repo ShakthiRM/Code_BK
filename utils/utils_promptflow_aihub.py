@@ -202,3 +202,29 @@ def call_azure_ml_endpoint(data):
             "timestamp": datetime.now().isoformat()
         }]
         return None, error_metrics
+    
+def call_ml_endpoint(endpoint_url, headers, payload):
+    try:
+        response = requests.post(
+            endpoint_url,
+            headers=headers,
+            json=payload,
+            timeout=120
+        )
+
+        if response.status_code == 200:
+            return {
+                "status": "success",
+                "message": "OpenAI call successful"
+            }
+        else:
+            return {
+                "status": "error",
+                "message": response.text
+            }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }

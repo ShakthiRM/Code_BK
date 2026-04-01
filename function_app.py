@@ -6,12 +6,9 @@ import logging
 import json
 import os
 from datetime import datetime, timezone
-import concurrent.futures
-import json
-import requests
-# from rich.pretty import pretty_repr
 
-from utils.utils_secure_azure_credential import get_secure_credential
+import json
+
 from utils.utils_db import get_impact_tracker_tasks, get_impact_submission_summary, get_unique_ama_users, get_impact_leadership, update_impact_tracker, snooze_impact_tracker
 from utils.utils_email import process_impact_tracker_emails
 
@@ -74,6 +71,7 @@ from blueprints.bp_chat import bp_chat
 from blueprints.bp_feedback import bp_feedback
 from blueprints.bp_followup import bp_followup
 from blueprints.bp_image import bp_image
+from blueprints.bp_mlendpoint import bp_mlendpoint
 from blueprints.bp_prompt import bp_prompt
 from blueprints.bp_promptflow import bp_promptflow
 from blueprints.bp_sharepoint import bp_sharepoint
@@ -86,6 +84,7 @@ app.register_functions(bp_chat)
 app.register_functions(bp_feedback)
 app.register_functions(bp_followup)
 app.register_functions(bp_image)
+app.register_functions(bp_mlendpoint)
 app.register_functions(bp_prompt)
 app.register_functions(bp_promptflow)
 app.register_functions(bp_sharepoint)
@@ -625,207 +624,3 @@ def health_check_timer(health_timer: func.TimerRequest) -> None:
 
     # Log full results as JSON for Application Insights
     logging.info(f'Health check JSON results: {json.dumps(health_results, indent=2)}')
-
-#-----------------AI Foundry Testing -----------------
-
-@app.function_name(name="InvokeAIHubEndpoint")
-@app.route(route="invoke_ai_hub_endpoint", methods=["POST"])
-def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
-    """
-    Invoke Azure ML Online Endpoint (Promptflow deployment)
-    """
-    try:
-        # --------------------------------------------------
-        # 1. Read request body (same as request-file)
-        # --------------------------------------------------
-        request_payload = req.get_json()
-
-        # --------------------------------------------------
-        # 2. Read endpoint configuration
-        # --------------------------------------------------
-        endpoint_url = os.getenv("AML_ENDPOINT_URL")  
-        deployment_name = os.getenv("AML_DEPLOYMENT_NAME")
-        # endpoint_url= "https://ama-staging-v2.westus2.inference.ml.azure.com/score"
-        # deployment_name = "ama-staging-test-deployment"
-
-        if not endpoint_url or not deployment_name:
-            return func.HttpResponse(
-                "Missing AML endpoint configuration",
-                status_code=500
-            )
-
-        # --------------------------------------------------
-        # 3. Get AAD token using Managed Identity
-        # --------------------------------------------------
-        credential = get_secure_credential()
-        token = credential.get_token("https://ml.azure.com/.default").token
-
-        # --------------------------------------------------
-        # 4. Prepare headers
-        # --------------------------------------------------
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "azureml-model-deployment": deployment_name
-        }
-
-        # --------------------------------------------------
-        # 5. Invoke AML Online Endpoint
-        # --------------------------------------------------
-        response = requests.post(
-            endpoint_url,
-            headers=headers,
-            json=request_payload,
-            timeout=180
-        )
-
-        # --------------------------------------------------
-        # 6. Return response
-        # --------------------------------------------------
-        return func.HttpResponse(
-            body=response.text,
-            status_code=response.status_code,
-            mimetype="application/json"
-        )
-
-    except Exception as e:
-        logging.exception("Failed to invoke AML endpoint using Managed Identity")
-        return func.HttpResponse(
-            json.dumps({"error": str(e)}),
-            status_code=500,
-            mimetype="application/json"
-        )
-
-@app.function_name(name="CallSampleEndpoint")
-@app.route(route="call-sample-endpoint", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
-
-    try:
-        payload = req.get_json()
-        parallel_calls = payload.get("parallel_calls", 10)
-        endpoint_url = payload.get("endpoint_url", os.getenv("SAMPLE_ENDPOINT_URL"))
-        deployment_name=payload.get("deployment_name", os.getenv("SAMPLE_DEPLOYMENT_NAME"))
-
-        if not endpoint_url or not deployment_name:
-            return func.HttpResponse(
-                json.dumps({
-                    "status": "error",
-                    "message": "Endpoint configuration missing"
-                }),
-                mimetype="application/json",
-                status_code=500
-            )
-
-        credential = get_secure_credential()
-        token = credential.get_token("https://ml.azure.com/.default").token
-
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "azureml-model-deployment": deployment_name
-        }
-
-        results = {}
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
-            futures = [
-                executor.submit(call_ml_endpoint, endpoint_url, headers, payload)
-                for _ in range(parallel_calls)
-            ]
-
-            for i, future in enumerate(futures, start=1):
-                results[f"request_{i}"] = future.result()
-
-        return func.HttpResponse(
-            json.dumps(results),
-            mimetype="application/json",
-            status_code=200
-        )
-
-    except Exception as e:
-        logging.exception("Error calling ML endpoint")
-
-        return func.HttpResponse(
-            json.dumps({
-                "status": "error",
-                "message": str(e)
-            }),
-            mimetype="application/json",
-            status_code=500
-        )
-
-
-def call_ml_endpoint(endpoint_url, headers, payload):
-    try:
-        response = requests.post(
-            endpoint_url,
-            headers=headers,
-            json=payload,
-            timeout=120
-        )
-
-        if response.status_code == 200:
-            return {
-                "status": "success",
-                "message": "OpenAI call successful"
-            }
-        else:
-            return {
-                "status": "error",
-                "message": response.text
-            }
-
-    except Exception as e:
-        return {
-            "status": "error",
-            "message": str(e)
-        }
-
-
-@app.function_name(name="ml_openai_testing")
-@app.route(route="ml_openai_testing", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
-
-    try:
-        payload = req.get_json()
-
-        endpoint_url = payload.get("endpoint_url", os.getenv("OPENAI_TEST__ENDPOINT_URL"))
-        deployment_name = payload.get("deployment_name", os.getenv("OPENAI_TEST_DEPLOYMENT_NAME"))
-        parallel_calls = payload.get("parallel_calls", 1)
-
-        credential = get_secure_credential()
-        token = credential.get_token("https://ml.azure.com/.default").token
-
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {token}",
-            "azureml-model-deployment": deployment_name
-        }
-
-        results = {}
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_calls) as executor:
-            futures = {
-                executor.submit(call_ml_endpoint, endpoint_url, headers, payload): i
-                for i in range(parallel_calls)
-            }
-
-            for future in concurrent.futures.as_completed(futures):
-                index = futures[future]
-                results[f"request_{index+1}"] = future.result()
-
-        return func.HttpResponse(
-            json.dumps(results),
-            mimetype="application/json",
-            status_code=200
-        )
-
-    except Exception as e:
-        return func.HttpResponse(
-            json.dumps({
-                "status": "error",
-                "message": str(e)
-            }),
-            mimetype="application/json",
-            status_code=500
-        )
