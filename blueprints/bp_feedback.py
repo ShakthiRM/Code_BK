@@ -1,8 +1,8 @@
 import azure.functions as func
+from datetime import datetime, timezone
 import json
 import logging
 import os
-from datetime import datetime, timezone
 
 from utils.utils_connections import get_sql_connection
 
