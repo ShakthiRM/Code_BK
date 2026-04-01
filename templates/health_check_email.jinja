@@ -233,12 +233,7 @@
                 </td>
                 <td>
                     <span class="latency {% if check.latency_seconds < 1.0 %}fast{% elif check.latency_seconds < 3.0 %}medium{% else %}slow{% endif %}">
-                        {% if check.get('num_runs') %}
-                            Avg: {{ "%.3f"|format(check.latency_seconds) }}s<br>
-                            <span style="font-size: 9pt;">Min: {{ "%.3f"|format(check.min_latency) }}s, Max: {{ "%.3f"|format(check.max_latency) }}s</span>
-                        {% else %}
-                            {{ "%.3f"|format(check.latency_seconds) }}s
-                        {% endif %}
+                        {{ "%.3f"|format(check.latency_seconds) }}s
                     </span>
                 </td>
                 <td style="font-size: 9pt;">
@@ -251,13 +246,19 @@
                     {% elif check.category == 'openai_embedding' %}
                         • Embedding generated<br>
                         • Max latency: &lt; 5s
-                    {% elif check.category == 'promptflow' %}
+                    {% elif check.category == 'promptflow_single' %}
+                        • Single-audience pipeline<br>
                         • Response ≥ 50 chars<br>
                         • No errors in execution<br>
-                        • Max avg latency: &lt; 40s<br>
-                        • Runs: {{ check.get('num_runs', 1) }} times
+                        • Max latency: &lt; 40s
+                    {% elif check.category == 'promptflow_multi' %}
+                        • Multi-audience pipeline<br>
+                        • {{ check.get('num_audiences', 2) }} audience responses<br>
+                        • Each response ≥ 50 chars<br>
+                        • Similarities/differences present<br>
+                        • Max latency: &lt; 60s
                     {% elif check.category == 'generate_followup' %}
-                        • Exactly 4 questions<br>
+                        • Exactly 3 questions<br>
                         • Each with title & Question<br>
                         • Max latency: &lt; 25s
                     {% endif %}
