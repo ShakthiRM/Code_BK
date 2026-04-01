@@ -9,8 +9,8 @@ import pyodbc
 
 from utils.utils_blob import update_sql_table,blog_status_update,upload_blob_data,blob_service_client, BlobServiceClient
 from utils.utils_connections import get_sql_connection
-from utils.utils_secure_azure_credential import get_secure_credential
 from utils.utils_creds import request_user_delegation_key
+from utils.utils_secure_azure_credential import get_secure_credential
 
 bp_blog = func.Blueprint()
 
