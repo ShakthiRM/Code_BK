@@ -443,6 +443,16 @@ def promptflow_local(test_num:int, req):
                 logging.info(f"Unified response created successfully")
                 logging.info(f"Unified audience_row_key: {unified_audience_row_key}")
                 logging.info(f"Unified audience_selected: {unified_audience_selected}")
+
+                logging.info("Performing early DB save of main response (before follow-up generation)")
+                early_save_result = _run_db_thread(
+                    update_ama_response,
+                    (params['row_key'], params['chat_session_id'], params['user_email'], results, 2),
+                    label="early_db_save",
+                    timeout=30
+                )
+                if not early_save_result["success"]:
+                    logging.error(f"Early DB save failed: {early_save_result.get('error')} - will retry in final save")
                 
                 # Generate follow-ups for the unified response using simplified LLM call
                 generated_title, followup_questions, followup_llm_logs = generate_followup_questions_unified(
@@ -769,7 +779,7 @@ def promptflow_local(test_num:int, req):
         logging.info("Performing early DB save of main response (before follow-up generation)")
         early_save_result = _run_db_thread(
             update_ama_response,
-            (params['row_key'], params['chat_session_id'], params['user_email'], results, 1),
+            (params['row_key'], params['chat_session_id'], params['user_email'], results, 2),
             label="early_db_save",
             timeout=30
         )

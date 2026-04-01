@@ -595,7 +595,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         chat_session_id (str): Chat session identifier.
         user_email (str): User email for title table.
         results (dict): Results containing reply, followups, metrics.
-        status_flag (int, optional): 0=FAILED, 1=DONE. Defaults to None.
+        status_flag (int, optional): 0=FAILED, 1=DONE, 2=WIP. Defaults to None.
 
     Returns:
         None
@@ -603,7 +603,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
     conn = get_sql_connection()
     cursor = conn.cursor()
 
-    status_options = ['FAILED', 'DONE']
+    status_options = ['FAILED', 'DONE', 'WIP']
     status = "FAILED" if status_flag is None else status_options[status_flag]
 
     # Log the replacement of llm_logs with fresh response data to verify no old data is preserved
