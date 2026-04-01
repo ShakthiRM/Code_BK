@@ -55,6 +55,16 @@ def _run_db_thread(target_func, args, label, timeout=30):
 
     return result
 
+def _format_status_response(output: dict) -> dict:
+    """Extract the frontend-facing response fields from durable function output."""
+    return {
+        "row_key": output.get("row_key", ""),
+        "chat_session_id": output.get("chat_session_id", ""),
+        "responses": output.get("responses", []),
+        "similarities_differences": output.get("similarities_differences", ""),
+        "followup_questions": output.get("followup_questions", [])
+    }
+
 
 """
 Promptflow Orchestration Module
