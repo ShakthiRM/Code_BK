@@ -24,7 +24,11 @@ def _build_credential() -> TokenCredential:
         ValueError: If AZURE_CREDENTIAL_TYPE is set to an unsupported value.
     """
     credential_type_env = os.getenv("AZURE_CREDENTIAL_TYPE", "").strip().lower()
-    managed_identity_client_id = os.getenv("MANAGED_IDENTITY_CLIENT_ID_SLOT") or os.getenv("AZURE_CLIENT_ID")
+    managed_identity_client_id = (
+        os.getenv("MANAGED_IDENTITY_CLIENT_ID_SLOT")
+        or os.getenv("MANAGED_IDENTITY_CLIENT_ID")
+        or os.getenv("AZURE_CLIENT_ID")
+    )
 
     # If the env var isn't set, infer based on the presence of MSI endpoints
     if not credential_type_env:
