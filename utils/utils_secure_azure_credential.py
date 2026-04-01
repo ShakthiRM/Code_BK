@@ -24,7 +24,11 @@ def _build_credential() -> TokenCredential:
         ValueError: If AZURE_CREDENTIAL_TYPE is set to an unsupported value.
     """
     credential_type_env = os.getenv("AZURE_CREDENTIAL_TYPE", "").strip().lower()
-    managed_identity_client_id = os.getenv("MANAGED_IDENTITY_CLIENT_ID") or os.getenv("AZURE_CLIENT_ID")
+    managed_identity_client_id = (
+        os.getenv("MANAGED_IDENTITY_CLIENT_ID_SLOT")
+        or os.getenv("MANAGED_IDENTITY_CLIENT_ID")
+        or os.getenv("AZURE_CLIENT_ID")
+    )
 
     # If the env var isn't set, infer based on the presence of MSI endpoints
     if not credential_type_env:
@@ -83,7 +87,7 @@ def get_secure_credential() -> TokenCredential:
     except (ValueError, CredentialUnavailableError, ClientAuthenticationError) as e:
         # Capture environment state for detailed error reporting
         cred_type = (os.getenv("AZURE_CREDENTIAL_TYPE") or "").strip() or "<auto>"
-        mi_client_id = (os.getenv("MANAGED_IDENTITY_CLIENT_ID") or os.getenv("AZURE_CLIENT_ID") or "").strip() or "<none>"
+        mi_client_id = (os.getenv("MANAGED_IDENTITY_CLIENT_ID_SLOT") or os.getenv("MANAGED_IDENTITY_CLIENT_ID") or os.getenv("AZURE_CLIENT_ID") or "").strip() or "<none>"
         identity_endpoint = "set" if os.getenv("IDENTITY_ENDPOINT") else "unset"
         msi_endpoint = "set" if os.getenv("MSI_ENDPOINT") else "unset"
 
