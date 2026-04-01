@@ -14,7 +14,7 @@ from jinja2 import Environment, FileSystemLoader
 import requests
 import tiktoken
 import markdown
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import get_bearer_token_provider
 from html_to_markdown import convert
 from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.response_synthesizers import TreeSummarize
@@ -33,6 +33,7 @@ from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
 from utils.utils_tracing import save_trace_to_json
 from utils.utils_promptflow_aihub import call_azure_ml_endpoint
 from utils.utils_app import MIN_REPLY_LENGTH, validate_llm_response, EmptyResponseError
+from utils.utils_secure_azure_credential import get_secure_credential
 
 from llama_index.core.callbacks import (
     CallbackManager,
@@ -80,7 +81,7 @@ Dependencies:
 - Pydantic for structured output validation
 """
 
-credential = DefaultAzureCredential(require_envvar=True)
+credential = get_secure_credential()
 token_provider = get_bearer_token_provider(credential, "https://cognitiveservices.azure.com/.default")
 
 AzOAIConn_swc = json.loads(os.getenv("AOAI_Conn_swc", "{}"))

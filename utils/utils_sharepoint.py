@@ -12,7 +12,7 @@ import time
 import zipfile
 from urllib.parse import quote
 from jinja2 import Environment, FileSystemLoader
-from azure.identity import ManagedIdentityCredential, ClientAssertionCredential, DefaultAzureCredential
+from azure.identity import ManagedIdentityCredential, ClientAssertionCredential
 from typing import List, Dict, Optional
 from io import BytesIO
 from docx import Document
@@ -22,7 +22,8 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
 import markdown
 from openai import AzureOpenAI
-from utils.utils_db import load_prompt_schema_config, update_upload_status
+from utils.utils_db import update_upload_status
+from utils.utils_secure_azure_credential import get_secure_credential
 
 logger = logging.getLogger(__name__)
 
@@ -657,7 +658,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
                 return ordered_result
 
         # 3. Azure OCR Extraction
-        credential = DefaultAzureCredential(require_envvar=True)
+        credential = get_secure_credential()
         di_client = DocumentIntelligenceClient(endpoint=os.getenv("DOCUMENTINTELLIGENCE_ENDPOINT"), credential=credential)
         
         poller = di_client.begin_analyze_document("prebuilt-layout", body=BytesIO(file_content), output_content_format=DocumentContentFormat.MARKDOWN)

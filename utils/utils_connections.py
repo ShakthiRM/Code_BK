@@ -1,4 +1,4 @@
-from azure.identity import DefaultAzureCredential
+from utils.utils_secure_azure_credential import get_secure_credential
 import os
 import struct
 import logging
@@ -17,7 +17,7 @@ with SQLAlchemy-based connection pooling for improved performance.
 
 Overview:
     - Establishes secure connections to Azure SQL Database using Azure AD authentication
-    - Uses DefaultAzureCredential for managed identity or environment-based authentication
+    - Uses explicit Managed Identity / Azure CLI selection via `get_secure_credential()`
     - Implements token-based authentication with ODBC driver
     - **Connection pooling**: Maintains a pool of reusable connections to reduce latency
     - **Token caching**: Caches Azure AD tokens and refreshes before expiry
@@ -100,7 +100,7 @@ class _ConnectionPoolManager:
                     logging.info("Refreshing Azure AD token for connection pool...")
                     
                     if self._credential is None:
-                        self._credential = DefaultAzureCredential(require_envvar=True)
+                        self._credential = get_secure_credential()
                     
                     token = self._credential.get_token("https://database.windows.net/.default")
                     

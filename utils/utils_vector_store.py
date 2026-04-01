@@ -20,8 +20,9 @@ import logging
 import time
 from utils.utils_connections import get_sql_connection
 from azure.search.documents.models import VectorizedQuery
-from azure.identity import DefaultAzureCredential
-credential = DefaultAzureCredential(require_envvar=True)
+from utils.utils_secure_azure_credential import get_secure_credential
+
+credential = get_secure_credential()
 
 """
 Vector Store Utilities Module
@@ -142,12 +143,11 @@ def _get_credential():
     """
     Get Azure credential for AI Search authentication.
 
-    Returns the module-level DefaultAzureCredential singleton,
-    which internally caches acquired tokens across calls.
+    Returns the module-level credential created by `get_secure_credential()`,
+    using an explicit identity strategy (Managed Identity in Azure or Azure CLI locally).
 
     Returns:
-        DefaultAzureCredential: Azure credential instance configured
-            to require environment variables.
+        TokenCredential: Azure credential instance.
     """
     return credential
 

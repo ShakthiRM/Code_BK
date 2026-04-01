@@ -115,6 +115,7 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
         model=model_name,
         deployment_name=deployment_name,
         use_azure_ad=True,
+        azure_ad_token_provider=token_provider,
         azure_endpoint=aoai_endpoint,
         api_version=aoai_api_version,
         temperature=0.4,
