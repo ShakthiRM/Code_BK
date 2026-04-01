@@ -199,10 +199,13 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
     chat_history = []
 
     # Fetch all queries and replies for this session
+    # Exclude rows without a reply (e.g. ACCEPTED/WIP rows created by insert_submit_row)
+    # so they don't falsely inflate conversation history and set is_followup=True.
     cursor.execute(f"""
         SELECT query, reply_unformatted
         FROM {GAI_Responses}
         WHERE ChatSessionID = ? AND user_email = ?
+          AND reply_unformatted IS NOT NULL AND LTRIM(RTRIM(reply_unformatted)) <> ''
         ORDER BY start_time ASC
     """, (chat_session_id, user_email))
     

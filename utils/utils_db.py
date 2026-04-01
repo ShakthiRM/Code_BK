@@ -399,9 +399,14 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
 
     # MERGE/UPSERT: handles both sync path (no pre-existing row) and
     # async Submit/Status path (row pre-created by insert_submit_row)
-    update_fields = [f for f in base_fields if f != 'RowKey']
+    # When instance_id is None (sync path), exclude it from the UPDATE
+    # so we never overwrite the value already stored by insert_submit_row.
+    skip_on_update = {'RowKey'}
+    if instance_id is None:
+        skip_on_update.add('instance_id')
+    update_fields = [f for f in base_fields if f not in skip_on_update]
     update_sets = ', '.join([f'{field} = ?' for field in update_fields])
-    update_values = [v for f, v in zip(base_fields, base_values) if f != 'RowKey']
+    update_values = [v for f, v in zip(base_fields, base_values) if f not in skip_on_update]
 
     merge_query = f"""
         MERGE INTO {GAI_Responses} WITH (HOLDLOCK) AS target
@@ -438,12 +443,16 @@ def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_ty
     conn = get_sql_connection()
     cursor = conn.cursor()
     try:
-        insert_query = f"""
-            INSERT INTO {GAI_Responses}
-                (Partitionkey, RowKey, ChatSessionID, user_email, instance_id, status, start_time, task_type, query)
-            VALUES (?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?)
+        merge_query = f"""
+            MERGE {GAI_Responses} AS target
+            USING (SELECT ? AS RowKey) AS source
+            ON target.RowKey = source.RowKey
+            WHEN NOT MATCHED THEN
+                INSERT (Partitionkey, RowKey, ChatSessionID, user_email, instance_id, status, start_time, task_type, query)
+                VALUES (?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?);
         """
-        cursor.execute(insert_query, (
+        cursor.execute(merge_query, (
+            row_key,
             DEFAULT_PARTITION_KEY, row_key, chat_session_id, user_email,
             instance_id, datetime.now(timezone.utc), task_type, query
         ))
@@ -476,6 +485,102 @@ def get_job_status(chat_session_id, row_key):
         if row:
             return {"instance_id": row[0], "status": row[1]}
         return None
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def get_completed_job_response(chat_session_id, row_key):
+    """
+    Read the full completed response from DB for the status endpoint fallback.
+
+    Used when durable output is unavailable (expired / not yet persisted)
+    but the DB row already has the response data.
+
+    Returns the same shape as _format_status_response so the caller can
+    drop it straight into the API response, or None when the row has no
+    usable reply yet.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"""SELECT reply_formatted, reply_unformatted,
+                       audience_row_key, audience_selected, audience_id,
+                       response_comparison,
+                       Followup_Title1, Followup_Question1,
+                       Followup_Title2, Followup_Question2,
+                       Followup_Title3, Followup_Question3,
+                       Feedback
+                FROM {GAI_Responses}
+                WHERE ChatSessionID = ? AND RowKey = ?""",
+            (chat_session_id, row_key)
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+
+        (reply_formatted, reply_unformatted,
+         audience_row_key_str, audience_selected_str, audience_id_str,
+         response_comparison,
+         ft1, fq1, ft2, fq2, ft3, fq3,
+         feedback_value) = row
+
+        # No reply yet — the DB write hasn't committed the response columns
+        if not reply_formatted:
+            return None
+
+        # --- Parse audiences ---
+        aud_keys = [k.strip() for k in (audience_row_key_str or "").split(";") if k.strip()]
+        aud_names = [n.strip() for n in (audience_selected_str or "").split(";") if n.strip()]
+        aud_ids = [i.strip() for i in (audience_id_str or "").split(";") if i.strip()]
+
+        # --- Build responses list (mirrors get_prompt_history logic) ---
+        responses = []
+        try:
+            if reply_formatted.strip().startswith("{"):
+                reply_dict = json.loads(reply_formatted)
+                reply_unf_dict = json.loads(reply_unformatted) if reply_unformatted else {}
+                feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
+                for ak in aud_keys:
+                    responses.append({
+                        "audience_row_key": ak,
+                        "reply": reply_dict.get(ak, ""),
+                        "reply_unformatted": reply_unf_dict.get(ak, ""),
+                        "feedback": feedback_dict.get(ak, "") if feedback_dict else ""
+                    })
+            else:
+                responses.append({
+                    "audience_row_key": ";".join(aud_keys) if len(aud_keys) > 1 else (aud_keys[0] if aud_keys else ""),
+                    "reply": reply_formatted or "",
+                    "reply_unformatted": reply_unformatted or "",
+                    "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                })
+        except (json.JSONDecodeError, TypeError, AttributeError) as e:
+            logging.warning(f"[get_completed_job_response] JSON parse fallback: {e}")
+            responses.append({
+                "audience_row_key": aud_keys[0] if aud_keys else "",
+                "reply": reply_formatted or "",
+                "reply_unformatted": reply_unformatted or "",
+                "feedback": feedback_value if isinstance(feedback_value, str) else ""
+            })
+
+        # Add Responsible AI disclaimer (same as _build_new_response_output)
+        frontend_responses = [add_responsible_ai_disclaimer(r) for r in responses]
+        frontend_sim_diff = add_disclaimer_to_similarities_differences(response_comparison)
+
+        # Build followup_questions list
+        followup_questions = []
+        for title, question in [(ft1, fq1), (ft2, fq2), (ft3, fq3)]:
+            followup_questions.append({"title": title or "", "Question": question or ""})
+
+        return {
+            "row_key": row_key,
+            "chat_session_id": chat_session_id,
+            "responses": frontend_responses,
+            "similarities_differences": frontend_sim_diff,
+            "followup_questions": followup_questions
+        }
     finally:
         cursor.close()
         conn.close()
@@ -1122,6 +1227,15 @@ def get_prompt_history(user_email, chat_session_id):
         chat_history = []
         for row in rows:
             row_dict = dict(zip(column_names, row))
+
+            # Skip incomplete rows (ACCEPTED/WIP with no response yet).
+            # This prevents the disclaimer from being prepended to an empty reply,
+            # which would show a "Thank you" note with no actual content.
+            row_status = row_dict.get("status", "")
+            if row_status in ("ACCEPTED", "WIP") and not row_dict["reply_formatted"]:
+                logging.info(f"Skipping incomplete row RowKey={row_dict['RowKey']} (status={row_status}, no reply yet)")
+                continue
+
             reply_formatted = row_dict["reply_formatted"]
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")

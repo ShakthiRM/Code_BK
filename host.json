@@ -16,7 +16,7 @@
   },
   "extensions": {
     "durableTask": {
-      "hubName": "MyTaskHub"
+      "hubName": "%TASK_HUB_NAME%"
     },
     "http": {
       "routePrefix": "api"
