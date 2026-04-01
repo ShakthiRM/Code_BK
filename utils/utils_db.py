@@ -1835,7 +1835,9 @@ def mark_upload_deleted(
         logging.error(f"[ERROR] Failed to mark upload deleted: {str(e)}", exc_info=True)
         raise
 
-def load_prompt_schema_config(tile_name: str, task_id: str):
+def load_prompt_schema_config(tile_name: str, task_id: str) -> dict:
+    conn = None
+    cursor = None
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
@@ -1843,13 +1845,19 @@ def load_prompt_schema_config(tile_name: str, task_id: str):
         
         cursor.execute(query, (task_id, tile_name))
         result = cursor.fetchone()
-        cursor.close()
         
         if result and result[0]:
             config = json.loads(result[0])
-            # Ensure it returns the dict inside the list if that's your structure
-            return config if isinstance(config, dict) else config[0]
+            if isinstance(config, dict):
+                return config
+            if isinstance(config, list) and config:
+                return config[0]
         return {}
     except Exception as e:
         logging.error(f"DB Error: {str(e)}")
         return {}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()

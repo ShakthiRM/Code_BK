@@ -3102,10 +3102,13 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=400, mimetype="application/json"
             )
         # Fetch the Schema from DB using TileName and TaskID
-        schema_config = load_prompt_schema_config(tile_name, task_id)
+        schema_config = load_prompt_schema_config(tile_name=tile_name, task_id=task_id)
         
         if not schema_config or schema_config == [{}]:
-            return func.HttpResponse("Schema not found in DB", status_code=404)
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="SCHEMA_NOT_FOUND", message="Schema not found in DB")).model_dump()),
+                status_code=404, mimetype="application/json"
+            )
 
         uploaded_file = files['file']
         file_name = uploaded_file.filename
@@ -3116,8 +3119,6 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         logging.info(f"[VALIDATE_EXTRACT] Starting extraction for {file_name} (doc_id={doc_id}, user={user_email})")
         
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
-        
-        schema_config = load_prompt_schema_config(tile_name=tile_name, task_id=task_id)
         
         extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=10)
         
