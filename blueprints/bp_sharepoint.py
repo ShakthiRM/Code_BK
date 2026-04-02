@@ -265,6 +265,8 @@ def read_document(req: func.HttpRequest) -> func.HttpResponse:
 @bp_sharepoint.route(route="validate_and_extract", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
     doc_id = None
+    user_email = None
+    file_name = None
     
     def _map_error_code(error_msg: str) -> tuple[int, str]:
         if any(w in error_msg.lower() for w in ["too large", "too long", "exceeds", "limit"]):
@@ -342,9 +344,12 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         logging.info(f"[VALIDATE_EXTRACT] Extraction completed")
         
-        update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='pending_upload')
+        try:
+            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='pending_upload')
+        except Exception as db_err:
+            logging.error(f"[VALIDATE_EXTRACT] DB update to pending_upload failed: {db_err}")
         
-        logging.info(f"[VALIDATE_EXTRACT] DB record created (status=pending_upload)")
+        logging.info(f"[VALIDATE_EXTRACT] DB record updated (status=pending_upload)")
         
         thread = threading.Thread(
             target=async_upload_and_update,
@@ -368,11 +373,11 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as e:
         logging.error(f"[VALIDATE_EXTRACT] CRITICAL ERROR: {str(e)}", exc_info=True)
         
-        if doc_id:
+        if doc_id and user_email:
             try:
                 update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e), status_code=500)
-            except:
-                pass
+            except Exception as db_err:
+                logging.error(f"[VALIDATE_EXTRACT] DB update also failed: {db_err}")
         
         return func.HttpResponse(
             json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="INTERNAL_SERVER_ERROR", message=str(e))).model_dump()),
