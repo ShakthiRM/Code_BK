@@ -233,7 +233,12 @@
                 </td>
                 <td>
                     <span class="latency {% if check.latency_seconds < 1.0 %}fast{% elif check.latency_seconds < 3.0 %}medium{% else %}slow{% endif %}">
-                        {{ "%.3f"|format(check.latency_seconds) }}s
+                        {% if check.get('num_runs') %}
+                            Avg: {{ "%.3f"|format(check.latency_seconds) }}s<br>
+                            <span style="font-size: 9pt;">Min: {{ "%.3f"|format(check.min_latency) }}s, Max: {{ "%.3f"|format(check.max_latency) }}s</span>
+                        {% else %}
+                            {{ "%.3f"|format(check.latency_seconds) }}s
+                        {% endif %}
                     </span>
                 </td>
                 <td style="font-size: 9pt;">

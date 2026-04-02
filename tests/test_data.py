@@ -133,7 +133,6 @@ HEALTH_CHECK_EMAIL_RECIPIENTS = [
     "v-kmosha@microsoft.com",
     "v-jshubham@microsoft.com",
     "v-sanjuyadav@microsoft.com",
-    "v-cmooventh@microsoft.com",
     "v-njailwal@microsoft.com",
     "v-makarthika@microsoft.com",
     "v-cdhole@microsoft.com",

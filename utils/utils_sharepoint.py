@@ -42,6 +42,25 @@ SUPPORTED_EXTENSIONS = ['.pdf', '.docx', '.xlsx']
 SUPPORTED_FORMATS = "PDF, DOCX, XLSX,PNG, JPG, JPEG"
 
 
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+class ErrorResponse(BaseModel):
+    success: bool = False
+    error: ErrorDetail
+
+class UploadSuccessData(BaseModel):
+    doc_id: str
+    fileName: str
+    contentType: str
+    sizeBytes: int
+    CreatedTime: str
+
+class UploadSuccessResponse(BaseModel):
+    success: bool = True
+    data: UploadSuccessData
+
 def _format_exception_error(e: Exception) -> str:
     """
     Format exception details with type and module information.

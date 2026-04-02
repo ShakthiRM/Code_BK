@@ -1,7 +1,7 @@
 import azure.functions as func
 import json
-import os
 import logging
+import os
 
 from utils.utils_connections import get_sql_connection
 
