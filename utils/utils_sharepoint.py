@@ -22,7 +22,7 @@ from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
 import markdown
 from openai import AzureOpenAI
-from utils.utils_db import update_upload_status
+from utils.utils_db import load_prompt_schema_config, update_upload_status
 from utils.utils_secure_azure_credential import get_secure_credential
 
 logger = logging.getLogger(__name__)
@@ -708,7 +708,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
 
         # 4. GPT-4.1 Mini Extraction
         oai_client = AzureOpenAI(
-            azure_endpoint=os.getenv("AzOAIConn_API_BASE_1", ""),
+            azure_endpoint=os.getenv("AzOAIConn_API_BASE_3", ""),
             api_version="2024-08-01-preview",
             azure_ad_token_provider=lambda: credential.get_token("https://cognitiveservices.azure.com/.default").token
         )
@@ -756,8 +756,9 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
         )
         
         if upload_result.get("status") != "success":
-            logging.error(f"[ASYNC_UPLOAD] Upload failed: {upload_result.get('error')}")
-            update_upload_status(doc_id, user_email, status='failed', file_name=file_name)
+            error_msg = upload_result.get('error', 'SharePoint upload failed')
+            logging.error(f"[ASYNC_UPLOAD] Upload failed: {error_msg}")
+            update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=error_msg, status_code=502)
             return
         
         update_upload_status(
