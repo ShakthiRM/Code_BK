@@ -708,7 +708,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
 
         # 4. GPT-4.1 Mini Extraction
         oai_client = AzureOpenAI(
-            azure_endpoint=os.getenv("AzOAIConn_API_BASE_1", ""),
+            azure_endpoint=os.getenv("AzOAIConn_API_BASE_3", ""),
             api_version="2024-08-01-preview",
             azure_ad_token_provider=lambda: credential.get_token("https://cognitiveservices.azure.com/.default").token
         )
