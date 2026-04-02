@@ -553,7 +553,7 @@ def run_all_health_checks(trigger="manual"):
 
         check_result = {
             "category": f"promptflow_{label}",
-            "instance": f"{'Single' if expected_audiences == 1 else 'Multi'}-Audience Pipeline (Orchestrator)",
+            "instance": f"{'Single' if expected_audiences == 1 else 'Multi'}-Audience Pipeline",
             "status": status,
             "latency_seconds": avg_latency,
             "min_latency": min_latency,
