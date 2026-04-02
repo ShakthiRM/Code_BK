@@ -112,7 +112,7 @@
 </head>
 <body>
     <h3 style="color: #495057;">Performance Report ({{ timestamp_pst }})</h3>
-    
+
     <!-- AMA Usage Statistics Section -->
     {% if usage_statistics and not usage_statistics.get('error') %}
     <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
@@ -192,7 +192,7 @@
     </div>
     {% elif usage_statistics and usage_statistics.get('error') %}
     <div style="background: #fff3cd; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #ffc107;">
-        <h4 style="margin-top: 0; color: #856404;">⚠️ AMA Usage Statistics - Error</h4>
+        <h4 style="margin-top: 0; color: #856404;">AMA Usage Statistics - Error</h4>
         <p style="margin: 0; font-size: 9pt; color: #856404;">
             Failed to retrieve usage statistics: {{ usage_statistics.error }}
         </p>

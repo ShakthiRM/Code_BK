@@ -297,6 +297,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
             top=self._query.similarity_top_k,
             select=self._select_fields,
             filter=self._odata_filter,
+            scoring_profile="recency-boost",
         )
 
         id_result = []

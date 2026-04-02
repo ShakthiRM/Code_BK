@@ -34,6 +34,8 @@ import logging
 import time
 import json
 import os
+import requests
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -74,7 +76,6 @@ def calculate_usage_stats(usage_data):
     status_other_count = 0
     
     for row in usage_data:
-        # Latency statistics
         latency_seconds = row.get('latency_seconds', 0)
         if latency_seconds:
             latency_sum += latency_seconds
@@ -85,14 +86,12 @@ def calculate_usage_stats(usage_data):
         else:
             latency_not_ok_count += 1
         
-        # Output status statistics
         output_status = row.get('output_status', '')
         if output_status == 'OK':
             output_ok_count += 1
         else:
             output_failed_count += 1
         
-        # Status statistics
         status = row.get('status', '')
         if status == 'DONE':
             status_done_count += 1
@@ -133,12 +132,12 @@ def run_all_health_checks(trigger="manual"):
         EXPECTED_FOLLOWUP_CRITERIA,
         LATENCY_THRESHOLDS,
         TEST_ALL_OPENAI_INSTANCES,
-        HEALTH_CHECK_EMAIL_RECIPIENTS
+        HEALTH_CHECK_EMAIL_RECIPIENTS,
+        HEALTH_CHECK_NUM_RUNS
     )
     from utils.utils_connections import get_sql_connection
     from utils.utils_openai import AzOAImodels,get_llm_chat_instance,get_llm_embed_instance,get_task_config
     from utils.utils_chat import generate_followup_questions
-    from utils.utils_promptflow import promptflow_local
     from utils.utils_email import send_health_check_email
 
     model_selected, _ = get_task_config(task='response')
@@ -221,20 +220,21 @@ def run_all_health_checks(trigger="manual"):
         llm_instances_to_test = [0]  # Test only first instance
         embed_instances_to_test = [0]
 
+    # Read test prompt from file once (used by both LLM and Embedding tests)
+    test_prompt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tests", "test_prompt.txt")
+    with open(test_prompt_path, 'r') as f:
+        test_prompt = f.read().strip()
+
     # Test LLM instances
     for instance_idx in llm_instances_to_test:
         logger.info(f"[HEALTH CHECK] Testing LLM instance {instance_idx}...")
+        deployment_name = f"LLM Instance {instance_idx}"
         start_time = time.time()
         try:
             llm, llm_endpoint, deployment_name = get_llm_chat_instance(
                 selected_instance=instance_idx,
                 maxTokens=100
             )
-
-            # Read test prompt from file
-            test_prompt_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tests", "test_prompt.txt")
-            with open(test_prompt_path, 'r') as f:
-                test_prompt = f.read().strip()
             
             # Test LLM with prompt from test_prompt.txt
             _ = llm.complete(test_prompt)
@@ -280,6 +280,7 @@ def run_all_health_checks(trigger="manual"):
     # Test Embedding instances
     for instance_idx in embed_instances_to_test:
         logger.info(f"[HEALTH CHECK] Testing Embedding instance {instance_idx}...")
+        deployment_name = f"Embedding Instance {instance_idx}"
         start_time = time.time()
         try:
             embed_model, embed_endpoint, deployment_name = get_llm_embed_instance(
@@ -327,110 +328,127 @@ def run_all_health_checks(trigger="manual"):
         health_results["summary"]["total_checks"] += 1
 
     # ────────────────────────────────────────────────────────────────────
-    # Helper: run a single promptflow_local call for a given test config
+    # Helper: run a single orchestrator submit→poll cycle for a test config
     # and return a standardised health-check result dict.
     # ────────────────────────────────────────────────────────────────────
-    def _run_promptflow_health_test(test_params_template, label, threshold_key, expected_audiences):
-        """Run promptflow_local with unique IDs and return a health-check result dict."""
+    # Build base URL and auth headers for internal HTTP calls
+    hostname = os.getenv("WEBSITE_HOSTNAME", "localhost:7071")
+    scheme = "https" if "azurewebsites.net" in hostname else "http"
+    _base_url = f"{scheme}://{hostname}"
+    _function_key = os.getenv("HEALTH_CHECK_FUNCTION_KEY", "")
+    _http_headers = {"Content-Type": "application/json"}
+    if _function_key:
+        _http_headers["x-functions-key"] = _function_key
+
+    def _run_orchestrator_health_test(test_params_template, label, threshold_key, expected_audiences):
+        """Submit to orchestrator via HTTP and poll status until completion."""
         run_id = uuid4().hex[:8]
         test_params = copy.deepcopy(test_params_template)
-        test_params["parameters"]["row_key"] = f"health-{label}-{run_id}"
-        test_params["parameters"]["chat_session_id"] = f"health-session-{label}-{run_id}"
-
-        class MockRequest:
-            def __init__(self, json_data):
-                self._json = json_data
-            def get_json(self):
-                return self._json
-
-        mock_req = MockRequest(test_params)
+        row_key = f"health-{label}-{run_id}"
+        chat_session_id = f"health-session-{label}-{run_id}"
+        test_params["parameters"]["row_key"] = row_key
+        test_params["parameters"]["chat_session_id"] = chat_session_id
 
         run_start = time.time()
         try:
-            output, status_code = promptflow_local(test_num=None, req=mock_req)
-            run_latency = round(time.time() - run_start, 3)
+            # Step 1: Submit to orchestrator
+            submit_url = f"{_base_url}/api/promptflow/submit"
+            logger.info(f"[HEALTH CHECK] Submitting {label} to orchestrator: {submit_url}")
+            submit_resp = requests.post(submit_url, json=test_params, headers=_http_headers, timeout=30)
 
-            if status_code != 200:
-                raise ValueError(f"Non-200 status code returned: {status_code}")
+            if submit_resp.status_code != 202:
+                raise ValueError(f"Submit returned status {submit_resp.status_code}: {submit_resp.text[:200]}")
 
-            responses = output.get("responses", [])
-            if not responses:
-                raise ValueError("No responses returned")
+            submit_data = submit_resp.json()
+            if not submit_data.get("success"):
+                raise ValueError(f"Submit failed: {submit_data.get('message', 'unknown')}")
 
-            # Validate each audience response
-            for idx, resp in enumerate(responses):
-                reply = resp.get("reply", "")
-                if not reply or len(reply) < EXPECTED_RESPONSE_CRITERIA["min_length"]:
+            logger.info(f"[HEALTH CHECK] {label} submitted successfully, polling status...")
+
+            # Step 2: Poll status until completion
+            status_url = f"{_base_url}/api/promptflow/status"
+            poll_params = {"chat_session_id": chat_session_id, "row_key": row_key}
+            max_wait = 300  # 5 minutes max per run
+            poll_interval = 3  # seconds between polls
+
+            while time.time() - run_start < max_wait:
+                time.sleep(poll_interval)
+                status_resp = requests.get(
+                    status_url, params=poll_params, headers=_http_headers, timeout=30
+                )
+                status_data = status_resp.json()
+                job_status = status_data.get("status")
+
+                if job_status == "completed":
+                    run_latency = round(time.time() - run_start, 3)
+                    data = status_data.get("data", {})
+
+                    # Validate response
+                    responses = data.get("responses", [])
+                    if not responses:
+                        raise ValueError("No responses in completed result")
+
+                    for idx, resp in enumerate(responses):
+                        # Check per-audience success status
+                        audience_status = resp.get("status", "failure")
+                        audience_name = resp.get("audience_selected", f"Audience {idx}")
+                        if audience_status != "success":
+                            error_msg = resp.get("llm_error_message", "unknown error")
+                            raise ValueError(
+                                f"{audience_name} failed: status={audience_status}, error={error_msg}"
+                            )
+
+                        reply = resp.get("reply", "")
+                        if not reply or len(reply) < EXPECTED_RESPONSE_CRITERIA["min_length"]:
+                            raise ValueError(
+                                f"{audience_name} response too short: {len(reply)} chars "
+                                f"(min {EXPECTED_RESPONSE_CRITERIA['min_length']})"
+                            )
+
+                    if len(responses) != expected_audiences:
+                        raise ValueError(
+                            f"Expected {expected_audiences} audience responses, got {len(responses)}"
+                        )
+
+                    total_words = sum(len(r.get("reply", "").split()) for r in responses)
+                    total_chars = sum(len(r.get("reply", "")) for r in responses)
+                    is_slow = run_latency > LATENCY_THRESHOLDS[threshold_key]
+
+                    sim_diff = data.get("similarities_differences", "")
+
+                    details_parts = [
+                        f"{total_words} words ({total_chars} chars) across {len(responses)} audience(s)",
+                        f"Latency: {run_latency:.3f}s",
+                    ]
+                    if expected_audiences > 1:
+                        details_parts.append(
+                            f"Similarities/Differences: {'present' if sim_diff else 'missing'}"
+                        )
+
+                    result = {
+                        "category": f"promptflow_{label}",
+                        "instance": f"{'Single' if expected_audiences == 1 else 'Multi'}-Audience Pipeline",
+                        "status": "healthy",
+                        "latency_seconds": run_latency,
+                        "endpoint": _base_url,
+                        "details": " | ".join(details_parts),
+                        "is_slow": is_slow,
+                        "num_audiences": expected_audiences,
+                    }
+                    return result, row_key, chat_session_id
+
+                elif job_status == "failed":
                     raise ValueError(
-                        f"Audience {idx} response too short: {len(reply)} chars (min {EXPECTED_RESPONSE_CRITERIA['min_length']})"
+                        f"Orchestrator failed: {status_data.get('message', status_data.get('error', 'unknown'))}"
                     )
 
-            if len(responses) != expected_audiences:
-                raise ValueError(f"Expected {expected_audiences} audience responses, got {len(responses)}")
+                # Still processing — continue polling
+                elapsed = time.time() - run_start
+                if elapsed > 60:
+                    stage = status_data.get("stage", "unknown")
+                    logger.info(f"[HEALTH CHECK] {label} still processing (stage: {stage}, {elapsed:.0f}s)")
 
-            # Aggregate word/char counts across audiences
-            total_words = sum(len(r.get("reply", "").split()) for r in responses)
-            total_chars = sum(len(r.get("reply", "")) for r in responses)
-
-            # Extract latency breakdown from llm_logs if available
-            latency_breakdown = {}
-            llm_logs_raw = output.get("llm_logs", {})
-            llm_logs = llm_logs_raw if isinstance(llm_logs_raw, dict) else {}
-            if isinstance(llm_logs_raw, str):
-                try:
-                    llm_logs = json.loads(llm_logs_raw)
-                except (json.JSONDecodeError, TypeError):
-                    pass
-
-            individual_metrics = llm_logs.get("individual_metrics", [])
-            brand_metrics = llm_logs.get("brand_guidelines_metrics", {})
-
-            if individual_metrics:
-                resp_latencies = []
-                for itr in individual_metrics:
-                    if isinstance(itr, list):
-                        for m in itr:
-                            if isinstance(m, dict) and m.get("success"):
-                                resp_latencies.append(m.get("response_latency_seconds", 0))
-                    elif isinstance(itr, dict) and itr.get("success"):
-                        resp_latencies.append(itr.get("response_latency_seconds", 0))
-                if resp_latencies:
-                    latency_breakdown["response_generation_avg"] = round(
-                        sum(resp_latencies) / len(resp_latencies), 3
-                    )
-
-            if isinstance(brand_metrics, dict) and brand_metrics.get("brand_guidelines_success"):
-                latency_breakdown["brand_guidelines"] = round(
-                    brand_metrics.get("brand_guidelines_latency_seconds", 0), 3
-                )
-
-            # Check similarities_differences for multi-audience
-            sim_diff = output.get("similarities_differences", "")
-
-            is_slow = run_latency > LATENCY_THRESHOLDS[threshold_key]
-
-            details_parts = [f"{total_words} words ({total_chars} chars) across {len(responses)} audience(s)"]
-            details_parts.append(f"Latency: {run_latency:.3f}s")
-            if latency_breakdown:
-                breakdown_str = ", ".join(
-                    f"{k.replace('_', ' ').title()}: {v}s" for k, v in latency_breakdown.items()
-                )
-                details_parts.append(f"Breakdown: {breakdown_str}")
-            if expected_audiences > 1:
-                details_parts.append(f"Similarities/Differences: {'present' if sim_diff else 'missing'}")
-
-            result = {
-                "category": f"promptflow_{label}",
-                "instance": f"{'Single' if expected_audiences == 1 else 'Multi'}-Audience Pipeline",
-                "status": "healthy",
-                "latency_seconds": run_latency,
-                "endpoint": llm_logs.get("llm_endpoints_used", [""])[0] if isinstance(llm_logs, dict) else "",
-                "details": " | ".join(details_parts),
-                "is_slow": is_slow,
-                "latency_breakdown": latency_breakdown,
-                "num_audiences": expected_audiences
-            }
-            return result, test_params["parameters"]["row_key"], test_params["parameters"]["chat_session_id"]
+            raise ValueError(f"Orchestrator timed out after {max_wait}s")
 
         except Exception as e:
             run_latency = round(time.time() - run_start, 3)
@@ -443,10 +461,9 @@ def run_all_health_checks(trigger="manual"):
                 "details": "",
                 "error": str(e),
                 "is_slow": False,
-                "latency_breakdown": {},
-                "num_audiences": expected_audiences
+                "num_audiences": expected_audiences,
             }
-            return result, test_params["parameters"]["row_key"], test_params["parameters"]["chat_session_id"]
+            return result, row_key, chat_session_id
 
     def _cleanup_health_check_row(row_key):
         """Delete a health-check test row from the database to avoid pollution."""
@@ -462,43 +479,137 @@ def run_all_health_checks(trigger="manual"):
         except Exception as cleanup_err:
             logger.warning(f"[HEALTH CHECK] Failed to clean up row {row_key}: {cleanup_err}")
 
-    # Test 3a: Single-Audience Promptflow Pipeline
-    logger.info("[HEALTH CHECK] Testing single-audience promptflow pipeline...")
-    pf_single_result, pf_single_row_key, _ = _run_promptflow_health_test(
-        TEST_PROMPTFLOW_PARAMS_SINGLE, "single", "promptflow_single", expected_audiences=1
+    def _bulk_cleanup_health_check_rows():
+        """Delete ALL health-check test rows from the database (stale WIP cleanup)."""
+        try:
+            from utils.utils_db import GAI_Responses as _table
+            cleanup_conn = get_sql_connection()
+            cleanup_cursor = cleanup_conn.cursor()
+            cleanup_cursor.execute(
+                f"DELETE FROM {_table} WHERE user_email = ?",
+                ("health-check@system.test",)
+            )
+            deleted_count = cleanup_cursor.rowcount
+            cleanup_conn.commit()
+            cleanup_cursor.close()
+            cleanup_conn.close()
+            if deleted_count > 0:
+                logger.info(f"[HEALTH CHECK] Bulk cleanup removed {deleted_count} stale health-check row(s)")
+        except Exception as cleanup_err:
+            logger.warning(f"[HEALTH CHECK] Bulk cleanup failed: {cleanup_err}")
+
+    # ── Phase 3: Clean up any stale health-check rows before running tests ──
+    _bulk_cleanup_health_check_rows()
+
+    # ── Helper: run N orchestrator tests and return an aggregated check result ──
+    def _run_promptflow_test_batch(test_params_template, label, threshold_key, expected_audiences, num_runs):
+        """Run orchestrator submit→poll N times in parallel and return aggregated result."""
+        run_latencies = []
+        passed = 0
+        failed = 0
+        errors = []
+        row_keys_to_cleanup = []
+
+        def _execute_single_run(run_idx):
+            """Thread target: submit one orchestrator run and return result + row_key."""
+            logger.info(f"[HEALTH CHECK] {label} run {run_idx + 1}/{num_runs} started...")
+            result, row_key, _ = _run_orchestrator_health_test(
+                test_params_template, label, threshold_key, expected_audiences
+            )
+            logger.info(f"[HEALTH CHECK] {label} run {run_idx + 1}/{num_runs} finished: {result['status']} ({result['latency_seconds']:.3f}s)")
+            return run_idx, result, row_key
+
+        # Fire runs in parallel (cap at 2 to limit concurrent DB connections)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(_execute_single_run, i) for i in range(num_runs)]
+
+            for future in as_completed(futures):
+                run_idx, result, row_key = future.result()
+                run_latencies.append(result["latency_seconds"])
+                row_keys_to_cleanup.append(row_key)
+
+                if result["status"] == "healthy":
+                    passed += 1
+                else:
+                    failed += 1
+                    errors.append(f"Run {run_idx + 1}: {result.get('error', 'unknown')}")
+
+        # Clean up all test rows after parallel runs complete
+        for row_key in row_keys_to_cleanup:
+            _cleanup_health_check_row(row_key)
+
+        avg_latency = sum(run_latencies) / len(run_latencies) if run_latencies else 0.0
+        min_latency = min(run_latencies) if run_latencies else 0.0
+        max_latency = max(run_latencies) if run_latencies else 0.0
+        is_slow = avg_latency > LATENCY_THRESHOLDS[threshold_key]
+
+        # Category is unhealthy if ANY run failed
+        status = "unhealthy" if failed > 0 else "healthy"
+
+        details_parts = [f"{passed}/{num_runs} passed"]
+        details_parts.append(f"Avg: {avg_latency:.3f}s, Min: {min_latency:.3f}s, Max: {max_latency:.3f}s")
+        if errors:
+            details_parts.append(f"Errors: {'; '.join(errors)}")
+
+        check_result = {
+            "category": f"promptflow_{label}",
+            "instance": f"{'Single' if expected_audiences == 1 else 'Multi'}-Audience Pipeline",
+            "status": status,
+            "latency_seconds": avg_latency,
+            "min_latency": min_latency,
+            "max_latency": max_latency,
+            "num_runs": num_runs,
+            "endpoint": "",
+            "details": " | ".join(details_parts),
+            "is_slow": is_slow,
+            "num_audiences": expected_audiences,
+            "error": "; ".join(errors) if errors else None
+        }
+
+        stats = {
+            "total_runs": num_runs,
+            "passed": passed,
+            "failed": failed,
+            "avg_latency": round(avg_latency, 3),
+            "min_latency": round(min_latency, 3),
+            "max_latency": round(max_latency, 3)
+        }
+
+        return check_result, run_latencies, stats
+
+    # Test 3a: Single-Audience Promptflow Pipeline (N runs)
+    logger.info(f"[HEALTH CHECK] Testing single-audience promptflow pipeline ({HEALTH_CHECK_NUM_RUNS} runs)...")
+    pf_single_check, pf_single_latencies, pf_single_stats = _run_promptflow_test_batch(
+        TEST_PROMPTFLOW_PARAMS_SINGLE, "single", "promptflow_single",
+        expected_audiences=1, num_runs=HEALTH_CHECK_NUM_RUNS
     )
-    health_results["checks"].append(pf_single_result)
-    all_latencies.append(pf_single_result["latency_seconds"])
-    if pf_single_result["status"] == "healthy":
+    health_results["checks"].append(pf_single_check)
+    all_latencies.extend(pf_single_latencies)
+    if pf_single_check["status"] == "healthy":
         health_results["summary"]["passed"] += 1
-        logger.info(f"[HEALTH CHECK] OK Single-audience: {pf_single_result['latency_seconds']:.3f}s")
+        logger.info(f"[HEALTH CHECK] OK Single-audience: {pf_single_stats['passed']}/{pf_single_stats['total_runs']} passed, Avg: {pf_single_stats['avg_latency']:.3f}s")
     else:
         health_results["summary"]["failed"] += 1
         health_results["overall_status"] = "unhealthy"
-        logger.error(f"[HEALTH CHECK] FAIL Single-audience: {pf_single_result.get('error', 'unknown')}")
+        logger.error(f"[HEALTH CHECK] FAIL Single-audience: {pf_single_stats['failed']}/{pf_single_stats['total_runs']} failed")
     health_results["summary"]["total_checks"] += 1
 
-    # Clean up single-audience test row
-    _cleanup_health_check_row(pf_single_row_key)
-
-    # Test 3b: Multi-Audience Promptflow Pipeline
-    logger.info("[HEALTH CHECK] Testing multi-audience promptflow pipeline...")
-    pf_multi_result, pf_multi_row_key, _ = _run_promptflow_health_test(
-        TEST_PROMPTFLOW_PARAMS_MULTI, "multi", "promptflow_multi", expected_audiences=2
+    # Test 3b: Multi-Audience Promptflow Pipeline (N runs)
+    logger.info(f"[HEALTH CHECK] Testing multi-audience promptflow pipeline ({HEALTH_CHECK_NUM_RUNS} runs)...")
+    pf_multi_check, pf_multi_latencies, pf_multi_stats = _run_promptflow_test_batch(
+        TEST_PROMPTFLOW_PARAMS_MULTI, "multi", "promptflow_multi",
+        expected_audiences=2, num_runs=HEALTH_CHECK_NUM_RUNS
     )
-    health_results["checks"].append(pf_multi_result)
-    all_latencies.append(pf_multi_result["latency_seconds"])
-    if pf_multi_result["status"] == "healthy":
+    health_results["checks"].append(pf_multi_check)
+    all_latencies.extend(pf_multi_latencies)
+    if pf_multi_check["status"] == "healthy":
         health_results["summary"]["passed"] += 1
-        logger.info(f"[HEALTH CHECK] OK Multi-audience: {pf_multi_result['latency_seconds']:.3f}s")
+        logger.info(f"[HEALTH CHECK] OK Multi-audience: {pf_multi_stats['passed']}/{pf_multi_stats['total_runs']} passed, Avg: {pf_multi_stats['avg_latency']:.3f}s")
     else:
         health_results["summary"]["failed"] += 1
         health_results["overall_status"] = "unhealthy"
-        logger.error(f"[HEALTH CHECK] FAIL Multi-audience: {pf_multi_result.get('error', 'unknown')}")
+        logger.error(f"[HEALTH CHECK] FAIL Multi-audience: {pf_multi_stats['failed']}/{pf_multi_stats['total_runs']} failed")
     health_results["summary"]["total_checks"] += 1
-
-    # Clean up multi-audience test row
-    _cleanup_health_check_row(pf_multi_row_key)
 
     # Test 4: Generate Followup Function
     logger.info("[HEALTH CHECK] Testing generate_followup function...")
@@ -579,49 +690,52 @@ def run_all_health_checks(trigger="manual"):
     if health_results["overall_status"] == "healthy" and has_slow_checks:
         health_results["overall_status"] = "slow"
 
-    # Test 5: AMA Usage Statistics
+    # Build test statistics from the N-run results
+    health_results["test_statistics"] = {
+        "single_audience": pf_single_stats,
+        "multi_audience": pf_multi_stats
+    }
+
+    # Test 5: AMA Usage Statistics (application-level)
     logger.info("[HEALTH CHECK] Fetching AMA usage statistics...")
     try:
         from utils.utils_db import get_ama_usage
-        
+
         usage_data = get_ama_usage()
-        
+
         # Separate single vs multi-audience requests
         single_audience_data = []
         multi_audience_data = []
-        
+
         for row in usage_data:
             audience_selected = row.get('audience_selected', '')
-            # Check if multi-audience (contains semicolon)
             if ';' in audience_selected:
                 multi_audience_data.append(row)
             else:
                 single_audience_data.append(row)
-        
-        # Calculate statistics for single-audience requests
+
         single_stats = calculate_usage_stats(single_audience_data)
-        
-        # Calculate statistics for multi-audience requests
         multi_stats = calculate_usage_stats(multi_audience_data)
-        
-        # Add to health results
+
         health_results["usage_statistics"] = {
             "single_audience": single_stats,
             "multi_audience": multi_stats,
             "total_requests": len(usage_data)
         }
-        
+
         logger.info(f"[HEALTH CHECK] AMA Usage Stats: Single={single_stats['total_requests']}, Multi={multi_stats['total_requests']}")
-        
+
     except Exception as e:
         logger.error(f"[HEALTH CHECK] Failed to fetch AMA usage statistics: {e}")
-        # Don't fail the entire health check, just log the error
         health_results["usage_statistics"] = {
             "error": str(e),
             "single_audience": {},
             "multi_audience": {},
             "total_requests": 0
         }
+
+    # Final bulk cleanup of any remaining health-check rows
+    _bulk_cleanup_health_check_rows()
 
     # Send email report
     if HEALTH_CHECK_EMAIL_RECIPIENTS:
