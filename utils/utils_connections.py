@@ -41,8 +41,8 @@ Pool Configuration:
 """
 
 # Pool configuration constants
-POOL_SIZE = 5
-MAX_OVERFLOW = 5
+POOL_SIZE = 15
+MAX_OVERFLOW = 15
 POOL_RECYCLE_SECONDS = 1800  # 30 minutes
 TOKEN_REFRESH_BUFFER_SECONDS = 300  # Refresh token 5 minutes before expiry
 SQL_COPT_SS_ACCESS_TOKEN = 1256

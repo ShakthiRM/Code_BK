@@ -128,14 +128,14 @@ EXPECTED_FOLLOWUP_CRITERIA = {
 
 # Health check email configuration
 HEALTH_CHECK_EMAIL_RECIPIENTS = [
-    "v-senallappa@microsoft.com",
-    "v-sabirami@microsoft.com",
-    "v-kmosha@microsoft.com",
-    "v-jshubham@microsoft.com",
-    "v-sanjuyadav@microsoft.com",
-    "v-njailwal@microsoft.com",
-    "v-makarthika@microsoft.com",
-    "v-cdhole@microsoft.com",
+    # "v-senallappa@microsoft.com",
+    # "v-sabirami@microsoft.com",
+    # "v-kmosha@microsoft.com",
+    # "v-jshubham@microsoft.com",
+    # "v-sanjuyadav@microsoft.com",
+    "v-njailwal@microsoft.com"
+    # "v-makarthika@microsoft.com",
+    # "v-cdhole@microsoft.com",
 ]
 
 # Performance thresholds (in seconds)
@@ -152,3 +152,6 @@ LATENCY_THRESHOLDS = {
 # Test configuration for OpenAI instances
 # Set to True to test all instances, False to test only one random instance
 TEST_ALL_OPENAI_INSTANCES = True
+
+# Number of promptflow test runs per category (single-audience and multi-audience)
+HEALTH_CHECK_NUM_RUNS = 5
