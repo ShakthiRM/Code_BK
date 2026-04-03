@@ -35,4 +35,9 @@ COPY . /home/site/wwwroot
 #### This ensures the model is cached and available immediately on startup
 #### without cold-start delays on first requests
 RUN cd /home/site/wwwroot && \
-    python3 scripts/preload_models.py 
+    python3 scripts/preload_models.py
+
+#### Use custom startup script to preload models at container startup
+#### then hand off to the default Azure Functions host
+RUN chmod +x /home/site/wwwroot/scripts/startup.sh
+CMD ["/home/site/wwwroot/scripts/startup.sh"] 
