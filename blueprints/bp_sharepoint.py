@@ -299,14 +299,14 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
                 status_code=400, mimetype="application/json"
             )
         
-        task_id= form_data.get("task_id")
-        if not task_id:
+        prompt_id= form_data.get("prompt_id")
+        if not prompt_id:
             return func.HttpResponse(
-                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="task_id required")).model_dump()),
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="prompt_id required")).model_dump()),
                 status_code=400, mimetype="application/json"
             )
         # Fetch the Schema from DB using TileName and TaskID
-        schema_config = load_prompt_schema_config(tile_name=tile_name, task_id=task_id)
+        schema_config = load_prompt_schema_config(tile_name=tile_name, prompt_id=prompt_id)
         
         if not schema_config or schema_config == [{}]:
             return func.HttpResponse(
