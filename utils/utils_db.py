@@ -1835,15 +1835,15 @@ def mark_upload_deleted(
         logging.error(f"[ERROR] Failed to mark upload deleted: {str(e)}", exc_info=True)
         raise
 
-def load_prompt_schema_config(tile_name: str, task_id: str) -> dict:
+def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
     conn = None
     cursor = None
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
-        query = "SELECT PromptSchema FROM [dbo].[PromptTable_Staging] WHERE TaskID = ? AND TileName = ?"
+        query = "SELECT PromptSchema FROM [dbo].[PromptTable_Staging] WHERE ID = ? AND TileName = ?"
         
-        cursor.execute(query, (task_id, tile_name))
+        cursor.execute(query, (prompt_id, tile_name))
         result = cursor.fetchone()
         
         if result and result[0]:
