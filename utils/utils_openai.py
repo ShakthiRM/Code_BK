@@ -35,7 +35,7 @@ max_history_length = 5000
 ## TODO : Add gpt-4o in env
 AzOAImodels = {
             "gpt-5-nano": json.loads(os.getenv("AzOAI_model_config_gpt_5_nano", "[]").replace("'",'"')),
-            "gpt-4.1": json.loads(os.getenv("AzOAI_model_config_gpt_4_1", "[]").replace("'",'"')),
+            "gpt-5.2": json.loads(os.getenv("AzOAI_model_config_gpt_5_2", "[]").replace("'",'"')),
             "gpt-4.1-mini": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_mini", "[]").replace("'",'"')),
             "gpt-4.1-nano": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_nano", "[]").replace("'",'"')),
             "gpt-4o": json.loads(os.getenv("AzOAI_model_config_gpt_4o", "[]").replace("'",'"')),
@@ -45,18 +45,18 @@ AzOAImodels = {
 # Token limits per model
 AzOAImodels_maxTokens = {
             'gpt-5-nano': 32000,
-            'gpt-4.1': 32000,
+            'gpt-5.2': 32000,
             'gpt-4.1-mini': 32000,
             "gpt-4.1-nano": 32000,
             "gpt-4o": 16000,
         } 
 
 tasks_config = {
-    "response": {"model_name": os.getenv("gpt_model_response", "gpt-4.1"), "timeout": 360},
-    "follow_up": {"model_name": os.getenv("gpt_model_followup", "gpt-4.1"), "timeout": 45},
-    "similarity_difference": {"model_name": os.getenv("gpt_model_similarity_difference", "gpt-4.1"), "timeout": 45},
-    "structured_llm": {"model_name": os.getenv("gpt_model_structured_llm", "gpt-4.1"), "timeout": 45},
-    "brand_guidelines": {"model_name": os.getenv("gpt_model_brand_guidelines","gpt-4.1"), "timeout": 45},
+    "response": {"model_name": os.getenv("gpt_model_response", "gpt-5.2"), "timeout": 360},
+    "follow_up": {"model_name": os.getenv("gpt_model_followup", "gpt-5.2"), "timeout": 45},
+    "similarity_difference": {"model_name": os.getenv("gpt_model_similarity_difference", "gpt-5.2"), "timeout": 45},
+    "structured_llm": {"model_name": os.getenv("gpt_model_structured_llm", "gpt-5.2"), "timeout": 45},
+    "brand_guidelines": {"model_name": os.getenv("gpt_model_brand_guidelines","gpt-5.2"), "timeout": 45},
 }
 
 topK= int(os.getenv("topK", 5))
