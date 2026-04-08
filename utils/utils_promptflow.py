@@ -1,10 +1,13 @@
 import logging
+import os
 import threading
 import time
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+from utils.utils_app import has_valid_response, validate_llm_response, EmptyResponseError
 from utils.utils_chat import (
         extract_and_validate_parameters, prepare_query, build_chat_history,
         format_conversation,  
@@ -12,11 +15,56 @@ from utils.utils_chat import (
         is_multi_audience_request, run_multi_audience_queries,
         format_multi_audience_responses, generate_similarities_differences, update_followups, unified_message_prompt,
         generate_unified_message, get_persona_details, format_reply, replace_format_reply,
-        DEFAULT_RETRIEVER, convert_html_to_markdown
+        DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response,update_ama_response
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
 from utils.utils_email import send_email
+
+min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
+
+
+def _run_db_thread(target_func, args, label, timeout=30):
+    """Run a DB write in a daemon thread with exception capture.
+
+    Returns a dict with 'success' (bool) and optionally 'error' (Exception).
+    If the thread is still alive after *timeout* seconds the result will be
+    ``{'success': False, 'error': TimeoutError(...)}``.
+    """
+    result = {"success": False, "error": None}
+
+    def _wrapper():
+        try:
+            target_func(*args)
+            result["success"] = True
+        except Exception as exc:
+            result["error"] = exc
+            logging.exception(f"[DB-THREAD][{label}] FAILED: {exc}")
+
+    t = threading.Thread(target=_wrapper, daemon=True)
+    t.start()
+    t.join(timeout=timeout)
+
+    if t.is_alive():
+        result["error"] = TimeoutError(f"{label} still running after {timeout}s")
+        logging.error(f"[DB-THREAD][{label}] Still running after {timeout}s — DB write may not have completed")
+    elif result["success"]:
+        logging.info(f"[DB-THREAD][{label}] Completed successfully")
+    else:
+        logging.error(f"[DB-THREAD][{label}] Thread exited with error: {result.get('error')}")
+
+    return result
+
+def _format_status_response(output: dict) -> dict:
+    """Extract the frontend-facing response fields from durable function output."""
+    return {
+        "row_key": output.get("row_key", ""),
+        "chat_session_id": output.get("chat_session_id", ""),
+        "responses": output.get("responses", []),
+        "similarities_differences": output.get("similarities_differences", ""),
+        "followup_questions": output.get("followup_questions", [])
+    }
+
 
 """
 Promptflow Orchestration Module
@@ -222,7 +270,8 @@ def promptflow_local(test_num:int, req):
         'followup_questions': [{"title": "", "Question": ""} for i in range(3)],
         'generated_title': '',
         'response_comparison': '',
-        'llm_error_message': ''
+        'llm_error_message': '',
+        'execution_rag_type': ''
     }
 
     test_flag = test_num is not None
@@ -239,10 +288,22 @@ def promptflow_local(test_num:int, req):
         if test_flag:
             params = make_payload(params)
 
-        # Convert HTML in query to Markdown
-        params['query'] = convert_html_to_markdown(params['query'])
+        # Store original HTML query for database (params['query'] remains as HTML)
+        # Convert HTML to Markdown only for RAG processing
+        query_markdown = convert_html_to_markdown(params['query'])
 
-        query_with_critical_instructions = prepare_query(params['query'], params['task_type'], params)
+        # Run prepare_query and build_chat_history in parallel (independent DB reads)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            future_query = executor.submit(prepare_query, query_markdown, params['task_type'], params)
+            future_history = executor.submit(
+                build_chat_history,
+                params['chat_session_id'],
+                params['user_email'],
+                params['task_type'],
+                blog_id=params.get('blog_id'),
+                image_id=params.get('image_id'),
+            )
+
         logging.info(f"user email:{params['user_email']}")
 
         # Check if this is a multi-audience request
@@ -259,13 +320,9 @@ def promptflow_local(test_num:int, req):
         results['no_of_iterations'] = params['no_of_iterations']
         results['llm_logs'] = json.dumps(comprehensive_llm_logs)
 
-        chat_history = build_chat_history(
-            params['chat_session_id'],
-            params['user_email'],
-            params['task_type'],
-            blog_id=params.get('blog_id'),
-            image_id=params.get('image_id')
-        )
+        # Collect parallel results (blocks until both complete; re-raises any exception)
+        query_with_critical_instructions = future_query.result()
+        chat_history = future_history.result()
 
         logging.info(f"Chat history: {chat_history}")
         _,trimmed_conversation = format_conversation(history=chat_history)
@@ -273,12 +330,14 @@ def promptflow_local(test_num:int, req):
         starttime = datetime.now(timezone.utc)
 
         # Insert initial response asynchronously to avoid blocking main request path
-        db_insert_thread = threading.Thread(
-            target=insert_initial_response,
-            args=(params['task_type'], params, trimmed_conversation),
-            daemon=False,
+        # Extract instance_id if present (from Durable Functions)
+        instance_id = params.get('_instance_id')
+        _run_db_thread(
+            insert_initial_response,
+            (params['task_type'], params, trimmed_conversation, instance_id),
+            label="insert_initial_response",
+            timeout=30
         )
-        db_insert_thread.start()
 
         # Create new event loop for this thread if needed
         try:
@@ -288,6 +347,9 @@ def promptflow_local(test_num:int, req):
         except RuntimeError:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
+
+        # Initialize execution_rag_type before unified/multi-audience paths
+        execution_rag_type = ""
 
         # ============================================================================
         # UNIFIED MESSAGE GENERATION (NEW FUNCTIONALITY)
@@ -299,7 +361,11 @@ def promptflow_local(test_num:int, req):
             logging.info("=" * 80)
 
             results['retriever_type'] = "UnifiedMessage"
-            
+
+            # Inherit RAG_TYPE from the previous multi-audience turn in this session
+            execution_rag_type = get_previous_rag_type(params['chat_session_id'], params['user_email'])
+            logging.info(f"Unified message: inherited rag_type='{execution_rag_type}' from previous turn")
+
             try:
                 # Extract previous response from chat history
                 # Search from the end to find the most recent response with 'outputs'
@@ -352,11 +418,15 @@ def promptflow_local(test_num:int, req):
                 )
                 comprehensive_llm_logs["unified_metrics"] = unified_metrics
 
+                # Validate unified response - raises EmptyResponseError if None/empty
+                validate_llm_response(unified_response, context="Unified message (promptflow)")
+
                 # Format the unified response
                 formatted_unified = replace_format_reply(format_reply(unified_response))
 
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
                 results['reply_unformatted'] = unified_response
+                results['rag_type'] = execution_rag_type
                 results['aoai_endpoint'] = unified_metrics.get("unified_message_llm_used", "") 
                 results['reply_formatted'] = formatted_unified
 
@@ -383,6 +453,16 @@ def promptflow_local(test_num:int, req):
                 logging.info(f"Unified response created successfully")
                 logging.info(f"Unified audience_row_key: {unified_audience_row_key}")
                 logging.info(f"Unified audience_selected: {unified_audience_selected}")
+
+                logging.info("Performing early DB save of main response (before follow-up generation)")
+                early_save_result = _run_db_thread(
+                    update_ama_response,
+                    (params['row_key'], params['chat_session_id'], params['user_email'], results, 2),
+                    label="early_db_save",
+                    timeout=30
+                )
+                if not early_save_result["success"]:
+                    logging.error(f"Early DB save failed: {early_save_result.get('error')} - will retry in final save")
                 
                 # Generate follow-ups for the unified response using simplified LLM call
                 generated_title, followup_questions, followup_llm_logs = generate_followup_questions_unified(
@@ -398,20 +478,24 @@ def promptflow_local(test_num:int, req):
                 results['llm_logs'] = json.dumps(comprehensive_llm_logs)
                 results['followup_questions'] = followup_questions
                 results['generated_title'] = generated_title
+                results['rag_type'] = execution_rag_type
 
-                db_update_thread = threading.Thread(
-                    target=update_ama_response,
-                    args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+                _run_db_thread(
+                    update_ama_response,
+                    (params['row_key'], params['chat_session_id'], params['user_email'], results, 1),
+                    label="unified_message_db_save",
+                    timeout=30
                 )
-                db_update_thread.start()
 
                 # Build output (no similarities/differences for unified message)
+                # is_followup=True if user has previous conversation (asking follow-up question)
                 output = _build_new_response_output(
                     responses=formatted_responses,
                     followup_questions=followup_questions,
                     row_key=params['row_key'],
                     chat_session_id=params['chat_session_id'],
-                    similarities_differences=""
+                    similarities_differences="",
+                    is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
                 )
                 
                 endtime = datetime.now(timezone.utc)
@@ -422,8 +506,11 @@ def promptflow_local(test_num:int, req):
                 output["latency"] = round(elapsed_time_promptflow, 2)
                 output['llm_logs'] = comprehensive_llm_logs
                 
-                if not test_flag:
-                    # Send email
+                # Check if raw LLM response is valid (unified_response is the direct LLM output)
+                is_valid_response = unified_response and unified_response not in [None, "None", "Empty Response"] and len(str(unified_response)) > min_reply_length
+                
+                if not test_flag and is_valid_response:
+                    # Send email only if raw LLM response is valid
                     email_thread = threading.Thread(
                         target=send_email,
                         args=(params['user_email'], params['user_name'], params['query'], 
@@ -431,6 +518,8 @@ def promptflow_local(test_num:int, req):
                             starttime, endtime, formatted_unified, 1, "")
                     )
                     email_thread.start()
+                elif not test_flag:
+                    logging.warning(f"[EMAIL SKIPPED] Unified response_text is None or invalid (raw: '{str(unified_response)[:100] if unified_response else 'None'}'), not sending email to {params['user_email']}")
                 
                 logging.info("=" * 80)
                 logging.info("UNIFIED MESSAGE GENERATION COMPLETED SUCCESSFULLY")
@@ -456,9 +545,66 @@ def promptflow_local(test_num:int, req):
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
-                retriever_type=DEFAULT_RETRIEVER, # NEW PARAMETER
+                retriever_type=DEFAULT_RETRIEVER
             )
         )
+        # Extract rag_type from successful metrics - this ensures we get the type that ACTUALLY succeeded,
+        # not just the first attempted type. Critical for fallback scenarios where ML endpoint fails and
+        # Azure Functions is used as fallback.
+        final_rag_type = ""
+        
+        logging.info(f"=== EXTRACTING RAG_TYPE FROM {len(processed_results)} RESULT(S) ===")
+        
+        for res_idx, res in enumerate(processed_results):
+            success_status = res.get("success", "unknown")
+            logging.info(f"Result {res_idx}: success={success_status}")
+            
+            if res.get("success") != "failure":
+                result = res.get("result", {})
+                aud_name = res.get("audience_selected", f"Audience{res_idx}")
+                
+                # First try to get rag_type from the result dict
+                rag_type = result.get("rag_type", "")
+                logging.info(f"  → {aud_name}: direct rag_type='{rag_type}'")
+                
+                # If not found, extract from llm_logs - look for the SUCCESSFUL execution's rag_type
+                if not rag_type or rag_type == "":
+                    try:
+                        llm_logs_str = result.get("llm_logs", "{}")
+                        llm_logs = json.loads(llm_logs_str) if isinstance(llm_logs_str, str) else llm_logs_str
+                        
+                        # Extract from individual_metrics - find the LAST successful attempt
+                        individual_metrics = llm_logs.get("individual_metrics", [])
+                        logging.info(f"  → {aud_name}: Searching {len(individual_metrics)} iterations in llm_logs...")
+                        
+                        for iter_idx, iteration_metrics in enumerate(individual_metrics):
+                            if isinstance(iteration_metrics, list):
+                                # Get the last/most recent metric from this iteration (usually the success)
+                                for attempt_idx, attempt_metric in enumerate(reversed(iteration_metrics)):
+                                    if isinstance(attempt_metric, dict):
+                                        # Look for successful executions (success=true)
+                                        if attempt_metric.get("success") is True:
+                                            attempt_rag_type = attempt_metric.get("rag_type", "")
+                                            is_fallback = attempt_metric.get("is_fallback", False)
+                                            if attempt_rag_type and attempt_rag_type != "azure_ml_endpoint_failure":
+                                                rag_type = attempt_rag_type
+                                                logging.info(f"  → {aud_name}: Found successful metric rag_type='{rag_type}' (fallback={is_fallback})")
+                                                break
+                    except Exception as e:
+                        logging.warning(f"  → {aud_name}: Could not extract rag_type from llm_logs: {e}")
+                
+                # Use first valid rag_type found
+                if rag_type and rag_type != "":
+                    final_rag_type = rag_type
+                    logging.info(f"=== ✓ EXTRACTED RAG_TYPE: '{final_rag_type}' from {aud_name} ===")
+                    break
+
+        if not final_rag_type:
+            logging.warning("=== ⚠ WARNING: No rag_type found in results, using empty string ===")
+
+        results["rag_type"] = final_rag_type
+        execution_rag_type = final_rag_type
+        logging.info(f"=== Final execution_rag_type set to: '{execution_rag_type}' ===")
 
         # Check for errors
         if error_message:
@@ -471,8 +617,15 @@ def promptflow_local(test_num:int, req):
         )
 
         # Extract detailed metrics from each audience's response
+        # NOTE: Azure ML endpoint errors appear in individual_metrics array with:
+        #   - "error_details": Contains the exact error message
+        #   - "rag_type": "azure_ml_endpoint_failure" (identifies the source)
+        #   - "success": false
+        # If ML fails, fallback Azure Function call will have separate success entry
         for idx, (response_data, audience) in enumerate(zip(processed_results, audiences_list)):
             #aud_id = audience['audience_id']
+            result = response_data.get("result", {})
+            rag_type_used = result.get("rag_type", "")
             aud_name = audience['audience_selected']
             result = response_data.get("result", {})
             
@@ -493,12 +646,88 @@ def promptflow_local(test_num:int, req):
                 detailed_logs = {"error": f"Failed to parse detailed logs: {str(parse_error)}"}
             
             # Extract key metrics from detailed logs for easier access
-            main_response_metrics = detailed_logs.get("individual_metrics", [])
+            # CRITICAL: Only use individual_metrics from CURRENT execution, never from database
+            # Filter out any old metrics by checking timestamp freshness
+            all_metrics_from_result = detailed_logs.get("individual_metrics", [])
+            current_time = datetime.utcnow()
+            
+            # Validate and filter individual_metrics to ensure only FRESH data (generated in last hour)
+            main_response_metrics = all_metrics_from_result
+            old_metric_count = 0
+            fresh_metrics = []
+            
+            for iteration_metrics in all_metrics_from_result:
+                if isinstance(iteration_metrics, list):
+                    fresh_iteration = []
+                    for attempt_metric in iteration_metrics:
+                        if isinstance(attempt_metric, dict):
+                            try:
+                                metric_timestamp_str = attempt_metric.get('timestamp', '')
+                                if metric_timestamp_str:
+                                    # Parse timestamp and check if it's recent (within last hour)
+                                    metric_time = datetime.fromisoformat(metric_timestamp_str.replace('+00:00', ''))
+                                    time_delta = (current_time - metric_time).total_seconds()
+                                    
+                                    if time_delta < 3600:  # Within last hour = FRESH
+                                        fresh_iteration.append(attempt_metric)
+                                    else:  # Older than 1 hour = STALE
+                                        old_metric_count += 1
+                                        logging.warning(f"STALE metric detected ({time_delta}s old) for {aud_name} - EXCLUDING from individual_metrics to prevent old data appending")
+                                else:
+                                    fresh_iteration.append(attempt_metric)
+                            except Exception as ts_error:
+                                logging.warning(f"Could not parse timestamp for metric: {ts_error}")
+                                fresh_iteration.append(attempt_metric)
+                        else:
+                            fresh_iteration.append(attempt_metric)
+                    if fresh_iteration:
+                        fresh_metrics.append(fresh_iteration)
+                else:
+                    fresh_metrics.append(iteration_metrics)
+            
+            # Use filtered fresh metrics instead of potentially stale ones
+            main_response_metrics = fresh_metrics
+            if old_metric_count > 0:
+                logging.warning(f"Filtered out {old_metric_count} stale individual metrics for {aud_name} to prevent old data from being stored")
+            
             brand_guidelines_metrics = detailed_logs.get("brand_guidelines_metrics", {})
             
             logging.info(f"Brand guidelines metrics for {aud_name}: {brand_guidelines_metrics}")
             logging.info(f"Individual metrics count for {aud_name}: {len(main_response_metrics)}")
             
+            # Validate that individual_metrics is FRESH (not mixing old and new data)
+            # Check timestamps to ensure metrics aren't from old response generations
+            if main_response_metrics:
+                metric_timestamps = []
+                for iteration_metrics in main_response_metrics:
+                    if isinstance(iteration_metrics, list):
+                        for attempt in iteration_metrics:
+                            if isinstance(attempt, dict) and 'timestamp' in attempt:
+                                metric_timestamps.append(attempt['timestamp'])
+                
+                if metric_timestamps:
+                    # Log timestamp range to detect old data
+                    oldest = min(metric_timestamps)
+                    newest = max(metric_timestamps)
+                    logging.debug(f"Audience {aud_name} metrics timestamps: oldest={oldest}, newest={newest}")
+                    # If there's a large gap, it might indicate old + new data mixed
+                    if oldest != newest:
+                        time_delta = (datetime.fromisoformat(newest.replace('+00:00', '')) - 
+                                      datetime.fromisoformat(oldest.replace('+00:00', ''))).total_seconds()
+                        if time_delta > 300:  # More than 5 minute gap between metrics
+                            logging.warning(f"Audience {aud_name} has metrics spanning {time_delta}s - may contain old data mixed with new!")
+
+            
+            # Extract Azure ML logs from individual metrics for easier access
+            azure_ml_logs_list = []
+            for m in main_response_metrics:
+                if isinstance(m, dict) and "azure_ml_logs" in m:
+                    azure_ml_logs_list.append(m["azure_ml_logs"])
+            
+            # Build FRESH audience metrics - do NOT merge with database
+            # This ensures each response generation has only current metrics (not historical)
+            # Each row_key's llm_logs is COMPLETELY REPLACED when a new response is generated
+            # Only followup_generation section is updated separately by update_followup_questions()
             comprehensive_llm_logs["audiences"][aud_name] = {
                 "llm_url": result.get("aoai_endpoint", ""),
                 "error_message": response_data.get("error", ""),
@@ -510,12 +739,25 @@ def promptflow_local(test_num:int, req):
                 "iterations_completed": detailed_logs.get("iterations_completed", 1),
                 "total_retries": detailed_logs.get("total_retries", 0),
                 "status": detailed_logs.get("status", "unknown"),
-                "individual_metrics": main_response_metrics,  # Detailed per-iteration metrics
-                "brand_guidelines_metrics": brand_guidelines_metrics,  # Brand guidelines application metrics
-                "timestamp": detailed_logs.get("timestamp", ""),
+                "individual_metrics": main_response_metrics,  # Fresh metrics for this run ONLY
+                "brand_guidelines_metrics": brand_guidelines_metrics,
+                "azure_ml_logs": azure_ml_logs_list,  # Azure ML endpoint logs for this audience
+                "timestamp": datetime.utcnow().isoformat(),  # Current timestamp for this response
                 "raw_logs_preview": str(detailed_logs)[:200] + "..." if detailed_logs else "No logs"
             }
+            
+            # Log Azure ML errors if present (for visibility)
+            # Safely extract error details, handling both dict and non-dict items
+            ml_errors = []
+            for m in main_response_metrics:
+                if isinstance(m, dict):
+                    if m.get("rag_type") == "azure_ml_endpoint_failure":
+                        ml_errors.append(m.get("error_details", ""))
+            
+            if ml_errors:
+                logging.warning(f"Azure ML endpoint errors detected for {aud_name}: {ml_errors}")
 
+        # Build comprehensive logs with fresh data (NO merging with database)
         results['llm_logs'] = json.dumps(comprehensive_llm_logs)
 
         # Prepare data for database update (using first audience for backward compatibility)
@@ -534,20 +776,54 @@ def promptflow_local(test_num:int, req):
         results['reply_unformatted'] = db_reply_unformatted
         results['reply_formatted'] = db_reply_formatted
         results['aoai_endpoint'] = combined_llm_url
+        results['rag_type'] = execution_rag_type
 
         endtime = datetime.now(timezone.utc)
 
-        # Generate follow-up questions using first audience's data
-        logging.info("Generating follow-up questions")
-        
-        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query_with_critical_instructions,
-            audiences_list=audiences_list, 
-            formatted_responses=formatted_responses,
-            task_type=params['task_type'],
-            conversation=trimmed_conversation,
-            prompt_version=params['prompt_version']
+        # ════════════════════════════════════════════════════════════════════════
+        # EARLY DB SAVE: Persist response immediately BEFORE follow-up generation
+        # This prevents NULL responses in the backend table when timeout kills the
+        # process during follow-up/similarities generation (which can take 30-60s).
+        # Follow-ups and similarities will be added in a final DB update later.
+        # ════════════════════════════════════════════════════════════════════════
+        logging.info("Performing early DB save of main response (before follow-up generation)")
+        early_save_result = _run_db_thread(
+            update_ama_response,
+            (params['row_key'], params['chat_session_id'], params['user_email'], results, 2),
+            label="early_db_save",
+            timeout=30
         )
+        if not early_save_result["success"]:
+            logging.error(f"Early DB save failed: {early_save_result.get('error')} - will retry in final save")
+
+        # Generate follow-up questions using first audience's data
+        # Time budget check: skip follow-up LLM call if insufficient time remains
+        elapsed_so_far = time.time() - start_time_promptflow
+        followup_time_budget = 60  # seconds needed for follow-up LLM + DB update + response build
+        max_allowed_time = 230  # conservative gateway/APIM timeout limit
+        
+        if elapsed_so_far > (max_allowed_time - followup_time_budget):
+            logging.warning(f"TIME BUDGET EXCEEDED for follow-up generation: {elapsed_so_far:.1f}s elapsed, only {max_allowed_time - elapsed_so_far:.1f}s remaining (need {followup_time_budget}s). Using fallback follow-ups.")
+            flush_logs()
+            generated_title = f"{params['task_type']} - {audiences_list[0]['audience_selected']}"
+            followup_questions = [
+                {"title": "Refine Response", "Question": "How can we improve this response to better address the audience needs?"},
+                {"title": "Expand Details", "Question": "What additional details would strengthen this response?"},
+                {"title": "Adjust Approach", "Question": "What alternative approach might resonate better with this audience?"}
+            ]
+            followup_llm_logs = json.dumps({"status": "skipped", "reason": "time_budget_exceeded", "elapsed_seconds": round(elapsed_so_far, 2)})
+        else:
+            logging.info(f"Generating follow-up questions ({elapsed_so_far:.1f}s elapsed, {max_allowed_time - elapsed_so_far:.1f}s remaining)")
+            generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
+                query=query_with_critical_instructions,
+                audiences_list=audiences_list, 
+                formatted_responses=formatted_responses,
+                task_type=params['task_type'],
+                conversation=trimmed_conversation,
+                prompt_version=params['prompt_version'],
+                rag_type=execution_rag_type
+            )
+        # Merge followup logs into comprehensive logs (followup comes after main response)
         comprehensive_llm_logs["followup_generation"] = json.loads(followup_llm_logs) if isinstance(followup_llm_logs, str) else followup_llm_logs
 
         followup_questions = update_followups(followup_questions, is_multi_audience )
@@ -572,21 +848,27 @@ def promptflow_local(test_num:int, req):
 
             results['llm_logs'] = json.dumps(comprehensive_llm_logs)
             results['response_comparison'] = similarities_differences
+            results['rag_type'] = execution_rag_type
 
-        # Update response in a separate thread and wait for completion to ensure DB consistency
-        db_update_thread = threading.Thread(
-            target=update_ama_response,
-            args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 1)
+        # FINAL DB UPDATE: Add follow-ups, similarities, and comprehensive logs
+        # The main response was already persisted in the early save above,
+        # so even if this fails or times out, the user still sees the response.
+        _run_db_thread(
+            update_ama_response,
+            (params['row_key'], params['chat_session_id'], params['user_email'], results, 1),
+            label="final_db_save",
+            timeout=30
         )
-        db_update_thread.start()
 
         # Build new response output
+        # is_followup=True if user has previous conversation (asking follow-up question)
         output = _build_new_response_output(
             responses=formatted_responses,
             followup_questions=followup_questions,
             row_key=params['row_key'],
             chat_session_id=params['chat_session_id'],
-            similarities_differences=similarities_differences
+            similarities_differences=similarities_differences,
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
         )
         
         # Get audience names for email
@@ -601,7 +883,8 @@ def promptflow_local(test_num:int, req):
 
         logging.info(f"Status : {output['status']}; Percentage : {output['status_percentage']}; Latency: {output['latency']}")
 
-        if not test_flag:
+        if not test_flag and has_valid_response(formatted_responses):
+            # Send email only if at least one raw LLM response_text is valid
             email_thread = threading.Thread(
                 target=send_email,
                 args=(params['user_email'], params['user_name'], params['query'], audience_names,
@@ -609,6 +892,9 @@ def promptflow_local(test_num:int, req):
                     similarities_differences)
             )
             email_thread.start()
+        elif not test_flag:
+            invalid_responses = [r.get('reply_unformatted', 'None')[:50] for r in formatted_responses]
+            logging.warning(f"[EMAIL SKIPPED] All response_text values are None or invalid (raw samples: {invalid_responses}), not sending email to {params['user_email']}")
 
         return output, 200
 
@@ -636,13 +922,16 @@ def promptflow_local(test_num:int, req):
                     "llm_url": "",
                     "llm_error_message": str(e)
                 })
+                results['rag_type'] = execution_rag_type
 
-            # Update response asynchronously to avoid blocking main request path
-            db_update_thread = threading.Thread(
-                target=update_ama_response,
-                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
+            # Update response SYNCHRONOUSLY to ensure DB saves before returning
+            # CRITICAL: In error scenarios, we MUST save the error state to database
+            _run_db_thread(
+                update_ama_response,
+                (params['row_key'], params['chat_session_id'], params['user_email'], results, 0),
+                label="error_db_save",
+                timeout=30
             )
-            db_update_thread.start()
                 
         else:
             # Fallback if params not available
@@ -661,17 +950,20 @@ def promptflow_local(test_num:int, req):
             followup_questions=[{"title": "", "Question": ""}] * 3,
             row_key=params.get('row_key', '') if 'params' in locals() else '',
             chat_session_id=params.get('chat_session_id', '') if 'params' in locals() else '',
-            similarities_differences=""
+            similarities_differences="",
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0 if 'trimmed_conversation' in locals() else False
         )
 
         if 'params' in locals() and params.get('row_key'):
             results['llm_error_message'] = json.dumps({"error": str(e)})
-            # Update response asynchronously to avoid blocking main request path
-            db_update_thread = threading.Thread(
-                target=update_ama_response,
-                args=(params['row_key'], params['chat_session_id'], params['user_email'], results, 0)
+            # Update response SYNCHRONOUSLY to ensure error is saved to database
+            # CRITICAL: Must wait for database update before returning
+            _run_db_thread(
+                update_ama_response,
+                (params['row_key'], params['chat_session_id'], params['user_email'], results, 0),
+                label="final_error_db_save",
+                timeout=30
             )
-            db_update_thread.start()
 
         error_output['status'] = ['Exception - failure']
         error_output['status_percentage'] = 0

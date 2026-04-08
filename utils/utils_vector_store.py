@@ -17,10 +17,12 @@ from llama_index.core.schema import TextNode
 from llama_index.core import get_response_synthesizer
 from llama_index.core.response_synthesizers.type import ResponseMode
 import logging
+import time
 from utils.utils_connections import get_sql_connection
 from azure.search.documents.models import VectorizedQuery
-from azure.identity import DefaultAzureCredential
-credential = DefaultAzureCredential(require_envvar=True)
+from utils.utils_secure_azure_credential import get_secure_credential
+
+credential = get_secure_credential()
 
 """
 Vector Store Utilities Module
@@ -43,6 +45,9 @@ Dependencies:
 logger = logging.getLogger(__name__)
 
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
+
+_metadata_cache = {}
+_METADATA_CACHE_TTL = 300  # 5 minutes
 
 def get_table_entities(query, params=None):
     """
@@ -72,7 +77,8 @@ def get_metadata_filter_cols(index_name, isList=False):
     Get metadata filter columns for an Azure AI Search index.
 
     Retrieves column configuration from AISearchIndexColumns SQL table
-    and formats them for use in search queries.
+    and formats them for use in search queries. Results are cached with
+    a 5-minute TTL to avoid repeated DB queries for rarely-changing config.
 
     Args:
         index_name (str): Name of the AI Search index.
@@ -83,10 +89,17 @@ def get_metadata_filter_cols(index_name, isList=False):
         dict: Mapping of column names to their formatted values.
             Empty dict if index not found.
     """
+    cache_key = (index_name, isList)
+    now = time.time()
+    cached = _metadata_cache.get(cache_key)
+    if cached and (now - cached["ts"]) < _METADATA_CACHE_TTL:
+        return cached["value"]
+
     query = "SELECT * FROM AISearchIndexColumns WHERE [index] = ?"  # Use [index] because it's a reserved word
     result = get_table_entities(query, [index_name])
 
     if not result:
+        _metadata_cache[cache_key] = {"value": {}, "ts": now}
         return {}
 
     curr_metadata_entity = result[0]
@@ -99,6 +112,7 @@ def get_metadata_filter_cols(index_name, isList=False):
         else:
             metadata_entity_formatted[curr_column] = curr_column
 
+    _metadata_cache[cache_key] = {"value": metadata_entity_formatted, "ts": now}
     return metadata_entity_formatted
 
 ## Others - marketingMessageRetriever removed (duplicate in utils_chat.py)
@@ -129,12 +143,13 @@ def _get_credential():
     """
     Get Azure credential for AI Search authentication.
 
+    Returns the module-level credential created by `get_secure_credential()`,
+    using an explicit identity strategy (Managed Identity in Azure or Azure CLI locally).
+
     Returns:
-        DefaultAzureCredential: Azure credential instance configured
-            to require environment variables.
+        TokenCredential: Azure credential instance.
     """
-    from azure.identity import DefaultAzureCredential
-    return DefaultAzureCredential(require_envvar=True)
+    return credential
 
 def _get_ais_connection():
     """
@@ -218,7 +233,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
 
         vector_query = VectorizedQuery(
                     vector=self._query.query_embedding,
-                    k_nearest_neighbors=5,
+                    k_nearest_neighbors=self._query.similarity_top_k,
                     fields="opentextVector",
                     kind="vector",
                     exhaustive=True
@@ -278,10 +293,11 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
             ## Hybrid Search - Full Text + Vector query
         results = self._search_client.search(
             search_text=search_query,
-            vector_queries=self._create_query_vector(), #remove to make it full text only
+            vector_queries=vectors, #remove to make it full text only
             top=self._query.similarity_top_k,
             select=self._select_fields,
             filter=self._odata_filter,
+            scoring_profile="recency-boost",
         )
 
         id_result = []
@@ -435,15 +451,10 @@ def get_ai_search_client(index_name):
     Returns:
         SearchClient: Azure AI Search client for the specified index.
     """
-    AISConn = _get_ais_connection()
-    credential = _get_credential()
-    search_service_endpoint = AISConn['api_base']
-
-    # Use search client to demonstration using existing index
     search_client = SearchClient(
-        endpoint=search_service_endpoint,
+        endpoint=AISConn['api_base'],
         index_name=index_name,
-        credential=credential,
+        credential=_get_credential(),
     )
 
     return search_client
@@ -458,15 +469,10 @@ def get_ai_search_client_async(index_name):
     Returns:
         SearchClientAsync: Async Azure AI Search client for the specified index.
     """
-    AISConn = _get_ais_connection()
-    credential = _get_credential()
-    search_service_endpoint = AISConn['api_base']
-
-    # Use search client to demonstration using existing index
     search_client_async = SearchClientAsync(
-        endpoint=search_service_endpoint,
+        endpoint=AISConn['api_base'],
         index_name=index_name,
-        credential=credential,
+        credential=_get_credential(),
     )
 
     return search_client_async

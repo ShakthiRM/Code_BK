@@ -24,17 +24,21 @@ def load_test_query():
         # Fallback to a simple query if file not found
         return "Testing --- What are the key features developers should know about AI services?"
 
-# Test audience/persona row key - should exist in your PersonaListGet table
-# Update this to match a valid RowKey in your database
-TEST_AUDIENCE_ROW_KEY = "64e96480-2588-4963-a870-575f5e0b606d"  
+# Test audience/persona row keys - should exist in your PersonaListGet table
+# Update these to match valid RowKeys in your database
+TEST_AUDIENCE_ROW_KEY_BDM = "64e96480-2588-4963-a870-575f5e0b606d"
+TEST_AUDIENCE_ROW_KEY_ITDM = "532d45c4-16d5-475d-9851-d289491e4307"
 
-# Test parameters for promptflow (new multi-audience format)
-TEST_PROMPTFLOW_PARAMS = {
+# Backward-compat alias used by followup params
+TEST_AUDIENCE_ROW_KEY = TEST_AUDIENCE_ROW_KEY_BDM
+
+# Test parameters for single-audience promptflow
+TEST_PROMPTFLOW_PARAMS_SINGLE = {
     "parameters": {
         "query": load_test_query(),
         "audiences_list": [
             {
-                "audience_row_key": TEST_AUDIENCE_ROW_KEY,
+                "audience_row_key": TEST_AUDIENCE_ROW_KEY_BDM,
                 "audience_id": "bdm",
                 "audience_selected": "BDM"
             }
@@ -42,8 +46,8 @@ TEST_PROMPTFLOW_PARAMS = {
         "user_email": "health-check@system.test",
         "user_name": "Health Check System",
         "tasks": "create",
-        "chat_session_id": "health-check-session",
-        "row_key": "health-check-test-row",
+        "chat_session_id": "",  # populated per-run with unique UUID
+        "row_key": "",          # populated per-run with unique UUID
         "task_type": "Blank Workbook",
         "no_of_iterations": "1",
         "prompt_version": 1,
@@ -52,6 +56,39 @@ TEST_PROMPTFLOW_PARAMS = {
         "need_followup": False  # Skip followup in promptflow test for speed
     }
 }
+
+# Test parameters for multi-audience promptflow (BDM + ITDM)
+TEST_PROMPTFLOW_PARAMS_MULTI = {
+    "parameters": {
+        "query": load_test_query(),
+        "audiences_list": [
+            {
+                "audience_row_key": TEST_AUDIENCE_ROW_KEY_BDM,
+                "audience_id": "bdm",
+                "audience_selected": "BDM"
+            },
+            {
+                "audience_row_key": TEST_AUDIENCE_ROW_KEY_ITDM,
+                "audience_id": "itdm",
+                "audience_selected": "ITDM"
+            }
+        ],
+        "user_email": "health-check@system.test",
+        "user_name": "Health Check System",
+        "tasks": "create",
+        "chat_session_id": "",  # populated per-run with unique UUID
+        "row_key": "",          # populated per-run with unique UUID
+        "task_type": "Blank Workbook",
+        "no_of_iterations": "1",
+        "prompt_version": 1,
+        "model_selected": model_selected,
+        "feedback": "",
+        "need_followup": False
+    }
+}
+
+# Backward-compat alias
+TEST_PROMPTFLOW_PARAMS = TEST_PROMPTFLOW_PARAMS_SINGLE
 
 # Test parameters for generate_followup
 TEST_FOLLOWUP_PARAMS = {
@@ -91,24 +128,30 @@ EXPECTED_FOLLOWUP_CRITERIA = {
 
 # Health check email configuration
 HEALTH_CHECK_EMAIL_RECIPIENTS = [
-    "v-senallappa@microsoft.com",  
-    "v-sabirami@microsoft.com",
-    "v-kmosha@microsoft.com",
-    "v-jshubham@microsoft.com",
-    "v-sanjuyadav@microsoft.com",
-    "v-cmooventh@microsoft.com",
+     "v-senallappa@microsoft.com",
+     "v-sabirami@microsoft.com",
+     "v-kmosha@microsoft.com",
+     "v-jshubham@microsoft.com",
+     "v-sanjuyadav@microsoft.com",
+    "v-njailwal@microsoft.com",
+     "v-makarthika@microsoft.com",
+     "v-cdhole@microsoft.com",
 ]
 
 # Performance thresholds (in seconds)
 # Operations exceeding these thresholds will be flagged as "slow"
 LATENCY_THRESHOLDS = {
-    "database": 3.0,        # Database queries should complete within 1 second
-    "openai_embedding": 5,  # Embedding API calls should complete within 3 seconds
-    "openai_llm": 5,       # LLM API calls should complete within 3 seconds
-    "promptflow": 40,      # Full promptflow pipeline should complete within 10 seconds
-    "generate_followup": 25  # Follow-up generation should complete within 5 seconds
+    "database": 3.0,              # Database queries should complete within 3 seconds
+    "openai_embedding": 5,        # Embedding API calls should complete within 5 seconds
+    "openai_llm": 5,              # LLM API calls should complete within 5 seconds
+    "promptflow_single": 40,      # Single-audience end-to-end pipeline
+    "promptflow_multi": 60,       # Multi-audience end-to-end pipeline
+    "generate_followup": 25       # Follow-up generation should complete within 25 seconds
 }
 
 # Test configuration for OpenAI instances
 # Set to True to test all instances, False to test only one random instance
 TEST_ALL_OPENAI_INSTANCES = True
+
+# Number of promptflow test runs per category (single-audience and multi-audience)
+HEALTH_CHECK_NUM_RUNS = 5

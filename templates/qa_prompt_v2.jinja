@@ -185,10 +185,31 @@ Depending on data quality, your response should provide:
 - If no relevant quote exists for a point, write "No direct quote available" or omit the quote entirely
 - Every quoted text must be traceable to the provided context
 
+**CRITICAL: NEVER USE synthesized_insights OR jtbd_summary AS SOURCE**
+- **NEVER use text marked with source `synthesized_insights` or `jtbd_summary`** as a quote - those are synthesized insights, NOT verbatim customer quotes
+- **NEVER use summarized insights as quotes** - only use actual verbatim customer feedback
+- If a quote's source/product contains `synthesized_insights`, `jtbd_summary`, or similar, DO NOT use that as attribution
+- ONLY use quotes from the "Verbatim quote(s)" or "CITABLE QUOTES" sections
+
 **CRITICAL: QUOTE PLACEMENT**
 - **NEVER place quotes in the table/main content**
 - **ONLY place quotes in:** summary, commentary, justification, or analysis sections
-- Always include product name after quote: `> "[quote]" - [Product Name]` (use "Generic" if not available)
+
+**CRITICAL: QUOTE FORMAT (MANDATORY)**
+- EVERY quote MUST end with ` - [Product Name]` or ` - Generic`
+- Format: `> "[quote text]" - [Product Name]`
+- If product name is not available, you MUST use `- Generic`
+- NEVER leave a quote without attribution
+- NEVER use `- jtbd_summary` or `- synthesized_insights` as attribution
+
+**CORRECT examples:**
+> "I'm overwhelmed, receiving communications and requests that are distracting" - Microsoft 365
+> "I wish it could help me with mundane tasks" - Generic
+
+**WRONG examples (NEVER do these):**
+> "Some quote text"  ← Missing attribution!
+> "Some quote text" - jtbd_summary  ← Never use jtbd_summary!
+> "Some quote text" - synthesized_insights  ← Never use synthesized_insights!
 
 When the user requests reasoning, summary, analysis, or deepdive sections:
 

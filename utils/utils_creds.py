@@ -2,7 +2,9 @@ from azure.storage.blob import (
     BlobServiceClient,
 )
 from datetime import datetime, timedelta, timezone
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+from azure.identity import get_bearer_token_provider
+
+from utils.utils_secure_azure_credential import get_secure_credential
 
 """
 Utils Credentials Module
@@ -11,7 +13,8 @@ Utils Credentials Module
 This module provides credential management utilities for Azure services.
 
 Overview:
-    - Manages Azure AD authentication credentials using DefaultAzureCredential
+    - Manages Azure AD authentication credentials using an explicit identity strategy
+      (Managed Identity in Azure, Azure CLI locally)
     - Provides token providers for Azure Cognitive Services
     - Handles user delegation key generation for blob storage SAS tokens
 
@@ -19,7 +22,7 @@ Functions:
     - request_user_delegation_key: Generate user delegation key for blob SAS tokens
 
 Global Variables:
-    - credential: DefaultAzureCredential instance for Azure authentication
+    - credential: Explicit TokenCredential instance for Azure authentication
     - token_provider: Bearer token provider for Cognitive Services API calls
 
 Dependencies:
@@ -27,7 +30,7 @@ Dependencies:
     - Azure Storage Blob SDK for blob operations
 """
 
-credential = DefaultAzureCredential(require_envvar=True)
+credential = get_secure_credential()
 
 # Initialize Azure OpenAI Service client with Entra ID authentication
 token_provider = get_bearer_token_provider(credential,  "https://cognitiveservices.azure.com/.default")

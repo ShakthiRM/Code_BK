@@ -4,10 +4,11 @@ import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from jinja2 import Environment, FileSystemLoader
-from azure.identity import DefaultAzureCredential
 from azure.communication.email import EmailClient
 from utils.utils_db import get_impact_tracker_tasks, db_schema
 from tests.test_data import HEALTH_CHECK_EMAIL_RECIPIENTS
+
+from utils.utils_secure_azure_credential import get_secure_credential
 """
 Utils Email Module
 ==================
@@ -153,7 +154,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
 
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential(require_envvar=True)
+            credential=get_secure_credential()
         )
 
         now_pacific = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles"))
@@ -254,17 +255,17 @@ def send_impact_tracker_email(user_email, task_data=None,custom_db_schema=None):
 
     client = EmailClient(
         endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-        credential=DefaultAzureCredential(require_envvar=True)
+        credential=get_secure_credential()
     )
 
     # Load and render the Jinja template
     template = jinja_env.get_template('impact_email.jinja')
 
-    if custom_db_schema:
-        db_schema= custom_db_schema
+    # Use custom schema if provided, otherwise use the imported default
+    schema = custom_db_schema if custom_db_schema else db_schema
 
     # Determine APP_URL based on environment
-    app_url = 'https://cap-dev-dms-gai-web-app-staging.azurewebsites.net/' if db_schema and db_schema.lower() == 'staging' else 'https://ama.microsoft.com/'
+    app_url = 'https://qa.ama.microsoft.com/impact-tracker' if schema and schema.lower() == 'staging' else 'https://ama.microsoft.com/impact-tracker'
 
     # Prepare template context
     template_context = {
@@ -311,7 +312,7 @@ def send_impact_tracker_summary_email(recipients, email_results, elapsed_time=No
     try:
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential(require_envvar=True)
+            credential=get_secure_credential()
         )
 
         # Convert timestamp to PST for display
@@ -331,7 +332,7 @@ def send_impact_tracker_summary_email(recipients, email_results, elapsed_time=No
             status_icon = "✅"
             status_text = "SUCCESS"
         elif successful_sends > 0:
-            status_icon = "⚠︝"
+            status_icon = "🟡"
             status_text = "PARTIAL SUCCESS"
         else:
             status_icon = "❌"
@@ -422,7 +423,7 @@ def send_health_check_email(recipients, health_results):
     try:
         client = EmailClient(
             endpoint="https://cap-dev-dms-gai-communication-service.unitedstates.communication.azure.com",
-            credential=DefaultAzureCredential(require_envvar=True)
+            credential=get_secure_credential()
         )
 
         # Calculate next check time (1 hour from now)
@@ -462,6 +463,7 @@ def send_health_check_email(recipients, health_results):
             'checks': health_results.get("checks", []),
             'failed_checks': failed_checks,
             'next_check_time': next_check_str,
+            'test_statistics': health_results.get("test_statistics", None),
             'usage_statistics': health_results.get("usage_statistics", None)
         }
 
@@ -479,7 +481,7 @@ def send_health_check_email(recipients, health_results):
         if overall_status == "healthy":
             status_icon = "✅"
         elif overall_status == "slow":
-            status_icon = "⚠︝"
+            status_icon = "🟡"
         else:
             status_icon = "❌"
 

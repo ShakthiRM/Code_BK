@@ -15,16 +15,19 @@
     "version": "[4.*, 5.0.0)"
   },
   "extensions": {
+    "durableTask": {
+      "hubName": "%TASK_HUB_NAME%"
+    },
     "http": {
       "routePrefix": "api"
     }
   },
   "healthMonitor": {
     "enabled": true,
-    "healthCheckInterval": "00:00:10",
-    "healthCheckWindow": "00:02:00",
-    "healthCheckThreshold": 6,
-    "counterThreshold": 0.80
+    "healthCheckInterval": "00:00:30",
+    "healthCheckWindow": "00:10:00",
+    "healthCheckThreshold": 20,
+    "counterThreshold": 0.95
   },
   "retry": {
     "strategy": "exponentialBackoff",
