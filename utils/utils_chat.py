@@ -949,7 +949,8 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
         0: 'qa_prompt_v0.jinja',
         1: 'qa_prompt_v1.jinja',
         2: 'qa_prompt_v2.jinja',
-        3: 'qa_prompt_v3.jinja'
+        3: 'qa_prompt_v3.jinja',
+        4: 'qa_prompt_v4.jinja'
     }
 
     template_name = template_map.get(prompt_version, 'qa_prompt_v3.jinja')
@@ -1821,6 +1822,10 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     
 
     # Return comprehensive response with metrics
+    # Read JTBD summary directly from module-level store (set by JTBDSummarizerPostProcessor)
+    from utils.utils_retrievers import _last_jtbd_summary
+    jtbd_summary_for_db = _last_jtbd_summary.get("text", "")
+
     return {
         "reply": reply_with_citations,
         "source_nodes": source_nodes,
@@ -1829,6 +1834,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "aoai_endpoint": ", ".join(llm_endpoints_used),
         "rag_type": executed_rag_type,
         "llm_logs": json.dumps(llm_logs),  # Comprehensive error and success log
+        "jtbd_summary": jtbd_summary_for_db,
         "llm_metrics": {
             "response_latency_seconds": overall_latency_seconds,
             "response_llm_used": llm_endpoints_used,
