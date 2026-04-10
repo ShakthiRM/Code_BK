@@ -451,12 +451,14 @@ def render_kpi_grid(
     lookup_connection,
     connection_factory,
     lookup_cache: dict,
-) -> None:
+) -> bool:
+    selected_items = get_selected_kpi_items(field, value if isinstance(value, list) else [])
+    if not selected_items:
+        return False
+
     field_label = field.get("field") or "Evaluation Criteria"
     html_parts.append(f"<h3>{escape(str(field_label))}</h3>")
     html_parts.append("<ul>")
-
-    selected_items = get_selected_kpi_items(field, value if isinstance(value, list) else [])
 
     for item in selected_items:
         lookup_row = None
@@ -498,6 +500,7 @@ def render_kpi_grid(
         )
 
     html_parts.append("</ul>")
+    return True
 
 
 def render_table_field(html_parts: list[str], section_title: str, field: Dict[str, Any], value: Any) -> None:
@@ -535,12 +538,11 @@ def render_table_field(html_parts: list[str], section_title: str, field: Dict[st
     html_parts.append("</tbody></table>")
 
 
-def render_repeatable_group(html_parts: list[str], repeat: Dict[str, Any], form_data: Dict[str, Any]) -> None:
+def render_repeatable_group(html_parts: list[str], repeat: Dict[str, Any], form_data: Dict[str, Any]) -> bool:
     label = repeat.get("label", "Item")
     fields = repeat.get("fields", [])
     max_instances = repeat.get("maxInstances", 0)
-
-    html_parts.append("<ul>")
+    group_items: list[str] = []
 
     for index in range(max_instances):
         prefix = f"{repeat.get('id')}_{index}_"
@@ -548,8 +550,8 @@ def render_repeatable_group(html_parts: list[str], repeat: Dict[str, Any], form_
         if not exists:
             continue
 
-        html_parts.append(f"<li><strong>{escape(label)} {index + 1}</strong>")
-        html_parts.append("<ul>")
+        item_parts = [f"<li><strong>{escape(label)} {index + 1}</strong>", "<ul>"]
+        has_nested_content = False
 
         for nested_field in fields:
             nested_id = nested_field.get("id")
@@ -562,16 +564,26 @@ def render_repeatable_group(html_parts: list[str], repeat: Dict[str, Any], form_
 
             rendered_value = format_value_for_html(nested_value)
             if nested_name:
-                html_parts.append(
+                item_parts.append(
                     f"<li><strong>{escape(nested_name)}:</strong> {rendered_value}</li>"
                 )
             else:
-                html_parts.append(f"<li>{rendered_value}</li>")
+                item_parts.append(f"<li>{rendered_value}</li>")
+            has_nested_content = True
 
-        html_parts.append("</ul>")
-        html_parts.append("</li>")
+        item_parts.append("</ul>")
+        item_parts.append("</li>")
 
+        if has_nested_content:
+            group_items.extend(item_parts)
+
+    if not group_items:
+        return False
+
+    html_parts.append("<ul>")
+    html_parts.extend(group_items)
     html_parts.append("</ul>")
+    return True
 
 
 def render_section_content(
@@ -582,7 +594,8 @@ def render_section_content(
     lookup_connection,
     connection_factory,
     lookup_cache: dict,
-) -> None:
+) -> bool:
+    content_start = len(html_parts)
     section_layout = normalize_key(section.get("layout") or "card")
     section_title = section.get("title") or ""
     output_only_sql_content = is_output_format_section(section)
@@ -632,8 +645,12 @@ def render_section_content(
     if repeat:
         render_repeatable_group(html_parts, repeat, form_data)
 
-    if is_audience_perspective_section(section):
+    has_content = len(html_parts) > content_start
+
+    if is_audience_perspective_section(section) and has_content:
         append_content(html_parts, AUDIENCE_SCORING_NOTE)
+
+    return len(html_parts) > content_start
 
 
 def render_task_starter(html_parts: list[str], schema: Dict[str, Any]) -> None:
@@ -678,11 +695,10 @@ def generate_html_prompt(
 
         for section in schema.get("sections", []):
             title = section.get("title")
+            section_html: list[str] = []
 
-            html.append("<section>")
-            render_heading(html, title, level=2)
-            render_section_content(
-                html,
+            has_content = render_section_content(
+                section_html,
                 section,
                 parsed_form_data,
                 normalized_lookup_config,
@@ -690,6 +706,13 @@ def generate_html_prompt(
                 connection_factory,
                 lookup_cache,
             )
+
+            if not has_content:
+                continue
+
+            html.append("<section>")
+            render_heading(html, title, level=2)
+            html.extend(section_html)
             html.append("</section>")
             html.append("<hr/>")
 
