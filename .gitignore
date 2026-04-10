@@ -5,6 +5,7 @@ __pycache__/
 *.ipynb
 local
 traces
+AzuriteConfig
 
 # C extensions
 *.so

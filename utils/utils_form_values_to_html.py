@@ -723,8 +723,8 @@ def ensure_query_from_form_values(
     if params is None:
         raise ValueError("params is required")
 
-    if params.get("form_values") and params.get("prompt_id"):
-        task_name = params.get("tasks") or params.get("task_type") or params.get("tile_name")
+    if params.get("form_values") and params.get("prompt_id") and params.get("tasks"):
+        task_name = params["tasks"]
         try:
             params["query"] = html_builder(
                 prompt_id=params["prompt_id"],

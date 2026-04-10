@@ -32,7 +32,7 @@ from utils.utils_db import get_task_critical_instructions
 from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
 from utils.utils_tracing import save_trace_to_json
 from utils.utils_promptflow_aihub import call_azure_ml_endpoint
-from utils.form_values_to_html import ensure_query_from_form_values
+from utils.utils_form_values_to_html import ensure_query_from_form_values
 from utils.utils_app import MIN_REPLY_LENGTH, validate_llm_response, EmptyResponseError
 from utils.utils_secure_azure_credential import get_secure_credential
 
@@ -1870,8 +1870,6 @@ def extract_and_validate_parameters(req):
 
     if missing_fields:
         raise ValueError(f"Missing required field(s): {', '.join(missing_fields)}")
-
-    activity = ensure_query_from_form_values(dict(activity))
 
     # Validate audiences_list
     audiences_list = activity.get("audiences_list", [])

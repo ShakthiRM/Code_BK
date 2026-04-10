@@ -6,7 +6,7 @@ import os
 import time
 import uuid
 
-from utils.form_values_to_html import ensure_query_from_form_values
+from utils.utils_form_values_to_html import ensure_query_from_form_values, form_values_to_html
 from utils.utils_app import has_valid_response
 from utils.utils_db import insert_submit_row, get_job_status, get_completed_job_response
 from utils.utils_promptflow import promptflow_local, _format_status_response
@@ -136,7 +136,7 @@ async def promptflow_submit(req: func.HttpRequest, client: dfns.DurableOrchestra
             )
 
         try:
-            params = ensure_query_from_form_values(dict(params))
+            params = ensure_query_from_form_values(params=dict(params), html_builder=form_values_to_html)
         except ValueError as exc:
             return func.HttpResponse(
                 json.dumps({"success": False, "error": "MissingField", "message": str(exc)}),

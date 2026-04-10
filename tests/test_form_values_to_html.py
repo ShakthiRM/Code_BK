@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from utils.form_values_to_html import ensure_query_from_form_values, form_values_to_html
+from utils.utils_form_values_to_html import ensure_query_from_form_values, form_values_to_html
 
 
 TEST_SCHEMA = {
