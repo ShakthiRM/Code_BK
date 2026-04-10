@@ -253,8 +253,8 @@ def call_structured_llm(
                 {"role": "user", "content": prompt}
             ],
             response_format=response_model,
-            # temperature=temperature,
-            #max_tokens=max_tokens
+            temperature=temperature,
+            max_tokens=max_tokens
         )
         
         parsed_response = completion.choices[0].message.parsed

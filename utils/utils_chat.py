@@ -1,4 +1,5 @@
 import os
+import ast
 import json
 import logging
 import re
@@ -1529,66 +1530,123 @@ async def _run_parallel_queries(
 
     return responses, all_metrics, error_message, execution_rag_type
 
+# --- Structured sections config (loaded once at module level) ---
+MPF_SECTIONS_CONFIG: dict = ast.literal_eval(os.environ["MPF_SECTIONS_CONFIG"])
 
-def apply_brand_guidelines(response_text: str, audience_index: int = None) -> Tuple[str, Dict[str, Any]]:
-    """
-    Apply brand guidelines refinement to a response using LLM.
+def _build_dynamic_response_model(sections_config: list):
+    """Build a Pydantic model dynamically from section config sorted by order. Each field is Optional[str]."""
+    from pydantic import create_model
+    sorted_sections = sorted(sections_config, key=lambda s: s.get("order", 0))
+    field_definitions = {}
+    for section in sorted_sections:
+        field_definitions[section["id"]] = (
+            Optional[str],
+            Field(default=None, description=section.get("description", ""))
+        )
+    return create_model("MPFResponse", **field_definitions)
 
-    Args:
-        response_text (str): Original response text to refine.
-        audience_index (int, optional): Endpoint index for multi-audience pinning.
-
-    Returns:
-        tuple: (refined_text, metrics_dict) - Refined response and processing metrics.
-    """
+def apply_brand_guidelines(response_text: str, audience_index: int = None, task_type: str = "") -> Tuple[str, Dict[str, Any], Optional[dict]]:
     start_time = time.time()
+    structured_sections = None
 
     try:
         # Load the brand guidelines template
         template = jinja_env.get_template('response_refinement.jinja')
+        sections_config = MPF_SECTIONS_CONFIG.get(task_type)
+        refinement_prompt = template.render(original_response=response_text, sections_config=sections_config)
 
-        # Render the prompt with the original response
-        refinement_prompt = template.render(original_response=response_text)
+        if sections_config:
+            # ── COMBINED: brand guidelines + structured extraction in ONE call ──
+            logging.info(f"Applying brand guidelines with structured extraction for task_type='{task_type}'")
+            response_model = _build_dynamic_response_model(sections_config)
 
-        # Get LLM instance for refinement
-        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(selected_instance=audience_index, maxTokens=16000, task="brand_guidelines")
+            parsed, stats = call_structured_llm(
+            prompt=refinement_prompt,
+            response_model=response_model,
+            system_message="You are a Microsoft brand voice editor. Follow the instructions in the user message exactly.",
+            temperature=0.0,
+            max_tokens=16000,
+            task="structured_llm")
 
-        logging.info("Applying brand guidelines to response...")
+            # Build structured sections list
+            parsed_dict = parsed.model_dump()
+            sorted_sections = sorted(sections_config, key=lambda s: s.get("order", 0))
 
-        # Make LLM call to refine the response
-        response = llm.complete(refinement_prompt)
-        refined_text = str(response.text).strip()
+            section_html_parts = []
+            structured_list = []
+            for section in sorted_sections:
+                sid = section["id"]
+                content_html = parsed_dict.get(sid, "")
+                section_html_parts.append(content_html or "")
+                structured_list.append({
+                    "id": sid,
+                    "order": section.get("order", 0),
+                    "content": content_html
+                })
 
-        # Validate refined response - raises EmptyResponseError if None/empty
-        validate_llm_response(refined_text, context="Brand guidelines refinement")
+            structured_sections = structured_list
 
-        # Calculate metrics
-        end_time = time.time()
-        latency = round(end_time - start_time, 2)
+            # Reconstruct full refined_text from HTML sections (for the reply field)
+            refined_text = "\n<hr />\n".join(section_html_parts)
 
-        input_tokens = num_tokens_from_string(refinement_prompt)
-        output_tokens = num_tokens_from_string(refined_text)
+            validate_llm_response(refined_text, context="Brand guidelines structured refinement")
 
-        metrics = {
-            "brand_guidelines_applied": True,
-            "brand_guidelines_latency_seconds": latency,
-            "brand_guidelines_llm_used": f"{deployment_name} - {aoai_endpoint}",
-            "brand_guidelines_input_tokens": input_tokens,
-            "brand_guidelines_output_tokens": output_tokens,
-            "brand_guidelines_success": True,
-            "brand_guidelines_error": ""
-        }
+            end_time = time.time()
+            latency = round(end_time - start_time, 2)
 
-        logging.info(f"Brand guidelines applied successfully in {latency}s")
-        logging.info(f"Token usage - Input: {input_tokens}, Output: {output_tokens}")
+            metrics = {
+                "brand_guidelines_applied": True,
+                "brand_guidelines_latency_seconds": latency,
+                "brand_guidelines_llm_used": f"{stats.get('deployment', 'unknown')} - {stats.get('endpoint', 'unknown')}",
+                "brand_guidelines_input_tokens": stats.get("prompt_tokens", 0),
+                "brand_guidelines_output_tokens": stats.get("completion_tokens", 0),
+                "brand_guidelines_success": True,
+                "brand_guidelines_error": "",
+                "extraction_metrics": {
+                    "extraction_success": True,
+                    "extraction_latency_seconds": latency,
+                    "extraction_total_tokens": stats.get("total_tokens", 0),
+                    "extraction_sections": [s["id"] for s in sorted_sections],
+                    "extraction_mode": "combined_single_call"
+                }
+            }
 
-        return refined_text, metrics
+            logging.info(f"Brand guidelines + structured extraction done in {latency}s | Tokens: {stats.get('total_tokens', 0)}")
+
+        else:
+            # ── STANDARD: brand guidelines only (no structured sections) ──
+            llm, aoai_endpoint, deployment_name = get_llm_chat_instance(
+                selected_instance=audience_index, maxTokens=16000, task="brand_guidelines"
+            )
+
+            logging.info("Applying brand guidelines to response...")
+            response = llm.complete(refinement_prompt)
+            refined_text = str(response.text).strip()
+
+            validate_llm_response(refined_text, context="Brand guidelines refinement")
+
+            end_time = time.time()
+            latency = round(end_time - start_time, 2)
+            input_tokens = num_tokens_from_string(refinement_prompt)
+            output_tokens = num_tokens_from_string(refined_text)
+
+            metrics = {
+                "brand_guidelines_applied": True,
+                "brand_guidelines_latency_seconds": latency,
+                "brand_guidelines_llm_used": f"{deployment_name} - {aoai_endpoint}",
+                "brand_guidelines_input_tokens": input_tokens,
+                "brand_guidelines_output_tokens": output_tokens,
+                "brand_guidelines_success": True,
+                "brand_guidelines_error": ""
+            }
+
+            logging.info(f"Brand guidelines applied successfully in {latency}s")
+
+        return refined_text, metrics, structured_sections
 
     except Exception as e:
-        # If refinement fails, return original response with error metrics
         end_time = time.time()
         latency = round(end_time - start_time, 2)
-
         error_msg = f"Brand guidelines refinement failed: {str(e)}"
         logging.error(error_msg)
 
@@ -1602,10 +1660,7 @@ def apply_brand_guidelines(response_text: str, audience_index: int = None) -> Tu
             "brand_guidelines_error": error_msg
         }
 
-        # Return original response if refinement fails
-        return response_text, metrics
-
-
+        return response_text, metrics, None
 
 def replace_em_dashes(text, replacement=', '):
     """
@@ -1620,7 +1675,7 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None, audience_index: int = None) -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None, audience_index: int = None, task_type: str = "") -> dict:
 
     """
     Execute RAG-based marketing message generation with parallel iterations.
@@ -1711,10 +1766,11 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     # Apply brand guidelines to the response (skip for follow-up task)
     brand_guidelines_metrics = {}
+    structured_sections = None
 
     if need_brand_guidelines==1 and task!="follow_up":
         logging.info("Applying brand guidelines to response...")
-        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations, audience_index=audience_index)
+        reply_with_citations, brand_guidelines_metrics, structured_sections = apply_brand_guidelines(reply_with_citations, audience_index=audience_index, task_type=task_type)
         reply_with_citations = replace_em_dashes(reply_with_citations)
 
     else:
@@ -1823,6 +1879,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     # Return comprehensive response with metrics
     return {
         "reply": reply_with_citations,
+        "structured_sections": structured_sections,
         "source_nodes": source_nodes,
         "no_of_iterations": no_of_iterations,
         "MTFileName": csv_file_name,
@@ -2286,7 +2343,8 @@ async def run_multi_audience_queries(
     no_of_iterations: int,
     prompt_version: int,
     retriever_type: str = None,
-    rag_type: str = None
+    rag_type: str = None,
+    task_type: str = ""
 ) -> Tuple[List[dict], str]:
     """
     Run parallel queries for multiple audiences (1 or 2).
@@ -2332,8 +2390,8 @@ async def run_multi_audience_queries(
                     prompt_version=prompt_version,
                     retriever_type=retriever_type,
                     rag_type=rag_type,
-                    audience_index=audience_index
-                    
+                    audience_index=audience_index,
+                    task_type=task_type
                 )
             )
             
@@ -2681,6 +2739,7 @@ def format_multi_audience_responses(
             "audience_selected": result_data.get("audience_selected", ""),
             "reply": formatted,
             "reply_unformatted": unformatted,
+            "structured_sections": result.get("structured_sections"),
             "llm_url": result.get("aoai_endpoint", ""),
             "llm_error_message": llm_error_message,
             "status": status
@@ -2756,7 +2815,7 @@ async def generate_unified_message(
         # Apply brand guidelines if needed
         if need_brand_guidelines == 1:
             logging.info("Applying brand guidelines to unified message...")
-            unified_text, brand_guidelines_metrics = apply_brand_guidelines(unified_text)
+            unified_text, brand_guidelines_metrics, _ = apply_brand_guidelines(unified_text)
             unified_text = replace_em_dashes(unified_text)
         else:
             brand_guidelines_metrics = {}
