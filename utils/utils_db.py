@@ -656,7 +656,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
-            response_comparison = ?
+            response_comparison = ?,
+            JTBD_Summary = ?
         WHERE RowKey = ?
     """
 
@@ -684,6 +685,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
+        results.get('jtbd_summary',""),
         row_key
     ))
     conn.commit()
