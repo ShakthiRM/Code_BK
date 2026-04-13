@@ -1552,7 +1552,7 @@ def apply_brand_guidelines(response_text: str, audience_index: int = None, task_
     try:
         # Load the brand guidelines template
         template = jinja_env.get_template('response_refinement.jinja')
-        sections_config = MPF_SECTIONS_CONFIG.get(task_type)
+        sections_config = MPF_SECTIONS_CONFIG.get(task_type) if task_type == "Messaging & Positioning Framework (MPF) Refinement" else None
         refinement_prompt = template.render(original_response=response_text, sections_config=sections_config)
 
         if sections_config:
