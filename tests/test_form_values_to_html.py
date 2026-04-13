@@ -1,6 +1,9 @@
 import json
 import unittest
+from unittest.mock import patch
 
+from utils.utils_chat import extract_and_validate_parameters
+from utils.utils_db import insert_initial_response
 from utils.utils_form_values_to_html import (
     ensure_query_from_form_values,
     form_values_to_html,
@@ -46,6 +49,32 @@ class _FakeConnection:
 
     def cursor(self):
         return _FakeCursor(self.schema_json, self.executed_statements)
+
+    def close(self):
+        return None
+
+
+class _InsertCursor:
+    def __init__(self, executed_statements):
+        self.executed_statements = executed_statements
+
+    def execute(self, query, *params):
+        self.executed_statements.append((query, params))
+
+    def close(self):
+        return None
+
+
+class _InsertConnection:
+    def __init__(self):
+        self.executed_statements = []
+        self.committed = False
+
+    def cursor(self):
+        return _InsertCursor(self.executed_statements)
+
+    def commit(self):
+        self.committed = True
 
     def close(self):
         return None
@@ -135,6 +164,46 @@ class FormValuesToHtmlTests(unittest.TestCase):
 
         self.assertNotIn("Use the audience scoring metrics below", html)
         self.assertNotIn("Audience Perspective", html)
+
+    @patch("utils.utils_db.get_task_config", return_value=("test-model", {}))
+    @patch("utils.utils_db.get_sql_connection")
+    def test_insert_initial_response_persists_prompt_id_and_schema(self, mock_get_sql_connection, _mock_get_task_config):
+        fake_conn = _InsertConnection()
+        mock_get_sql_connection.return_value = fake_conn
+
+        request_payload = {
+            "parameters": {
+                "row_key": "row-1",
+                "query": "Generate content",
+                "audiences_list": [
+                    {
+                        "audience_row_key": "aud-1",
+                        "audience_id": "itdm",
+                        "audience_selected": "ITDM",
+                    }
+                ],
+                "chat_session_id": "chat-1",
+                "user_email": "user@example.com",
+                "user_name": "User",
+                "task_type": "Messaging",
+                "feedback": "",
+                "tasks": "Optimize",
+                "prompt_id": "prompt-123",
+                "form_values": {"field": "value"},
+            }
+        }
+
+        params = extract_and_validate_parameters(request_payload)
+        insert_initial_response(params["task_type"], params, "trimmed conversation")
+
+        executed_query, executed_params = fake_conn.executed_statements[0]
+        flattened_params = executed_params[0]
+
+        self.assertIn("prompt_id", executed_query)
+        self.assertIn("PromptSchema", executed_query)
+        self.assertIn("prompt-123", flattened_params)
+        self.assertTrue(any(isinstance(value, str) and '"field": "value"' in value for value in flattened_params))
+        self.assertTrue(fake_conn.committed)
 
 
 if __name__ == "__main__":
