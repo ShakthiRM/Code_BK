@@ -167,7 +167,7 @@ class FormValuesToHtmlTests(unittest.TestCase):
 
     @patch("utils.utils_db.get_task_config", return_value=("test-model", {}))
     @patch("utils.utils_db.get_sql_connection")
-    def test_insert_initial_response_persists_prompt_id_and_schema(self, mock_get_sql_connection, _mock_get_task_config):
+    def test_insert_initial_response_persists_prompt_id_and_form_values(self, mock_get_sql_connection, _mock_get_task_config):
         fake_conn = _InsertConnection()
         mock_get_sql_connection.return_value = fake_conn
 
@@ -200,7 +200,7 @@ class FormValuesToHtmlTests(unittest.TestCase):
         flattened_params = executed_params[0]
 
         self.assertIn("prompt_id", executed_query)
-        self.assertIn("PromptSchema", executed_query)
+        self.assertIn("form_values", executed_query)
         self.assertIn("prompt-123", flattened_params)
         self.assertTrue(any(isinstance(value, str) and '"field": "value"' in value for value in flattened_params))
         self.assertTrue(fake_conn.committed)

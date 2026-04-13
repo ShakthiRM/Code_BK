@@ -57,13 +57,13 @@ PromptTable=os.getenv("PromptTable","PromptTable")
 ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
 
 
-def _normalize_prompt_schema_value(prompt_schema):
-    """Preserve PromptSchema input for DB storage, serializing objects as JSON."""
-    if prompt_schema is None:
+def _normalize_json_value(value):
+    """Serialize dict/list payloads before storing them in SQL."""
+    if value is None:
         return None
-    if isinstance(prompt_schema, (dict, list)):
-        return json.dumps(prompt_schema)
-    return prompt_schema
+    if isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return value
 
 
 def get_persona_details(persona_row_key):
@@ -396,18 +396,15 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
     ]
 
     prompt_id = params.get('prompt_id')
-    prompt_schema = params.get('prompt_schema')
-    if prompt_schema is None:
-        prompt_schema = params.get('PromptSchema')
-    prompt_schema = _normalize_prompt_schema_value(prompt_schema)
+    form_values = _normalize_json_value(params.get('form_values'))
 
     if prompt_id is not None:
         base_fields.append("prompt_id")
         base_values.append(prompt_id)
 
-    if prompt_schema is not None:
-        base_fields.append("PromptSchema")
-        base_values.append(prompt_schema)
+    if form_values is not None:
+        base_fields.append("form_values")
+        base_values.append(form_values)
 
     if task_type == "Blog Review & Refine" and params.get('blog_id'):
         base_fields.append("blog_id")
@@ -449,7 +446,7 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
     cursor.close()
     conn.close()
 
-def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query, prompt_id=None, prompt_schema=None):
+def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query, prompt_id=None, form_values=None):
     """
     Insert a minimal ACCEPTED row when a submit request is received.
     Creates the row before the durable orchestration runs so the status
@@ -479,10 +476,10 @@ def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_ty
             insert_fields.append("prompt_id")
             insert_values.append(prompt_id)
 
-        prompt_schema = _normalize_prompt_schema_value(prompt_schema)
-        if prompt_schema is not None:
-            insert_fields.append("PromptSchema")
-            insert_values.append(prompt_schema)
+        form_values = _normalize_json_value(form_values)
+        if form_values is not None:
+            insert_fields.append("form_values")
+            insert_values.append(form_values)
 
         placeholders = ', '.join(['?' for _ in insert_values])
         fields_str = ', '.join(insert_fields)

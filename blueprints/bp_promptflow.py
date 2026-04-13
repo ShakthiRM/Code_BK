@@ -184,7 +184,7 @@ async def promptflow_submit(req: func.HttpRequest, client: dfns.DurableOrchestra
             task_type=params.get("task_type", ""),
             query=params.get("query", ""),
             prompt_id=params.get("prompt_id"),
-            prompt_schema=params.get("prompt_schema")
+            form_values=params.get("form_values")
         )
 
         return func.HttpResponse(

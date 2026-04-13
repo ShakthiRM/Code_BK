@@ -1898,8 +1898,6 @@ def extract_and_validate_parameters(req):
     if prompt_id is None:
         prompt_id = activity.get("PromptID", activity.get("promptId"))
 
-    prompt_schema = activity.get("form_values")
-
     params = {
         'row_key': activity["row_key"],
         'query': activity["query"],
@@ -1912,7 +1910,6 @@ def extract_and_validate_parameters(req):
         'feedback': activity.get("feedback", ""),
         'tasks': activity["tasks"],
         'prompt_id': prompt_id,
-        'prompt_schema': prompt_schema,
         'form_values': activity.get("form_values"),
         'prompt_version': DEFAULT_PROMPT_VERSION,
         'blog_id': activity.get("blog_id"),
