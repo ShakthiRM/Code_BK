@@ -1822,9 +1822,9 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     
 
     # Return comprehensive response with metrics
-    # Read JTBD summary directly from module-level store (set by JTBDSummarizerPostProcessor)
-    from utils.utils_retrievers import _last_jtbd_summary
-    jtbd_summary_for_db = _last_jtbd_summary.get("text", "")
+    # Read JTBD summary from thread-local storage (set by JTBDSummarizerPostProcessor)
+    from utils.utils_retrievers import _jtbd_thread_local
+    jtbd_summary_for_db = getattr(_jtbd_thread_local, 'jtbd_summary', '')
 
     return {
         "reply": reply_with_citations,
