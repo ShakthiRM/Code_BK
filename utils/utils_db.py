@@ -1587,22 +1587,26 @@ def insert_upload_record(
         if status_code:
             query = f"""
             INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-                DocId, FileName, FileType, UserEmail, Status, StatusCode, CreatedTime
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                DocId, FileName, FileType, UserEmail, Status, StatusCode,
+                ExtractionStatus, UploadStatus, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
             cursor.execute(query, (
                 doc_id, file_name, file_type, user_email,
-                'pending', status_code, insert_created_time
+                'pending', status_code,
+                'pending', 'pending', insert_created_time
             ))
         else:
             query = f"""
             INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-                DocId, FileName, FileType, UserEmail, Status, CreatedTime
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                DocId, FileName, FileType, UserEmail, Status,
+                ExtractionStatus, UploadStatus, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """
             cursor.execute(query, (
                 doc_id, file_name, file_type, user_email,
-                'pending', insert_created_time
+                'pending',
+                'pending', 'pending', insert_created_time
             ))
         
         rows_inserted = cursor.rowcount
@@ -1633,6 +1637,10 @@ def update_upload_status(
     file_size_bytes: Optional[int] = None,
     error_message: Optional[str] = None,
     status_code: Optional[int] = None,
+    extraction_status: Optional[str] = None,
+    extraction_status_code: Optional[int] = None,
+    upload_status: Optional[str] = None,
+    upload_status_code: Optional[int] = None,
 ) -> bool:
     """
     Update upload status in DocumentUpload table
@@ -1680,6 +1688,22 @@ def update_upload_status(
         if status_code:
             updates.append("StatusCode = ?")
             params.append(status_code)
+        
+        if extraction_status:
+            updates.append("ExtractionStatus = ?")
+            params.append(extraction_status)
+        
+        if extraction_status_code is not None:
+            updates.append("ExtractionStatusCode = ?")
+            params.append(extraction_status_code)
+        
+        if upload_status:
+            updates.append("UploadStatus = ?")
+            params.append(upload_status)
+        
+        if upload_status_code is not None:
+            updates.append("UploadStatusCode = ?")
+            params.append(upload_status_code)
         
         # Add where clause - map doc_id parameter to DocId column
         params.append(doc_id)
