@@ -778,6 +778,13 @@ def promptflow_local(test_num:int, req):
         results['aoai_endpoint'] = combined_llm_url
         results['rag_type'] = execution_rag_type
 
+        # Extract JTBD summary from first successful audience result
+        for response_data in processed_results:
+            jtbd = response_data.get("result", {}).get("jtbd_summary", "")
+            if jtbd:
+                results['jtbd_summary'] = jtbd
+                break
+
         endtime = datetime.now(timezone.utc)
 
         # ════════════════════════════════════════════════════════════════════════

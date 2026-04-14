@@ -32,6 +32,7 @@ from utils.utils_db import get_task_critical_instructions
 from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
 from utils.utils_tracing import save_trace_to_json
 from utils.utils_promptflow_aihub import call_azure_ml_endpoint
+from utils.utils_form_values_to_html import ensure_query_from_form_values
 from utils.utils_app import MIN_REPLY_LENGTH, validate_llm_response, EmptyResponseError
 from utils.utils_secure_azure_credential import get_secure_credential
 
@@ -949,7 +950,8 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
         0: 'qa_prompt_v0.jinja',
         1: 'qa_prompt_v1.jinja',
         2: 'qa_prompt_v2.jinja',
-        3: 'qa_prompt_v3.jinja'
+        3: 'qa_prompt_v3.jinja',
+        4: 'qa_prompt_v4.jinja'
     }
 
     template_name = template_map.get(prompt_version, 'qa_prompt_v3.jinja')
@@ -1821,6 +1823,10 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     
 
     # Return comprehensive response with metrics
+    # Read JTBD summary from thread-local storage (set by JTBDSummarizerPostProcessor)
+    from utils.utils_retrievers import _jtbd_thread_local
+    jtbd_summary_for_db = getattr(_jtbd_thread_local, 'jtbd_summary', '')
+
     return {
         "reply": reply_with_citations,
         "source_nodes": source_nodes,
@@ -1829,6 +1835,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
         "aoai_endpoint": ", ".join(llm_endpoints_used),
         "rag_type": executed_rag_type,
         "llm_logs": json.dumps(llm_logs),  # Comprehensive error and success log
+        "jtbd_summary": jtbd_summary_for_db,
         "llm_metrics": {
             "response_latency_seconds": overall_latency_seconds,
             "response_llm_used": llm_endpoints_used,
@@ -1861,7 +1868,7 @@ def extract_and_validate_parameters(req):
         activity = req.get("parameters", {})
 
     required_fields = [
-        "row_key", "query", "audiences_list", "chat_session_id",
+        "row_key", "audiences_list", "chat_session_id",
         "user_email", "user_name", "task_type", "tasks"
     ]
 
@@ -1887,6 +1894,10 @@ def extract_and_validate_parameters(req):
 
     model_selected, _ = get_task_config(task='response')
 
+    prompt_id = activity.get("prompt_id")
+    if prompt_id is None:
+        prompt_id = activity.get("PromptID", activity.get("promptId"))
+
     params = {
         'row_key': activity["row_key"],
         'query': activity["query"],
@@ -1898,6 +1909,8 @@ def extract_and_validate_parameters(req):
         'task_type': activity["task_type"],
         'feedback': activity.get("feedback", ""),
         'tasks': activity["tasks"],
+        'prompt_id': prompt_id,
+        'form_values': activity.get("form_values"),
         'prompt_version': DEFAULT_PROMPT_VERSION,
         'blog_id': activity.get("blog_id"),
         'image_id': activity.get("image_id"),

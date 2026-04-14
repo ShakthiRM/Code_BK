@@ -57,6 +57,15 @@ PromptTable=os.getenv("PromptTable","PromptTable")
 ShareChatSessionMapping=os.getenv("ShareChatSessionMapping","ShareChatSessionMapping")
 
 
+def _normalize_json_value(value):
+    """Serialize dict/list payloads before storing them in SQL."""
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return json.dumps(value)
+    return value
+
+
 def get_persona_details(persona_row_key):
     """
     Retrieve persona configuration details from the database.
@@ -386,6 +395,17 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
         audience_selected_names, params['tasks'], audience_ids, instance_id
     ]
 
+    prompt_id = params.get('prompt_id')
+    form_values = _normalize_json_value(params.get('form_values'))
+
+    if prompt_id is not None:
+        base_fields.append("prompt_id")
+        base_values.append(prompt_id)
+
+    if form_values is not None:
+        base_fields.append("form_values")
+        base_values.append(form_values)
+
     if task_type == "Blog Review & Refine" and params.get('blog_id'):
         base_fields.append("blog_id")
         base_values.append(params['blog_id'])
@@ -426,7 +446,7 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
     cursor.close()
     conn.close()
 
-def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query):
+def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query, prompt_id=None, form_values=None):
     """
     Insert a minimal ACCEPTED row when a submit request is received.
     Creates the row before the durable orchestration runs so the status
@@ -443,19 +463,36 @@ def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_ty
     conn = get_sql_connection()
     cursor = conn.cursor()
     try:
+        insert_fields = [
+            "Partitionkey", "RowKey", "ChatSessionID", "user_email",
+            "instance_id", "status", "start_time", "task_type", "query"
+        ]
+        insert_values = [
+            DEFAULT_PARTITION_KEY, row_key, chat_session_id, user_email,
+            instance_id, 'ACCEPTED', datetime.now(timezone.utc), task_type, query
+        ]
+
+        if prompt_id is not None:
+            insert_fields.append("prompt_id")
+            insert_values.append(prompt_id)
+
+        form_values = _normalize_json_value(form_values)
+        if form_values is not None:
+            insert_fields.append("form_values")
+            insert_values.append(form_values)
+
+        placeholders = ', '.join(['?' for _ in insert_values])
+        fields_str = ', '.join(insert_fields)
+
         merge_query = f"""
             MERGE {GAI_Responses} AS target
             USING (SELECT ? AS RowKey) AS source
             ON target.RowKey = source.RowKey
             WHEN NOT MATCHED THEN
-                INSERT (Partitionkey, RowKey, ChatSessionID, user_email, instance_id, status, start_time, task_type, query)
-                VALUES (?, ?, ?, ?, ?, 'ACCEPTED', ?, ?, ?);
+                INSERT ({fields_str})
+                VALUES ({placeholders});
         """
-        cursor.execute(merge_query, (
-            row_key,
-            DEFAULT_PARTITION_KEY, row_key, chat_session_id, user_email,
-            instance_id, datetime.now(timezone.utc), task_type, query
-        ))
+        cursor.execute(merge_query, (row_key, *insert_values))
         conn.commit()
     finally:
         cursor.close()
@@ -656,7 +693,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
-            response_comparison = ?
+            response_comparison = ?,
+            JTBD_Summary = ?
         WHERE RowKey = ?
     """
 
@@ -684,6 +722,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
+        results.get('jtbd_summary',""),
         row_key
     ))
     conn.commit()
