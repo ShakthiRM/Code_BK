@@ -162,14 +162,14 @@ EXPECTED_HEALTH_CHECK_STRUCTURE = {
     "top_level_fields": ["timestamp", "overall_status", "trigger", "summary", "checks"],
     "summary_fields": ["total_checks", "passed", "failed", "avg_latency"],
     "check_fields": ["category", "instance", "status", "latency_seconds", "is_slow"],
-    "valid_statuses": ["healthy", "unhealthy"],
-    "valid_categories": ["database", "openai_llm", "openai_embedding", "promptflow", "generate_followup", "document_processing"],
+    "valid_statuses": ["healthy", "unhealthy", "slow"],
+    "valid_categories": ["database", "openai_llm", "openai_embedding", "promptflow_single", "promptflow_multi", "generate_followup", "document_processing"],
 }
 
 # Document processing health check configuration
 TEST_DOCUMENT_PROCESSING_PARAMS = {
     "tile_name": "Optimize",
-    "prompt_id": "21",
+    "prompt_id": "10",
     "test_file": "tests/test_mpfsample.docx",
     "max_pages": 10,
 }

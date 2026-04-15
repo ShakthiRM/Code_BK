@@ -261,9 +261,10 @@ def run_all_health_checks(trigger="manual"):
         except Exception as e:
             latency = time.time() - start_time
             all_latencies.append(latency)
+            _dep_name = deployment_name if 'deployment_name' in dir() else "unknown"
             health_results["checks"].append({
                 "category": "openai_llm",
-                "instance": f"{deployment_name} Instance {instance_idx}",
+                "instance": f"{_dep_name} Instance {instance_idx}",
                 "status": "unhealthy",
                 "latency_seconds": latency,
                 "endpoint": "",
@@ -311,9 +312,10 @@ def run_all_health_checks(trigger="manual"):
         except Exception as e:
             latency = time.time() - start_time
             all_latencies.append(latency)
+            _dep_name = deployment_name if 'deployment_name' in dir() else "unknown"
             health_results["checks"].append({
                 "category": "openai_embedding",
-                "instance": f"{deployment_name} Embedding Instance {instance_idx}",
+                "instance": f"{_dep_name} Embedding Instance {instance_idx}",
                 "status": "unhealthy",
                 "latency_seconds": latency,
                 "endpoint": "",
