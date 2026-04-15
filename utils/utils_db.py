@@ -1595,6 +1595,7 @@ def get_task_critical_instructions(task_type):
 # Sharepoint UPLOAD MANAGEMENT FUNCTIONS
 # ============================================================================
 
+DOC_UPLOAD_SCHEMA = os.getenv("ama_db_schema")
 DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
 DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
 
@@ -1625,23 +1626,27 @@ def insert_upload_record(
         
         if status_code:
             query = f"""
-            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-                DocId, FileName, FileType, UserEmail, Status, StatusCode, CreatedTime
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status, StatusCode,
+                ExtractionStatus, UploadStatus, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
             cursor.execute(query, (
                 doc_id, file_name, file_type, user_email,
-                'pending', status_code, insert_created_time
+                'pending', status_code,
+                'pending', 'pending', insert_created_time
             ))
         else:
             query = f"""
-            INSERT INTO staging.{DOC_UPLOAD_TABLE} (
-                DocId, FileName, FileType, UserEmail, Status, CreatedTime
-            ) VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} (
+                DocId, FileName, FileType, UserEmail, Status,
+                ExtractionStatus, UploadStatus, CreatedTime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """
             cursor.execute(query, (
                 doc_id, file_name, file_type, user_email,
-                'pending', insert_created_time
+                'pending',
+                'pending', 'pending', insert_created_time
             ))
         
         rows_inserted = cursor.rowcount
@@ -1672,6 +1677,10 @@ def update_upload_status(
     file_size_bytes: Optional[int] = None,
     error_message: Optional[str] = None,
     status_code: Optional[int] = None,
+    extraction_status: Optional[str] = None,
+    extraction_status_code: Optional[int] = None,
+    upload_status: Optional[str] = None,
+    upload_status_code: Optional[int] = None,
 ) -> bool:
     """
     Update upload status in DocumentUpload table
@@ -1720,12 +1729,28 @@ def update_upload_status(
             updates.append("StatusCode = ?")
             params.append(status_code)
         
+        if extraction_status:
+            updates.append("ExtractionStatus = ?")
+            params.append(extraction_status)
+        
+        if extraction_status_code is not None:
+            updates.append("ExtractionStatusCode = ?")
+            params.append(extraction_status_code)
+        
+        if upload_status:
+            updates.append("UploadStatus = ?")
+            params.append(upload_status)
+        
+        if upload_status_code is not None:
+            updates.append("UploadStatusCode = ?")
+            params.append(upload_status_code)
+        
         # Add where clause - map doc_id parameter to DocId column
         params.append(doc_id)
         params.append(user_email)
         
         update_clause = ", ".join(updates)
-        query = f"UPDATE staging.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
+        query = f"UPDATE {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
         rows_affected = cursor.rowcount
@@ -1772,7 +1797,7 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
                 DocId, FileName, FileType, UserEmail,
                 SharepointFolderPath, SharepointItemId, SharepointDriveId,
                 SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
-            FROM staging.{DOC_UPLOAD_TABLE}
+            FROM {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
             WHERE DocId = ? AND UserEmail = ?
             """
             cursor.execute(query, (doc_id, user_email))
@@ -1783,7 +1808,7 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
                 DocId, FileName, FileType, UserEmail,
                 SharepointFolderPath, SharepointItemId, SharepointDriveId,
                 SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
-            FROM staging.{DOC_UPLOAD_TABLE}
+            FROM {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
             WHERE FileName = ? AND UserEmail = ?
             """
             cursor.execute(query, (file_name, user_email))
@@ -1839,7 +1864,7 @@ def mark_upload_deleted(
         
         # Insert into DocumentDelete (audit table)
         delete_query = f"""
-        INSERT INTO staging.{DOC_DELETE_TABLE} (
+        INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_DELETE_TABLE} (
             File_Name, UserEmail, SharepointItemId,
             OriginalCreatedTime, DeletedTime, Status
         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -1856,7 +1881,7 @@ def mark_upload_deleted(
         
         # Mark upload as deleted in DocumentUpload table using DocId
         update_query = f"""
-        UPDATE staging.{DOC_UPLOAD_TABLE}
+        UPDATE {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
         SET Status = ?, UpdatedTime = ?
         WHERE DocId = ? AND UserEmail = ?
         """

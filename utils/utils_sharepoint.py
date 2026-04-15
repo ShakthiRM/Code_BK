@@ -758,7 +758,16 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
         if upload_result.get("status") != "success":
             error_msg = upload_result.get('error', 'SharePoint upload failed')
             logging.error(f"[ASYNC_UPLOAD] Upload failed: {error_msg}")
-            update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=error_msg, status_code=502)
+            update_upload_status(
+                doc_id,
+                user_email,
+                status='failed',
+                file_name=file_name,
+                error_message=error_msg,
+                status_code=502,
+                upload_status='failed',
+                upload_status_code=502
+            )
             return
         
         update_upload_status(
@@ -772,7 +781,9 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
             sharepoint_drive_id=drive_id,
             sharepoint_web_url=upload_result.get('webUrl'),
             file_size_bytes=upload_result.get('size'),
-            status_code=200
+            status_code=200,
+            upload_status='success',
+            upload_status_code=200
         )
         
         logging.info(f"[ASYNC_UPLOAD] Upload completed successfully (doc_id={doc_id}, url={upload_result.get('webUrl')})")
@@ -780,7 +791,16 @@ def async_upload_and_update(doc_id, file_name, file_content, user_email):
     except Exception as e:
         logging.error(f"[ASYNC_UPLOAD] CRITICAL ERROR (doc_id={doc_id}): {str(e)}", exc_info=True)
         try:
-            update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e))
+            update_upload_status(
+                doc_id,
+                user_email,
+                status='failed',
+                file_name=file_name,
+                error_message=str(e),
+                status_code=500,
+                upload_status='failed',
+                upload_status_code=500
+            )
         except:
             logging.error(f"[ASYNC_UPLOAD] Failed to update DB for doc_id={doc_id}")
     

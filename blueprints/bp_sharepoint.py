@@ -188,7 +188,14 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                                    file_content=file_content, token=token, user_email=user_email, overwrite=True)
         
         if upload_result.get("status") != "success":
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=upload_result.get('error'), status_code=500)
+            update_upload_status(
+                doc_id,
+                user_email,
+                status='failed',
+                file_name=file_name,
+                error_message=upload_result.get('error'),
+                status_code=500
+            )
             err = ErrorResponse(success=False, error=ErrorDetail(code="UPLOAD_FAILED", message=upload_result.get('error', 'Unknown error')))
             return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
         
@@ -333,7 +340,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
             logging.warning(f"[VALIDATE_EXTRACT] Extraction failed: {error_code} - {error_msg}")
             
             try:
-                update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=error_msg, status_code=status_code)
+                update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=error_msg, status_code=status_code, extraction_status='failed', extraction_status_code=status_code)
             except Exception as e:
                 logging.error(f"[VALIDATE_EXTRACT] DB update failed: {e}")
             
@@ -345,7 +352,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         logging.info(f"[VALIDATE_EXTRACT] Extraction completed")
         
         try:
-            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='pending_upload')
+            update_upload_status(doc_id=doc_id, file_name=file_name, user_email=user_email, status='pending_upload', status_code=200, extraction_status='success', extraction_status_code=200, upload_status='pending')
         except Exception as db_err:
             logging.error(f"[VALIDATE_EXTRACT] DB update to pending_upload failed: {db_err}")
         
@@ -375,7 +382,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         if doc_id and user_email:
             try:
-                update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e), status_code=500)
+                update_upload_status(doc_id, user_email, status='failed', file_name=file_name, error_message=str(e), status_code=500, extraction_status='failed', extraction_status_code=500)
             except Exception as db_err:
                 logging.error(f"[VALIDATE_EXTRACT] DB update also failed: {db_err}")
         
