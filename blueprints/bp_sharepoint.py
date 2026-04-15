@@ -188,7 +188,14 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
                                    file_content=file_content, token=token, user_email=user_email, overwrite=True)
         
         if upload_result.get("status") != "success":
-            update_upload_status(doc_id, file_name, user_email, status='failed', error_message=upload_result.get('error'), status_code=500)
+            update_upload_status(
+                doc_id,
+                user_email,
+                status='failed',
+                file_name=file_name,
+                error_message=upload_result.get('error'),
+                status_code=500
+            )
             err = ErrorResponse(success=False, error=ErrorDetail(code="UPLOAD_FAILED", message=upload_result.get('error', 'Unknown error')))
             return func.HttpResponse(json.dumps(err.model_dump()), mimetype="application/json", status_code=500)
         
