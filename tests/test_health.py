@@ -11,6 +11,7 @@ Run with:
     pytest tests/test_health.py -k test_name    # Run specific test
     pytest tests/test_health.py -m integration  # Run only integration tests
     pytest tests/test_health.py -m "not integration"  # Skip integration tests
+    pytest tests/test_health.py -v -s -k "not test_database_latency_within_threshold and not test_all_checks_healthy"  # Skip DB latency & all-healthy checks
 
 CI/CD Mode:
     CI=true pytest tests/test_health.py -v      # Simulate CI/CD environment
