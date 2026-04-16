@@ -139,8 +139,8 @@ Content-Type: multipart/form-data
 {
   "file": "<binary file data>",
   "user_email": "john.doe@company.com",
-  tile_name="Optimize"
-  prompt_id="10"
+  "tile_name":"Optimize"
+  "prompt_id":"10"
 }
 ```
 

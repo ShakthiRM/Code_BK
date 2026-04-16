@@ -41,6 +41,7 @@ MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
 SUPPORTED_EXTENSIONS = ['.pdf', '.docx']
 SUPPORTED_FORMATS = "PDF, DOCX"
+CHARACTER_LIMIT = 7500
 
 
 class ErrorDetail(BaseModel):
@@ -687,7 +688,11 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
         except HttpResponseError as di_err:
             error_str = str(di_err)
             logger.warning(f"[VALIDATE_EXTRACT] Document Intelligence error: {error_str}")
-            if "InvalidContent" in error_str or "corrupted or format is unsupported" in error_str:
+            if di_err.status_code == 400 and any(code in error_str for code in ["InvalidContent", "UnsupportedFormat"]):
+                return {
+                    "success": False,
+                    "error": "This file's sensitivity level restricts upload. Please change the sensitivity to 'Confidential - Any User (No Protection)' or lower, then try again"
+                }
                 return {
                     "success": False,
                     "error": "This file's sensitivity level restricts upload. Please change the sensitivity to 'Confidential - Any User (No Protection)' or lower, then try again"
@@ -706,9 +711,9 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
         if page_count > max_pages:
             logger.warning(f"[VALIDATE_EXTRACT] Page limit exceeded: {page_count} > {max_pages}")
             return {"success": False, "error": f"Document too long ({page_count}pages), Max allowed({max_pages}pages)."}
-        if len(markdown_text) > 7500:
-            logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > 7500")
-            return {"success": False, "error": "Document exceeds 7,500 character limit."}
+        if len(markdown_text) > CHARACTER_LIMIT:
+            logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > {CHARACTER_LIMIT}")
+            return {"success": False, "error": f"Document exceeds {CHARACTER_LIMIT} character limit."}
 
         # Load the template from a file
         template_loader = FileSystemLoader(searchpath=template_path)
