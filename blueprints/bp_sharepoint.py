@@ -169,7 +169,7 @@ def upload_text_to_sharepoint(req: func.HttpRequest) -> func.HttpResponse:
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
         # Validate file (size, type, content, readability)
-        # is_valid, error_msg = validate_file_has_content(file_content, file_name, max_pages=10)
+        # is_valid, error_msg = validate_file_has_content(file_content, file_name, max_pages=3)
         # if not is_valid:
         #     # Determine status code and error code based on error type
         #     status_code = 413 if "too large" in error_msg.lower() else 415
@@ -331,7 +331,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
-        extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=10)
+        extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=3)
         
         if not extraction_result.get("success"):
             error_msg = extraction_result.get("error", "Extraction failed")
