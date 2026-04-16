@@ -693,10 +693,6 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
                     "success": False,
                     "error": "This file's sensitivity level restricts upload. Please change the sensitivity to 'Confidential - Any User (No Protection)' or lower, then try again"
                 }
-                return {
-                    "success": False,
-                    "error": "This file's sensitivity level restricts upload. Please change the sensitivity to 'Confidential - Any User (No Protection)' or lower, then try again"
-                }
             raise
 
         page_count = len(getattr(result, 'pages', None) or [])
