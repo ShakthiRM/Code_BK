@@ -20,6 +20,7 @@ import pandas as pd
 from markitdown import MarkItDown
 from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.ai.documentintelligence.models import DocumentContentFormat
+from azure.core.exceptions import HttpResponseError
 import markdown
 from openai import AzureOpenAI
 from utils.utils_db import load_prompt_schema_config, update_upload_status
@@ -38,8 +39,9 @@ GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
 SHAREPOINT_MAIN_FOLDER = os.getenv("SHAREPOINT_MAIN_FOLDER", "User Uploaded Documents")
 MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
-SUPPORTED_EXTENSIONS = ['.pdf', '.docx', '.xlsx']
-SUPPORTED_FORMATS = "PDF, DOCX, XLSX,PNG, JPG, JPEG"
+SUPPORTED_EXTENSIONS = ['.pdf', '.docx']
+SUPPORTED_FORMATS = "PDF, DOCX"
+CHARACTER_LIMIT = 7500
 
 
 class ErrorDetail(BaseModel):
@@ -609,7 +611,7 @@ def get_fields_by_section_id(sections, section_id, sub_key=None):
             return {f["id"]: f for f in section.get("fields", [])}
     return {}
 
-def validate_and_extract_content(file_content: bytes, file_name: str, schema_config: dict, template_path: str = "templates", max_pages: int = 15) -> Dict:
+def validate_and_extract_content(file_content: bytes, file_name: str, schema_config: dict, template_path: str = "templates", max_pages: int = 3) -> Dict:
     try:
         # 1. File Size Validation
         if len(file_content) > 30 * 1024 * 1024:
@@ -680,8 +682,19 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
         credential = get_secure_credential()
         di_client = DocumentIntelligenceClient(endpoint=os.getenv("DOCUMENTINTELLIGENCE_ENDPOINT"), credential=credential)
         
-        poller = di_client.begin_analyze_document("prebuilt-layout", body=BytesIO(file_content), output_content_format=DocumentContentFormat.MARKDOWN)
-        result = poller.result()
+        try:
+            poller = di_client.begin_analyze_document("prebuilt-layout", body=BytesIO(file_content), output_content_format=DocumentContentFormat.MARKDOWN)
+            result = poller.result()
+        except HttpResponseError as di_err:
+            error_str = str(di_err)
+            logger.warning(f"[VALIDATE_EXTRACT] Document Intelligence error: {error_str}")
+            if di_err.status_code == 400 and any(code in error_str for code in ["InvalidContent", "UnsupportedFormat"]):
+                return {
+                    "success": False,
+                    "error": "This file's sensitivity level restricts upload. Please change the sensitivity to 'Confidential - Any User (No Protection)' or lower, then try again"
+                }
+            raise
+
         page_count = len(getattr(result, 'pages', None) or [])
         markdown_text = (getattr(result, 'content', "") or "").strip()
         
@@ -694,9 +707,9 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
         if page_count > max_pages:
             logger.warning(f"[VALIDATE_EXTRACT] Page limit exceeded: {page_count} > {max_pages}")
             return {"success": False, "error": f"Document too long ({page_count}pages), Max allowed({max_pages}pages)."}
-        if len(markdown_text) > 30000:
-            logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > 30000")
-            return {"success": False, "error": "Content exceeds 30,000 character limit."}
+        if len(markdown_text) > CHARACTER_LIMIT:
+            logger.warning(f"[VALIDATE_EXTRACT] Character limit exceeded: {len(markdown_text)} > {CHARACTER_LIMIT}")
+            return {"success": False, "error": f"Document exceeds {CHARACTER_LIMIT} character limit."}
 
         # Load the template from a file
         template_loader = FileSystemLoader(searchpath=template_path)
