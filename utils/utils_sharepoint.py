@@ -39,8 +39,8 @@ GRAPH_ENDPOINT = "https://graph.microsoft.com/v1.0"
 SHAREPOINT_MAIN_FOLDER = os.getenv("SHAREPOINT_MAIN_FOLDER", "User Uploaded Documents")
 MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
-SUPPORTED_EXTENSIONS = ['.pdf', '.docx', '.xlsx']
-SUPPORTED_FORMATS = "PDF, DOCX, XLSX,PNG, JPG, JPEG"
+SUPPORTED_EXTENSIONS = ['.pdf', '.docx']
+SUPPORTED_FORMATS = "PDF, DOCX"
 
 
 class ErrorDetail(BaseModel):
