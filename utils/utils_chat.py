@@ -29,7 +29,7 @@ from utils.utils_image import json_to_structured_text
 from utils.utils_connections import get_sql_connection
 from utils.utils_vector_store import get_ai_search_vector_store, get_metadata_filter_cols
 from utils.utils_openai import get_llm_chat_instance, get_llm_embed_instance, AzOAImodels_maxTokens, get_task_config, max_history_length, call_structured_llm
-from utils.utils_db import get_task_critical_instructions
+from utils.utils_db import get_task_critical_instructions, get_mpf_sections_config
 from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
 from utils.utils_tracing import save_trace_to_json
 from utils.utils_promptflow_aihub import call_azure_ml_endpoint
@@ -1530,8 +1530,8 @@ async def _run_parallel_queries(
 
     return responses, all_metrics, error_message, execution_rag_type
 
-# --- Structured sections config (loaded once at module level) ---
-MPF_SECTIONS_CONFIG: dict = ast.literal_eval(os.environ["MPF_SECTIONS_CONFIG"])
+# --- Structured sections config (loaded once at module level from DB) ---
+MPF_SECTIONS_CONFIG: dict = get_mpf_sections_config()
 
 def _build_dynamic_response_model(sections_config: list):
     """Build a Pydantic model dynamically from section config sorted by order. Each field is Optional[str]."""
@@ -2733,17 +2733,23 @@ def format_multi_audience_responses(
             # Add JSON parsing error to the error message
             llm_error_message = f"Log parsing error: {llm_logs.get('error', 'Unknown parsing issue')}"
         
-        formatted_responses.append({
+        response_entry = {
             "audience_row_key": result_data.get("audience_row_key", ""),
             "audience_id": result_data.get("audience_id", ""),
             "audience_selected": result_data.get("audience_selected", ""),
             "reply": formatted,
             "reply_unformatted": unformatted,
-            "structured_sections": result.get("structured_sections"),
             "llm_url": result.get("aoai_endpoint", ""),
             "llm_error_message": llm_error_message,
             "status": status
-        })
+        }
+        # Only include structured_sections when it has a value (MPF tasks)
+        if result.get("structured_sections") is not None:
+            response_entry["structured_sections"] = result["structured_sections"]
+            logging.info(f"[SECTIONS] structured_sections present for {result_data.get('audience_selected', 'unknown')} ({len(result['structured_sections'])} sections)")
+        else:
+            logging.info(f"[SECTIONS] ⚠ structured_sections is None for {result_data.get('audience_selected', 'unknown')} — brand guidelines may have failed")
+        formatted_responses.append(response_entry)
     
 
     return formatted_responses

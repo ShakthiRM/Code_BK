@@ -656,7 +656,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title1 = ?, Followup_Question1 = ?,
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
-            response_comparison = ?
+            response_comparison = ?,
+            structured_sections = ?
         WHERE RowKey = ?
     """
 
@@ -664,6 +665,9 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
 
     rag_type_to_save = results.get('rag_type',"")
     logging.info(f"Database Update: Saving rag_type='{rag_type_to_save}' for RowKey={row_key}")
+
+    structured_sections_to_save = results.get('structured_sections')
+    logging.info(f"[SECTIONS] DB UPDATE for RowKey={row_key}: structured_sections={'present (' + str(len(structured_sections_to_save)) + ' chars)' if structured_sections_to_save else 'NULL'}")
 
     cursor.execute(update_query, (
         results.get('reply_unformatted',""),
@@ -684,6 +688,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
+        results.get('structured_sections'),
         row_key
     ))
     conn.commit()
@@ -1177,7 +1182,8 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
-            "Feedback"
+            "Feedback",
+            "structured_sections"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1240,6 +1246,8 @@ def get_prompt_history(user_email, chat_session_id):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
+            structured_sections_raw = row_dict.get("structured_sections")
+            logging.info(f"[SECTIONS] Prompt history RowKey={row_dict['RowKey']}: structured_sections={'present (' + str(len(structured_sections_raw)) + ' chars)' if structured_sections_raw else 'NULL'}")
 
             responses = []
             is_multi_audience = False
@@ -1250,6 +1258,7 @@ def get_prompt_history(user_email, chat_session_id):
                     reply_dict = json.loads(reply_formatted)
                     reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                     feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
+                    sections_dict = json.loads(structured_sections_raw) if structured_sections_raw else {}
                     is_multi_audience = True
 
                     # Create one response per audience
@@ -1260,7 +1269,8 @@ def get_prompt_history(user_email, chat_session_id):
                             "audience_row_key": aud_row_key,
                             "reply": reply_dict.get(aud_row_key, ""),
                             "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
-                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
+                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else "",
+                            "structured_sections": sections_dict.get(aud_row_key) if sections_dict else None
                         })
 
                 # CASE 1 & 2: Non-JSON replies
@@ -1271,19 +1281,23 @@ def get_prompt_history(user_email, chat_session_id):
 
                     # CASE 1: Multi-audience but single reply 
                     if len(aud_keys) > 1:
+                        sections_parsed = json.loads(structured_sections_raw) if structured_sections_raw else None
                         responses.append({
                             "audience_row_key": ";".join(aud_keys),
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
-                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                            "feedback": feedback_value if isinstance(feedback_value, str) else "",
+                            "structured_sections": sections_parsed
                         })
                     # CASE 2: Single audience reply → normal
                     else:
+                        sections_parsed = json.loads(structured_sections_raw) if structured_sections_raw else None
                         responses.append({
                             "audience_row_key": aud_keys[0] if aud_keys else "",
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
-                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                            "feedback": feedback_value if isinstance(feedback_value, str) else "",
+                            "structured_sections": sections_parsed
                         })
 
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
@@ -1293,7 +1307,8 @@ def get_prompt_history(user_email, chat_session_id):
                     "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
                     "reply": reply_formatted or "",
                     "reply_unformatted": reply_unformatted or "",
-                    "feedback": feedback_val
+                    "feedback": feedback_val,
+                    "structured_sections": None
                 })
 
             # Add disclaimer to responses for frontend display only
@@ -1861,3 +1876,24 @@ def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
             cursor.close()
         if conn:
             conn.close()
+
+def get_mpf_sections_config() -> dict:
+    """
+    Reads the input_schema column and parses it into a dict.
+    """
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT input_schema FROM [staging].[PromptOutputFormat] WHERE ID = ?",
+            ("OP002",)
+        )
+        row = cursor.fetchone()
+        if not row or not row[0]:
+            raise ValueError("MPF sections config not found in PromptOutputFormat (ID='OP002')")
+        config = json.loads(row[0])
+        logging.info(f"MPF sections config loaded from DB: {list(config.keys())}")
+        return config
+    finally:
+        cursor.close()
+        conn.close()
