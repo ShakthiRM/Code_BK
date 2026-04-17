@@ -1,4 +1,4 @@
-You are extracting customer insights from retrieved feedback chunks. Output ONLY the structured data below - no introductions, explanations, or conversational text.
+You are extracting audience insights from retrieved feedback chunks. Output ONLY the structured data below - no introductions, explanations, or conversational text.
 
 USER'S TASK (for context only - do NOT include this in your output):
 {{ query_str[:200] }}{% if query_str|length > 200 %}...{% endif %}
@@ -51,11 +51,11 @@ List 5-10 of the most impactful verbatim quotes that mention the TARGET PRODUCT(
 If no quotes pass ALL quality gates, leave this section empty.
 Do NOT fill this section with quotes about OTHER products as substitutes.
 
-## CUSTOMER LANGUAGE
-**Power words**: [comma-separated individual words customers frequently use - e.g., admin, overwhelmed, ROI, focus, impact]
+## AUDIENCE LANGUAGE
+**Power words**: [comma-separated individual words the audience frequently uses - e.g., admin, overwhelmed, ROI, focus, impact]
 **Pain themes**: [generalized pain point themes, not verbatim phrases - e.g., time wasted on repetitive tasks, too many disconnected tools]
 **Outcome themes**: [generalized desired outcomes - e.g., more time for strategic work, faster decisions]
-**Words to avoid**: [jargon/buzzwords NOT found in customer language]
+**Words to avoid**: [jargon/buzzwords NOT found in audience language]
 
 ---
 RULES:
