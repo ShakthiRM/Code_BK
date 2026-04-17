@@ -726,6 +726,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
+        results.get('jtbd_summary',""),
+        results.get('structured_sections'),
         row_key
     ))
     conn.commit()
