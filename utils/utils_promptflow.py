@@ -779,6 +779,7 @@ def promptflow_local(test_num:int, req):
         results['aoai_endpoint'] = combined_llm_url
         results['rag_type'] = execution_rag_type
 
+
         # Store structured_sections for MPF tasks (JSON serialized, keyed by audience_row_key)
         db_structured_sections = None
         if any(r.get('structured_sections') for r in formatted_responses):
@@ -793,6 +794,12 @@ def promptflow_local(test_num:int, req):
             logging.info(f"[SECTIONS] structured_sections will be saved to DB ({len(db_structured_sections)} chars)")
         else:
             logging.info("[SECTIONS] structured_sections is None — nothing will be saved to DB (column will be NULL)")
+        # Extract JTBD summary from first successful audience result
+        for response_data in processed_results:
+            jtbd = response_data.get("result", {}).get("jtbd_summary", "")
+            if jtbd:
+                results['jtbd_summary'] = jtbd
+                break
 
         endtime = datetime.now(timezone.utc)
 
