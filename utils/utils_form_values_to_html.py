@@ -330,6 +330,47 @@ def resolve_option_label(field: Dict[str, Any], raw_value: Any) -> Any:
     return raw_value
 
 
+def extract_output_format_id(schema: Dict[str, Any], form_data: Dict[str, Any]) -> Any:
+    for section in schema.get("sections", []):
+        if not is_output_format_section(section):
+            continue
+
+        for field in section.get("fields", []):
+            field_id = field.get("id")
+            if not field_id:
+                continue
+
+            value = form_data.get(field_id)
+            if value not in (None, "", [], {}):
+                logging.info(
+                    "Extracted output_format_id=%s from Output Format section using field_id=%s",
+                    value,
+                    field_id,
+                )
+                return value
+
+    for section in schema.get("sections", []):
+        for field in section.get("fields", []):
+            if normalize_key(field.get("field")) != "output format":
+                continue
+
+            field_id = field.get("id")
+            if not field_id:
+                continue
+
+            value = form_data.get(field_id)
+            if value not in (None, "", [], {}):
+                logging.info(
+                    "Extracted output_format_id=%s using field label fallback for field_id=%s",
+                    value,
+                    field_id,
+                )
+                return value
+
+    logging.info("No output_format_id found in form data for the provided schema")
+    return None
+
+
 def get_selected_kpi_items(field: Dict[str, Any], selected_values: Optional[list[dict]]) -> list[dict]:
     selected_values = selected_values or []
     schema_kpis = field.get("kpis", []) or []
@@ -676,9 +717,12 @@ def generate_html_prompt(
     form_data: Any,
     lookup_config: Optional[Dict[str, Any]] = None,
     connection_factory: Callable[[], Any] = get_sql_connection,
-) -> str:
+    return_output_format_id: bool = False,
+):
     schema = _coerce_schema(schema_json)
     parsed_form_data = _coerce_form_values(form_data)
+    output_format_id = extract_output_format_id(schema, parsed_form_data)
+    logging.info("generate_html_prompt resolved output_format_id=%s", output_format_id)
 
     html: list[str] = []
     lookup_cache: dict = {}
@@ -716,7 +760,10 @@ def generate_html_prompt(
             html.append("</section>")
             html.append("<hr/>")
 
-        return "\n".join(html)
+        rendered_html = "\n".join(html)
+        if return_output_format_id:
+            return rendered_html, output_format_id
+        return rendered_html
 
     finally:
         if lookup_connection is not None:
@@ -729,13 +776,15 @@ def form_values_to_html(
     task_name: Optional[str] = None,
     lookup_config: Optional[Dict[str, Any]] = None,
     connection_factory: Callable[[], Any] = get_sql_connection,
-) -> str:
+    return_output_format_id: bool = False,
+):
     schema_json = get_prompt_schema(prompt_id=prompt_id, task_name=task_name, connection_factory=connection_factory)
     return generate_html_prompt(
         schema_json=schema_json,
         form_data=form_values,
         lookup_config=lookup_config,
         connection_factory=connection_factory,
+        return_output_format_id=return_output_format_id,
     )
 
 
@@ -749,15 +798,34 @@ def ensure_query_from_form_values(
     if params.get("form_values") and params.get("prompt_id") and params.get("tasks"):
         task_name = params["tasks"]
         try:
-            params["query"] = html_builder(
+            html_result = html_builder(
                 prompt_id=params["prompt_id"],
                 form_values=params["form_values"],
                 task_name=task_name,
+                return_output_format_id=True,
             )
         except TypeError:
-            params["query"] = html_builder(params["prompt_id"], params["form_values"], task_name=task_name)
+            try:
+                html_result = html_builder(
+                    prompt_id=params["prompt_id"],
+                    form_values=params["form_values"],
+                    task_name=task_name,
+                )
+            except TypeError:
+                html_result = html_builder(params["prompt_id"], params["form_values"], task_name=task_name)
 
-        logging.info("Generated promptflow query from form_values for prompt_id=%s", params.get("prompt_id"))
+        if isinstance(html_result, tuple):
+            params["query"] = html_result[0]
+            if len(html_result) > 1 and html_result[1] not in (None, ""):
+                params["output_format_id"] = html_result[1]
+        else:
+            params["query"] = html_result
+
+        logging.info(
+            "Generated promptflow query from form_values for prompt_id=%s with output_format_id=%s",
+            params.get("prompt_id"),
+            params.get("output_format_id"),
+        )
     elif not params.get("query"):
         raise ValueError("Either 'query' or both 'form_values' and 'prompt_id' are required")
 
