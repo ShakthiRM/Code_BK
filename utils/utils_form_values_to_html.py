@@ -603,13 +603,21 @@ def render_repeatable_group(html_parts: list[str], repeat: Dict[str, Any], form_
             if not nested_value:
                 continue
 
-            rendered_value = format_value_for_html(nested_value)
-            if nested_name:
-                item_parts.append(
-                    f"<li><strong>{escape(nested_name)}:</strong> {rendered_value}</li>"
+            if isinstance(nested_value, list):
+                label_html = f"<strong>{escape(nested_name)}:</strong>" if nested_name else ""
+                sub_items = "".join(
+                    f"<li>{escape(str(item).strip())}</li>"
+                    for item in nested_value if str(item).strip()
                 )
+                item_parts.append(f"<li>{label_html}<ul>{sub_items}</ul></li>")
             else:
-                item_parts.append(f"<li>{rendered_value}</li>")
+                rendered_value = format_value_for_html(nested_value)
+                if nested_name:
+                    item_parts.append(
+                        f"<li><strong>{escape(nested_name)}:</strong> {rendered_value}</li>"
+                    )
+                else:
+                    item_parts.append(f"<li>{rendered_value}</li>")
             has_nested_content = True
 
         item_parts.append("</ul>")
