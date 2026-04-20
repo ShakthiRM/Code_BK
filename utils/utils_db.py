@@ -1610,7 +1610,7 @@ def get_task_critical_instructions(task_type):
 # Sharepoint UPLOAD MANAGEMENT FUNCTIONS
 # ============================================================================
 
-DOC_UPLOAD_SCHEMA = os.getenv("ama_db_schema")
+SCHEMA = os.getenv("ama_db_schema")
 DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
 DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
 
@@ -1641,7 +1641,7 @@ def insert_upload_record(
         
         if status_code:
             query = f"""
-            INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} (
+            INSERT INTO {SCHEMA}.{DOC_UPLOAD_TABLE} (
                 DocId, FileName, FileType, UserEmail, Status, StatusCode,
                 ExtractionStatus, UploadStatus, CreatedTime
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1653,7 +1653,7 @@ def insert_upload_record(
             ))
         else:
             query = f"""
-            INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} (
+            INSERT INTO {SCHEMA}.{DOC_UPLOAD_TABLE} (
                 DocId, FileName, FileType, UserEmail, Status,
                 ExtractionStatus, UploadStatus, CreatedTime
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1765,7 +1765,7 @@ def update_upload_status(
         params.append(user_email)
         
         update_clause = ", ".join(updates)
-        query = f"UPDATE {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
+        query = f"UPDATE {SCHEMA}.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
         rows_affected = cursor.rowcount
@@ -1812,7 +1812,7 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
                 DocId, FileName, FileType, UserEmail,
                 SharepointFolderPath, SharepointItemId, SharepointDriveId,
                 SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
-            FROM {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
+            FROM {SCHEMA}.{DOC_UPLOAD_TABLE}
             WHERE DocId = ? AND UserEmail = ?
             """
             cursor.execute(query, (doc_id, user_email))
@@ -1823,7 +1823,7 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
                 DocId, FileName, FileType, UserEmail,
                 SharepointFolderPath, SharepointItemId, SharepointDriveId,
                 SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
-            FROM {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
+            FROM {SCHEMA}.{DOC_UPLOAD_TABLE}
             WHERE FileName = ? AND UserEmail = ?
             """
             cursor.execute(query, (file_name, user_email))
@@ -1879,7 +1879,7 @@ def mark_upload_deleted(
         
         # Insert into DocumentDelete (audit table)
         delete_query = f"""
-        INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_DELETE_TABLE} (
+        INSERT INTO {SCHEMA}.{DOC_DELETE_TABLE} (
             File_Name, UserEmail, SharepointItemId,
             OriginalCreatedTime, DeletedTime, Status
         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -1896,7 +1896,7 @@ def mark_upload_deleted(
         
         # Mark upload as deleted in DocumentUpload table using DocId
         update_query = f"""
-        UPDATE {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
+        UPDATE {SCHEMA}.{DOC_UPLOAD_TABLE}
         SET Status = ?, UpdatedTime = ?
         WHERE DocId = ? AND UserEmail = ?
         """
@@ -1950,7 +1950,7 @@ def get_mpf_sections_config(output_format_id: str) -> dict:
     cursor = conn.cursor()
     try:
         cursor.execute(
-            "SELECT input_schema FROM [staging].[PromptOutputFormat] WHERE ID = ?",
+            f"SELECT input_schema FROM {SCHEMA}.[PromptOutputFormat] WHERE ID = ?",
             (output_format_id,)
         )
         row = cursor.fetchone()
