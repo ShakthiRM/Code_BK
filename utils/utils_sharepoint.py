@@ -641,11 +641,14 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
                         base_field_map[field_id] = (str, Field(default=""))
 
         # Create Dynamic Pillar Model
-        MessagingPillar = create_model(
-            "MessagingPillar",
-            **{k: (str, Field(default="", description=v.get("placeholder", ""))) 
-               for k, v in pillar_field_map.items()}
-        )
+        # bullet_list fields must be List[str] so the LLM returns an array, not a flat string
+        pillar_fields_spec = {}
+        for k, v in pillar_field_map.items():
+            if v.get("type") == "bullet_list":
+                pillar_fields_spec[k] = (List[str], Field(default_factory=list, description=v.get("placeholder", "")))
+            else:
+                pillar_fields_spec[k] = (str, Field(default="", description=v.get("placeholder", "")))
+        MessagingPillar = create_model("MessagingPillar", **pillar_fields_spec)
 
         # Create Dynamic Main Schema Class
         class MPFExtractionSchema(create_model("BaseMPF", **base_field_map)): # type: ignore
@@ -663,7 +666,11 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
                 for i, pillar in enumerate(self.messaging_pillars):
                     p_dict = pillar.model_dump()
                     for key, val in p_dict.items():
-                        ordered_result[f"pillar_{i}_{key}"] = val or ""
+                        # Preserve list values (e.g. bullet_list fields) as-is
+                        if isinstance(val, list):
+                            ordered_result[f"pillar_{i}_{key}"] = val
+                        else:
+                            ordered_result[f"pillar_{i}_{key}"] = val or ""
 
                 # 3. Add Competitors (MPF005)
                 competitors = data.get("MPF005", [])
