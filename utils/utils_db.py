@@ -694,7 +694,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
             response_comparison = ?,
-            JTBD_Summary = ?
+            JTBD_Summary = ?,
+            structured_sections = ?
         WHERE RowKey = ?
     """
 
@@ -702,6 +703,9 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
 
     rag_type_to_save = results.get('rag_type',"")
     logging.info(f"Database Update: Saving rag_type='{rag_type_to_save}' for RowKey={row_key}")
+
+    structured_sections_to_save = results.get('structured_sections')
+    logging.info(f"[SECTIONS] DB UPDATE for RowKey={row_key}: structured_sections={'present (' + str(len(structured_sections_to_save)) + ' chars)' if structured_sections_to_save else 'NULL'}")
 
     cursor.execute(update_query, (
         results.get('reply_unformatted',""),
@@ -723,6 +727,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
         results.get('jtbd_summary',""),
+        results.get('structured_sections'),
         row_key
     ))
     conn.commit()
@@ -1216,7 +1221,8 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
-            "Feedback"
+            "Feedback",
+            "structured_sections"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1279,6 +1285,8 @@ def get_prompt_history(user_email, chat_session_id):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
+            structured_sections_raw = row_dict.get("structured_sections")
+            logging.info(f"[SECTIONS] Prompt history RowKey={row_dict['RowKey']}: structured_sections={'present (' + str(len(structured_sections_raw)) + ' chars)' if structured_sections_raw else 'NULL'}")
 
             responses = []
             is_multi_audience = False
@@ -1289,6 +1297,7 @@ def get_prompt_history(user_email, chat_session_id):
                     reply_dict = json.loads(reply_formatted)
                     reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                     feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
+                    sections_dict = json.loads(structured_sections_raw) if structured_sections_raw else {}
                     is_multi_audience = True
 
                     # Create one response per audience
@@ -1299,7 +1308,8 @@ def get_prompt_history(user_email, chat_session_id):
                             "audience_row_key": aud_row_key,
                             "reply": reply_dict.get(aud_row_key, ""),
                             "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
-                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
+                            "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else "",
+                            "structured_sections": sections_dict.get(aud_row_key) if sections_dict else None
                         })
 
                 # CASE 1 & 2: Non-JSON replies
@@ -1310,19 +1320,23 @@ def get_prompt_history(user_email, chat_session_id):
 
                     # CASE 1: Multi-audience but single reply 
                     if len(aud_keys) > 1:
+                        sections_parsed = json.loads(structured_sections_raw) if structured_sections_raw else None
                         responses.append({
                             "audience_row_key": ";".join(aud_keys),
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
-                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                            "feedback": feedback_value if isinstance(feedback_value, str) else "",
+                            "structured_sections": sections_parsed
                         })
                     # CASE 2: Single audience reply → normal
                     else:
+                        sections_parsed = json.loads(structured_sections_raw) if structured_sections_raw else None
                         responses.append({
                             "audience_row_key": aud_keys[0] if aud_keys else "",
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
-                            "feedback": feedback_value if isinstance(feedback_value, str) else ""
+                            "feedback": feedback_value if isinstance(feedback_value, str) else "",
+                            "structured_sections": sections_parsed
                         })
 
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
@@ -1332,7 +1346,8 @@ def get_prompt_history(user_email, chat_session_id):
                     "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
                     "reply": reply_formatted or "",
                     "reply_unformatted": reply_unformatted or "",
-                    "feedback": feedback_val
+                    "feedback": feedback_val,
+                    "structured_sections": None
                 })
 
             # Add disclaimer to responses for frontend display only
@@ -1595,7 +1610,7 @@ def get_task_critical_instructions(task_type):
 # Sharepoint UPLOAD MANAGEMENT FUNCTIONS
 # ============================================================================
 
-DOC_UPLOAD_SCHEMA = os.getenv("ama_db_schema")
+SCHEMA = os.getenv("ama_db_schema")
 DOC_UPLOAD_TABLE = os.getenv("DOC_UPLOAD_TABLE", "DocUpload")
 DOC_DELETE_TABLE = os.getenv("DOC_DELETE_TABLE", "DocDelete")
 
@@ -1626,7 +1641,7 @@ def insert_upload_record(
         
         if status_code:
             query = f"""
-            INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} (
+            INSERT INTO {SCHEMA}.{DOC_UPLOAD_TABLE} (
                 DocId, FileName, FileType, UserEmail, Status, StatusCode,
                 ExtractionStatus, UploadStatus, CreatedTime
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1638,7 +1653,7 @@ def insert_upload_record(
             ))
         else:
             query = f"""
-            INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} (
+            INSERT INTO {SCHEMA}.{DOC_UPLOAD_TABLE} (
                 DocId, FileName, FileType, UserEmail, Status,
                 ExtractionStatus, UploadStatus, CreatedTime
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1750,7 +1765,7 @@ def update_upload_status(
         params.append(user_email)
         
         update_clause = ", ".join(updates)
-        query = f"UPDATE {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
+        query = f"UPDATE {SCHEMA}.{DOC_UPLOAD_TABLE} SET {update_clause} WHERE DocId = ? AND UserEmail = ?"
         
         cursor.execute(query, params)
         rows_affected = cursor.rowcount
@@ -1797,7 +1812,7 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
                 DocId, FileName, FileType, UserEmail,
                 SharepointFolderPath, SharepointItemId, SharepointDriveId,
                 SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
-            FROM {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
+            FROM {SCHEMA}.{DOC_UPLOAD_TABLE}
             WHERE DocId = ? AND UserEmail = ?
             """
             cursor.execute(query, (doc_id, user_email))
@@ -1808,7 +1823,7 @@ def get_upload_record(doc_id: str = None, file_name: str = None, user_email: str
                 DocId, FileName, FileType, UserEmail,
                 SharepointFolderPath, SharepointItemId, SharepointDriveId,
                 SharepointWebUrl, FileSizeBytes, Status, ErrorMessage, CreatedTime
-            FROM {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
+            FROM {SCHEMA}.{DOC_UPLOAD_TABLE}
             WHERE FileName = ? AND UserEmail = ?
             """
             cursor.execute(query, (file_name, user_email))
@@ -1864,7 +1879,7 @@ def mark_upload_deleted(
         
         # Insert into DocumentDelete (audit table)
         delete_query = f"""
-        INSERT INTO {DOC_UPLOAD_SCHEMA}.{DOC_DELETE_TABLE} (
+        INSERT INTO {SCHEMA}.{DOC_DELETE_TABLE} (
             File_Name, UserEmail, SharepointItemId,
             OriginalCreatedTime, DeletedTime, Status
         ) VALUES (?, ?, ?, ?, ?, ?)
@@ -1881,7 +1896,7 @@ def mark_upload_deleted(
         
         # Mark upload as deleted in DocumentUpload table using DocId
         update_query = f"""
-        UPDATE {DOC_UPLOAD_SCHEMA}.{DOC_UPLOAD_TABLE}
+        UPDATE {SCHEMA}.{DOC_UPLOAD_TABLE}
         SET Status = ?, UpdatedTime = ?
         WHERE DocId = ? AND UserEmail = ?
         """
@@ -1925,3 +1940,27 @@ def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
             cursor.close()
         if conn:
             conn.close()
+
+def get_mpf_sections_config(output_format_id: str) -> dict:
+    """
+    Reads the input_schema column and parses it into a dict for the given output_format_id.
+    """
+    logging.info(f"[DEBUG-SECTIONS] get_mpf_sections_config called with output_format_id='{output_format_id}'")
+    conn = get_sql_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            f"SELECT input_schema FROM {SCHEMA}.[PromptOutputFormat] WHERE ID = ?",
+            (output_format_id,)
+        )
+        row = cursor.fetchone()
+        if not row or not row[0]:
+            logging.error(f"[DEBUG-SECTIONS] No input_schema found in PromptOutputFormat for ID='{output_format_id}'")
+            raise ValueError(f"MPF sections config not found in PromptOutputFormat (ID='{output_format_id}')")
+        logging.info(f"[DEBUG-SECTIONS] Raw input_schema length={len(row[0])} chars for ID='{output_format_id}'")
+        config = json.loads(row[0])
+        logging.info(f"[DEBUG-SECTIONS] Parsed config keys={list(config.keys())} for ID='{output_format_id}'")
+        return config
+    finally:
+        cursor.close()
+        conn.close()

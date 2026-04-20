@@ -545,7 +545,9 @@ def promptflow_local(test_num:int, req):
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
-                retriever_type=DEFAULT_RETRIEVER
+                retriever_type=DEFAULT_RETRIEVER,
+                task_type=params.get('task_type', ''),
+                output_format_id=params.get('output_format_id')
             )
         )
         # Extract rag_type from successful metrics - this ensures we get the type that ACTUALLY succeeded,
@@ -778,6 +780,21 @@ def promptflow_local(test_num:int, req):
         results['aoai_endpoint'] = combined_llm_url
         results['rag_type'] = execution_rag_type
 
+
+        # Store structured_sections for MPF tasks (JSON serialized, keyed by audience_row_key)
+        db_structured_sections = None
+        if any(r.get('structured_sections') for r in formatted_responses):
+            if len(formatted_responses) == 1:
+                db_structured_sections = json.dumps(formatted_responses[0].get('structured_sections'))
+            else:
+                db_structured_sections = json.dumps({
+                    r['audience_row_key']: r.get('structured_sections') for r in formatted_responses
+                })
+        if db_structured_sections is not None:
+            results['structured_sections'] = db_structured_sections
+            logging.info(f"[SECTIONS] structured_sections will be saved to DB ({len(db_structured_sections)} chars)")
+        else:
+            logging.info("[SECTIONS] structured_sections is None — nothing will be saved to DB (column will be NULL)")
         # Extract JTBD summary from first successful audience result
         for response_data in processed_results:
             jtbd = response_data.get("result", {}).get("jtbd_summary", "")

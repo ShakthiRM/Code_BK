@@ -185,7 +185,77 @@ Review the response above and apply Microsoft brand guidelines.
 
 ---
 
+{% if sections_config %}
+**Structured Output Requirements:**
+
+Apply all the Microsoft brand voice refinements above, AND structure your response into the following sections. For each section, output the content as **well-formed HTML only** (never markdown).
+
+**Required HTML tags:**
+- Tables: `<table class="bot-response-table">`, `<thead>`, `<tbody>`, `<tr>`, `<th class="bot-response-header">`, `<td class="bot-response-cell">`
+- Text: `<p class="bot-response-paragraph">`, `<strong>`, `<br />`
+- Headings inside sections: `<h3 class="bot-response-heading">`
+
+{% for section in sections_config %}
+---
+
+### Section {{ loop.index }}: {{ section.id }}
+
+{% if section.id == 'summary' %}
+**What this section must contain:**
+- A **performance comparison table** with the following columns: **Section Name**, **Original Score**, **Refined Score**, **Improvement Indicator** (Improved / Neutral / Declined).
+- One row for every evaluated section (for example, Hero Statement, Positioning Statement, Pillar 1, Pillar 2, Pillar 3). Do NOT skip any section row.
+- Scores are on a 1–10 scale across four criteria: **Clarity**, **Relevance**, **Differentiation**, and **Strategic Fit**.
+- After the table, include **all** detailed commentary and rationale paragraphs that explain why scores changed between the original and refined versions.
+- Output the table as a full `<table class="bot-response-table">` with `<thead>` and `<tbody>`. Output commentary as `<p class="bot-response-paragraph">` elements.
+- Do NOT summarize or shorten the commentary. Preserve every paragraph.
+
+{% elif section.id == 'evaluation' %}
+**What this section must contain:**
+- A **complete evaluation table** that scores the **original** MPF content.
+- Columns: **Section Name**, **Clarity (1–10)**, **Relevance (1–10)**, **Differentiation (1–10)**, **Strategic Fit (1–10)**, **Brief Reasoning**.
+- One row for every MPF section evaluated (for example, Hero Statement, Positioning Statement, each Pillar). Do NOT omit any row.
+- **Scoring guidance per criterion:**
+  - **Clarity:** How quickly and clearly understandable is the message?
+  - **Relevance:** How well does it address the audience's needs or goals?
+  - **Differentiation:** How clearly does it stand apart from competitors? Deduct points for generic messaging.
+  - **Strategic Fit:** Alignment with brand tone and positioning.
+- Each cell must include a numeric score AND a brief reasoning phrase.
+- Output as a full `<table class="bot-response-table">` with every column header in `<th class="bot-response-header">` and every cell in `<td class="bot-response-cell">`.
+- Do NOT drop, merge, or reorder any columns or rows.
+
+{% elif section.id == 'refinement' %}
+**What this section must contain:**
+- A **complete refinement comparison table** with the following columns: **Section**, **Original Content**, **Refined Content**, **Why Refined Version is Better**.
+- One row for every MPF section (for example, Hero Statement, Positioning Statement, each Pillar with taglines, medium copy, long copy, and RTBs). Do NOT omit any row.
+- **Refinement requirements applied to the "Refined Content" column:**
+  - Simplify language for clarity and strengthen differentiation.
+  - Keep a confident, human tone aligned with trust and empowerment.
+  - Maintain RTBs (reasons to believe) in bullet format, ranked by impact within each pillar.
+  - Apply all Microsoft brand voice rules (sentence-style capitalization, no em dashes, Oxford comma, active voice, contractions).
+- The "Why Refined Version is Better" column must give a concrete rationale for each row, not generic statements.
+- Output as a full `<table class="bot-response-table">` with all four column headers and every row preserved.
+- Do NOT drop the rationale column. Do NOT merge cells across rows.
+
+{% else %}
+{{ section.description }}
+{% endif %}
+
+{% endfor %}
+
+**CRITICAL RULES:**
+1. Extract and refine ALL content for each section. Every row, column, paragraph, and detail must be present. Do NOT summarize, paraphrase, shorten, or omit any content.
+2. Output well-formed HTML only. Do NOT return markdown syntax.
+3. Preserve every table column and every table row exactly. Do NOT drop columns, merge cells, or reorder rows.
+4. Apply Microsoft brand voice refinements (sentence-style capitalization, punctuation, word choice, active voice, contractions) to ALL content including every table cell.
+5. If a section contains both a table AND surrounding text or commentary, include ALL of it in that section.
+6. Do NOT fabricate content that does not exist in the original response.
+7. Scores must remain as numbers (1–10). Do not convert scores to text descriptions.
+8. All proper nouns (product names, brand names) must retain their original capitalization.
+
+Output the revised response with brand guideline refinements applied and structured into the sections above. DO NOT MENTION TASK DETAILS.
+{% else %}
 **Output ONLY the revised response with only these targeted refinements applied. DO NOT MENTION TASK DETAILS.**
+{% endif %}
 
 ---
 
