@@ -1531,8 +1531,6 @@ async def _run_parallel_queries(
 
     return responses, all_metrics, error_message, execution_rag_type
 
-# --- Structured sections config (loaded once at module level from DB) ---
-MPF_SECTIONS_CONFIG: dict = get_mpf_sections_config()
 
 def _build_dynamic_response_model(sections_config: list):
     """Build a Pydantic model dynamically from section config sorted by order. Each field is Optional[str]."""
@@ -1546,14 +1544,24 @@ def _build_dynamic_response_model(sections_config: list):
         )
     return create_model("MPFResponse", **field_definitions)
 
-def apply_brand_guidelines(response_text: str, audience_index: int = None, task_type: str = "") -> Tuple[str, Dict[str, Any], Optional[dict]]:
+def apply_brand_guidelines(response_text: str, audience_index: int = None, task_type: str = "", output_format_id: str = None) -> Tuple[str, Dict[str, Any], Optional[dict]]:
     start_time = time.time()
     structured_sections = None
 
+    logging.info(f"[DEBUG-SECTIONS] apply_brand_guidelines called: output_format_id='{output_format_id}', task_type='{task_type}'")
+
     try:
+        # Load sections config dynamically from DB when output_format_id is provided
+        if output_format_id and task_type == "Messaging & Positioning Framework (MPF) Refinement":
+            mpf_config = get_mpf_sections_config(output_format_id)
+            sections_config = mpf_config.get(task_type)
+            logging.info(f"[DEBUG-SECTIONS] mpf_config keys={list(mpf_config.keys())}, sections_config={'present with ' + str(len(sections_config)) + ' sections' if sections_config else 'None (key not found)'}")
+        else:
+            sections_config = None
+            logging.info(f"[DEBUG-SECTIONS] Skipped sections config load: output_format_id={'present' if output_format_id else 'None'}, task_type_match={task_type == 'Messaging & Positioning Framework (MPF) Refinement'}")
+
         # Load the brand guidelines template
         template = jinja_env.get_template('response_refinement.jinja')
-        sections_config = MPF_SECTIONS_CONFIG.get(task_type) if task_type == "Messaging & Positioning Framework (MPF) Refinement" else None
         refinement_prompt = template.render(original_response=response_text, sections_config=sections_config)
 
         if sections_config:
@@ -1567,7 +1575,8 @@ def apply_brand_guidelines(response_text: str, audience_index: int = None, task_
             system_message="You are a Microsoft brand voice editor. Follow the instructions in the user message exactly.",
             temperature=0.0,
             max_tokens=16000,
-            task="structured_llm")
+            task="structured_llm",
+            selected_instance=audience_index)
 
             # Build structured sections list
             parsed_dict = parsed.model_dump()
@@ -1676,7 +1685,7 @@ def replace_em_dashes(text, replacement=', '):
     """
     return text.replace("—", replacement)
 
-def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None, audience_index: int = None, task_type: str = "") -> dict:
+def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversation: str, no_of_iterations: int, prompt_version=0, task="response", retriever_type: str = DEFAULT_RETRIEVER,rag_type: str = None, audience_index: int = None, task_type: str = "", output_format_id: str = None) -> dict:
 
     """
     Execute RAG-based marketing message generation with parallel iterations.
@@ -1771,7 +1780,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     if need_brand_guidelines==1 and task!="follow_up":
         logging.info("Applying brand guidelines to response...")
-        reply_with_citations, brand_guidelines_metrics, structured_sections = apply_brand_guidelines(reply_with_citations, audience_index=audience_index, task_type=task_type)
+        reply_with_citations, brand_guidelines_metrics, structured_sections = apply_brand_guidelines(reply_with_citations, audience_index=audience_index, task_type=task_type, output_format_id=output_format_id)
         reply_with_citations = replace_em_dashes(reply_with_citations)
 
     else:
@@ -1921,7 +1930,10 @@ def extract_and_validate_parameters(req):
         activity_req = req.get_json()
         activity = activity_req.get("parameters", {})
     except:
-        activity = req.get("parameters", {})
+        if isinstance(req, dict):
+            activity = req.get("parameters", {})
+        else:
+            raise ValueError("HTTP request does not contain valid JSON data")
 
     required_fields = [
         "row_key", "audiences_list", "chat_session_id",
@@ -1977,8 +1989,14 @@ def extract_and_validate_parameters(req):
         'is_unified_message': activity.get("is_unified_message", 0),
         'retriever_type': DEFAULT_RETRIEVER, # NEW PARAMETER
         '_instance_id': activity.get("_instance_id"),  # Durable Functions instance ID for DB tracking
+        'output_format_id': activity.get("output_format_id"),
     }
 
+    # Sync path: extract output_format_id from form_values if not already set
+    if not params.get('output_format_id') and params.get('form_values') and params.get('prompt_id'):
+        params = ensure_query_from_form_values(params=dict(params))
+
+    logging.info(f"[DEBUG-SECTIONS] extract_and_validate_parameters: output_format_id='{params.get('output_format_id')}', task_type='{params.get('task_type')}'")
     return params
 
 
@@ -2356,7 +2374,8 @@ async def run_multi_audience_queries(
     prompt_version: int,
     retriever_type: str = None,
     rag_type: str = None,
-    task_type: str = ""
+    task_type: str = "",
+    output_format_id: str = None
 ) -> Tuple[List[dict], str]:
     """
     Run parallel queries for multiple audiences (1 or 2).
@@ -2403,7 +2422,8 @@ async def run_multi_audience_queries(
                     retriever_type=retriever_type,
                     rag_type=rag_type,
                     audience_index=audience_index,
-                    task_type=task_type
+                    task_type=task_type,
+                    output_format_id=output_format_id
                 )
             )
             

@@ -1941,22 +1941,25 @@ def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
         if conn:
             conn.close()
 
-def get_mpf_sections_config() -> dict:
+def get_mpf_sections_config(output_format_id: str) -> dict:
     """
-    Reads the input_schema column and parses it into a dict.
+    Reads the input_schema column and parses it into a dict for the given output_format_id.
     """
+    logging.info(f"[DEBUG-SECTIONS] get_mpf_sections_config called with output_format_id='{output_format_id}'")
     conn = get_sql_connection()
     cursor = conn.cursor()
     try:
         cursor.execute(
             "SELECT input_schema FROM [staging].[PromptOutputFormat] WHERE ID = ?",
-            ("OP002",)
+            (output_format_id,)
         )
         row = cursor.fetchone()
         if not row or not row[0]:
-            raise ValueError("MPF sections config not found in PromptOutputFormat (ID='OP002')")
+            logging.error(f"[DEBUG-SECTIONS] No input_schema found in PromptOutputFormat for ID='{output_format_id}'")
+            raise ValueError(f"MPF sections config not found in PromptOutputFormat (ID='{output_format_id}')")
+        logging.info(f"[DEBUG-SECTIONS] Raw input_schema length={len(row[0])} chars for ID='{output_format_id}'")
         config = json.loads(row[0])
-        logging.info(f"MPF sections config loaded from DB: {list(config.keys())}")
+        logging.info(f"[DEBUG-SECTIONS] Parsed config keys={list(config.keys())} for ID='{output_format_id}'")
         return config
     finally:
         cursor.close()

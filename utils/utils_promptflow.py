@@ -546,7 +546,8 @@ def promptflow_local(test_num:int, req):
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
                 retriever_type=DEFAULT_RETRIEVER,
-                task_type=params.get('task_type', '')
+                task_type=params.get('task_type', ''),
+                output_format_id=params.get('output_format_id')
             )
         )
         # Extract rag_type from successful metrics - this ensures we get the type that ACTUALLY succeeded,
