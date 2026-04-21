@@ -24,11 +24,6 @@ from openai import AzureOpenAI
 AZURE_OPENAI_ENDPOINT_CNE = "https://cap-dev-dms-cne-openai.openai.azure.com/"
 AZURE_OPENAI_DEPLOYMENT = "gpt-4.1"
 AZURE_OPENAI_API_VERSION = '2025-01-01-preview'
-ImageContent=os.getenv("ImageContent", "ImageContent")
-
-#------------Keys------------------------------------
-from openai import AzureOpenAI
-AZURE_OPENAI_ENDPOINT_CNE = "https://cap-dev-dms-cne-openai.openai.azure.com/"
 AZURE_OPENAI_DEPLOYMENT = "gpt-5.2_ama_app_global"
 AZURE_OPENAI_API_VERSION = '2024-12-01-preview'
 ImageContent=os.getenv("ImageContent", "ImageContent")
