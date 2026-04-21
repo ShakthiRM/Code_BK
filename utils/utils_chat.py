@@ -951,7 +951,8 @@ def initialize_prompt_simplify(audience_name, conversation, audience_description
         1: 'qa_prompt_v1.jinja',
         2: 'qa_prompt_v2.jinja',
         3: 'qa_prompt_v3.jinja',
-        4: 'qa_prompt_v4.jinja'
+        4: 'qa_prompt_v4.jinja',
+        5: 'qa_prompt_v5.jinja'
     }
 
     template_name = template_map.get(prompt_version, 'qa_prompt_v3.jinja')
