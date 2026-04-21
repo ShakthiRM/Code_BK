@@ -106,17 +106,16 @@ class FormValuesToHtmlTests(unittest.TestCase):
         }
         captured_calls = []
 
-        def _html_builder(prompt_id, form_values, task_name=None, return_output_format_id=False):
-            captured_calls.append((prompt_id, form_values, task_name, return_output_format_id))
-            return "<p>Generated from schema</p>", "fmt-101"
+        def _html_builder(prompt_id, form_values, task_name=None):
+            captured_calls.append((prompt_id, form_values, task_name))
+            return "<p>Generated from schema</p>"
 
         updated = ensure_query_from_form_values(params, html_builder=_html_builder)
 
         self.assertEqual(updated["query"], "<p>Generated from schema</p>")
-        self.assertEqual(updated["output_format_id"], "fmt-101")
         self.assertEqual(
             captured_calls,
-            [("prompt-123", {"product_name": "Copilot"}, "Messaging", True)],
+            [("prompt-123", {"product_name": "Copilot"}, "Messaging")],
         )
 
     def test_ensure_query_from_form_values_requires_tasks_for_html_generation(self):
@@ -149,27 +148,6 @@ class FormValuesToHtmlTests(unittest.TestCase):
         self.assertIn("Product Details", html)
         self.assertIn("Copilot", html)
         self.assertNotIn("Unused Section", html)
-
-    def test_generate_html_prompt_returns_output_format_id_when_requested(self):
-        schema = {
-            "pageHeader": {"title": "Marketing Prompt", "description": "Fill in the prompt."},
-            "sections": [
-                {
-                    "title": "Output Format",
-                    "fields": [{"id": "output_format", "field": "Output Format"}],
-                }
-            ],
-        }
-
-        html, output_format_id = generate_html_prompt(
-            schema,
-            {"output_format": "fmt-101"},
-            connection_factory=lambda: None,
-            return_output_format_id=True,
-        )
-
-        self.assertIn("Marketing Prompt", html)
-        self.assertEqual(output_format_id, "fmt-101")
 
     def test_generate_html_prompt_omits_empty_audience_note(self):
         schema = {
