@@ -146,7 +146,8 @@ LATENCY_THRESHOLDS = {
     "openai_llm": 5,              # LLM API calls should complete within 5 seconds
     "promptflow_single": 40,      # Single-audience end-to-end pipeline
     "promptflow_multi": 60,       # Multi-audience end-to-end pipeline
-    "generate_followup": 25       # Follow-up generation should complete within 25 seconds
+    "generate_followup": 25,      # Follow-up generation should complete within 25 seconds
+    "document_processing": 60     # Document extraction should complete within 60 seconds
 }
 
 # Test configuration for OpenAI instances
@@ -155,3 +156,24 @@ TEST_ALL_OPENAI_INSTANCES = True
 
 # Number of promptflow test runs per category (single-audience and multi-audience)
 HEALTH_CHECK_NUM_RUNS = 5
+
+# Expected structure of the dict returned by run_all_health_checks()
+EXPECTED_HEALTH_CHECK_STRUCTURE = {
+    "top_level_fields": ["timestamp", "overall_status", "trigger", "summary", "checks"],
+    "summary_fields": ["total_checks", "passed", "failed", "avg_latency"],
+    "check_fields": ["category", "instance", "status", "latency_seconds", "is_slow"],
+    "valid_statuses": ["healthy", "unhealthy", "slow"],
+    "valid_categories": ["database", "openai_llm", "openai_embedding", "promptflow_single", "promptflow_multi", "generate_followup", "document_processing"],
+}
+
+# Document processing health check configuration
+TEST_DOCUMENT_PROCESSING_PARAMS = {
+    "tile_name": "Optimize",
+    "prompt_id": "10",
+    "test_file": "tests/test_mpfsample.docx",
+    "max_pages": 10,
+}
+
+EXPECTED_DOCUMENT_PROCESSING_CRITERIA = {
+    "required_fields": ["success", "values", "instanceCounts"],
+}
