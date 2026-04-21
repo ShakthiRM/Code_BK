@@ -35,3 +35,4 @@ requests==2.33.1
 markitdown==0.1.5
 beautifulsoup4==4.14.3
 PyJWT==2.12.1
+cryptography==46.0.7
