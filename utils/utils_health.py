@@ -519,12 +519,12 @@ def run_all_health_checks(trigger="manual"):
             logger.info(f"[HEALTH CHECK] {label} run {run_idx + 1}/{num_runs} finished: {result['status']} ({result['latency_seconds']:.3f}s)")
             return run_idx, result, row_key
 
-        # Fire runs in parallel (cap at 2 to limit concurrent DB connections)
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        # Run sequentially (max_workers=1) to avoid concurrent DB connection issues
+        with ThreadPoolExecutor(max_workers=1) as executor:
             futures = [executor.submit(_execute_single_run, i) for i in range(num_runs)]
 
             for future in as_completed(futures):
-                run_idx, result, row_key = future.result()
+                run_idx, result, row_key = future.result(timeout=600)
                 run_latencies.append(result["latency_seconds"])
                 row_keys_to_cleanup.append(row_key)
 

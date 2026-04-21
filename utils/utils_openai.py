@@ -6,6 +6,7 @@ from sqlalchemy import true
 from utils.utils_creds import token_provider
 import random
 import os
+import httpx
 # Initialize Azure OpenAI Service client with Entra ID authentication
 from llama_index.llms.azure_openai import AzureOpenAI
 from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding
@@ -123,7 +124,10 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
         temperature=0.4,
         max_tokens=maxTokens,
         timeout=timeout,
-        default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
+        default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key},
+        http_client=httpx.Client(
+            timeout=httpx.Timeout(connect=10, read=timeout, write=30, pool=10)
+        )
     )
 
     return llm, aoai_endpoint, deployment_name
