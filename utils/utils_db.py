@@ -1905,7 +1905,8 @@ def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
-        query = "SELECT PromptSchema FROM [dbo].[PromptTable_Staging] WHERE ID = ? AND TileName = ?"
+        prompt_table = os.environ.get("PromptTable", "PromptTable_Staging")
+        query = f"SELECT PromptSchema FROM [dbo].[{prompt_table}] WHERE ID = ? AND TileName = ?"
         
         cursor.execute(query, (prompt_id, tile_name))
         result = cursor.fetchone()
