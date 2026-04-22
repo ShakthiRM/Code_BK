@@ -1357,7 +1357,6 @@ def get_prompt_history(user_email, chat_session_id):
                     chat_entry["form_values"] = json.loads(row_dict["form_values"])
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
-                    chat_entry["form_values"] = row_dict["form_values"]
             chat_history.append(chat_entry)
 
         # Final structured output
@@ -1546,7 +1545,6 @@ def get_share_session_history(share_session_id, audience_row_key):
                     chat_entry["form_values"] = json.loads(row_dict["form_values"])
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
-                    chat_entry["form_values"] = row_dict["form_values"]
             chat_history.append(chat_entry)
 
         # ✅ Final structured output
