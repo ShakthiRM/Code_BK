@@ -1107,7 +1107,7 @@ async def _execute_query_with_retry_with_history(
         # history_list now contains the metrics from ALL failed attempts
         logging.warning(f"Query failed after all retries. Error: {e}")
         logging.warning(f"Total failed attempts recorded: {len(metrics)}")
-        logging.warning("Failure History:", metrics)
+        logging.warning(f"Failure History: {metrics}")
         
         # You can return the failure history here or handle it as needed
         return None, metrics, None
@@ -1459,7 +1459,7 @@ async def _execute_query_with_retry(
         ))
 
         flush_logs()  # CRITICAL: Flush logs even on fatal error
-        return None, metrics, execution_rag_type
+        raise
 
 async def _run_parallel_queries(
     params: RAGExecutionParams,
@@ -1508,8 +1508,8 @@ async def _run_parallel_queries(
             error_message += f"{error_msg}. "
             responses.append("Error generating response. Please try again later.")
 
-            # Add error metrics
-            all_metrics.append({
+            # Add error metrics (wrapped in list to match expected List[List[Dict]] structure)
+            all_metrics.append([{
                 "response_latency_seconds": 0,
                 "response_llm_used": "unknown",
                 "response_embedding_model_used": "unknown",
@@ -1520,7 +1520,7 @@ async def _run_parallel_queries(
                 "success": False,
                 "error_details": error_msg,
                 "timestamp": datetime.utcnow().isoformat()
-            })
+            }])
         else:
             # Query succeeded
             response_text, metrics, rag_type = result

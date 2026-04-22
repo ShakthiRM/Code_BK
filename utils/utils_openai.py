@@ -6,6 +6,7 @@ from sqlalchemy import true
 from utils.utils_creds import token_provider
 import random
 import os
+import httpx
 # Initialize Azure OpenAI Service client with Entra ID authentication
 from llama_index.llms.azure_openai import AzureOpenAI
 from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding

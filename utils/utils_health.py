@@ -521,20 +521,28 @@ def run_all_health_checks(trigger="manual"):
             logger.info(f"[HEALTH CHECK] {label} run {run_idx + 1}/{num_runs} finished: {result['status']} ({result['latency_seconds']:.3f}s)")
             return run_idx, result, row_key
 
-        # Fire runs in parallel (cap at 2 to limit concurrent DB connections)
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        # Run sequentially (max_workers=1) to avoid concurrent DB connection issues
+        with ThreadPoolExecutor(max_workers=1) as executor:
             futures = [executor.submit(_execute_single_run, i) for i in range(num_runs)]
 
-            for future in as_completed(futures):
-                run_idx, result, row_key = future.result()
-                run_latencies.append(result["latency_seconds"])
-                row_keys_to_cleanup.append(row_key)
+            try:
+                for future in as_completed(futures, timeout=600):
+                    run_idx, result, row_key = future.result()
+                    run_latencies.append(result["latency_seconds"])
+                    row_keys_to_cleanup.append(row_key)
 
-                if result["status"] == "healthy":
-                    passed += 1
-                else:
-                    failed += 1
-                    errors.append(f"Run {run_idx + 1}: {result.get('error', 'unknown')}")
+                    if result["status"] == "healthy":
+                        passed += 1
+                    else:
+                        failed += 1
+                        errors.append(f"Run {run_idx + 1}: {result.get('error', 'unknown')}")
+            except TimeoutError:
+                # Cancel any futures that haven't started yet
+                for future in futures:
+                    future.cancel()
+                remaining = num_runs - passed - failed
+                failed += remaining
+                errors.append(f"{remaining} run(s) timed out after 600s")
 
         # Clean up all test rows after parallel runs complete
         for row_key in row_keys_to_cleanup:
