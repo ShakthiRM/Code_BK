@@ -1216,7 +1216,9 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
-            "Feedback"
+            "Feedback",
+            "prompt_id",
+            "form_values"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1346,7 +1348,9 @@ def get_prompt_history(user_email, chat_session_id):
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": frontend_responses,
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
+                "prompt_id": row_dict.get("prompt_id"),
+                "form_values": json.loads(row_dict["form_values"]) if row_dict.get("form_values") else None
             })
 
         # Final structured output
@@ -1396,7 +1400,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
-            "response_comparison", "Feedback"
+            "response_comparison", "Feedback", "prompt_id", "form_values"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1526,7 +1530,9 @@ def get_share_session_history(share_session_id, audience_row_key):
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": frontend_responses,
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
+                "prompt_id": row_dict.get("prompt_id"),
+                "form_values": json.loads(row_dict["form_values"]) if row_dict.get("form_values") else None
             })
 
         # ✅ Final structured output
