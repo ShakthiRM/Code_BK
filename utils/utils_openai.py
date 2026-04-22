@@ -114,6 +114,10 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
     model_name = curr_AzOAI_details['model']
     deployment_name = curr_AzOAI_details['deployment']
 
+    # Reduce max_retries for non-response tasks to avoid long retry spirals
+    # (LlamaIndex retry decorator adds its own layer on top of SDK retries)
+    max_retries = 3 if task == "response" else 1
+
     llm = AzureOpenAI(
         model=model_name,
         deployment_name=deployment_name,
@@ -123,11 +127,9 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
         api_version=aoai_api_version,
         temperature=0.4,
         max_tokens=maxTokens,
-        timeout=timeout,
-        default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key},
-        http_client=httpx.Client(
-            timeout=httpx.Timeout(connect=10, read=timeout, write=30, pool=10)
-        )
+        timeout=float(timeout),
+        max_retries=max_retries,
+        default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
 
     return llm, aoai_endpoint, deployment_name
