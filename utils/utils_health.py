@@ -725,7 +725,7 @@ def run_all_health_checks(trigger="manual"):
         if not values:
             raise ValueError("Document extraction returned empty values")
 
-        pillar_count = doc_result.get("instanceCounts", {}).get("pillar", 0)
+        pillar_count = (doc_result.get("instanceCounts") or {}).get("pillar", 0)
 
         latency = time.time() - start_time
         all_latencies.append(latency)

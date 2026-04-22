@@ -18,7 +18,7 @@ import time
 import pytest
 import requests
 
-from tests.test_data import TEST_DOCUMENT_PROCESSING_PARAMS, EXPECTED_DOCUMENT_PROCESSING_CRITERIA, LATENCY_THRESHOLDS
+from tests.test_data import TEST_DOCUMENT_PROCESSING_PARAMS, LATENCY_THRESHOLDS
 
 # ──────────────────────────────────────────────────────────────
 # Constants
@@ -151,7 +151,7 @@ class TestValidateExtractUnit:
         return validate_and_extract_api._function.get_user_function()
 
     @staticmethod
-    def _build_request(files=None, form_data=None, json_body=None):
+    def _build_request(files=None, form_data=None):
         """
         Build a multipart azure.functions.HttpRequest with real form/file encoding.
         Uses the same werkzeug parser that Azure Functions uses internally.
