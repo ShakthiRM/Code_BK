@@ -1343,15 +1343,22 @@ def get_prompt_history(user_email, chat_session_id):
             # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
 
-            chat_history.append({
+            chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "prompt_id": row_dict.get("prompt_id"),
-                "form_values": json.loads(row_dict["form_values"]) if row_dict.get("form_values") else None
-            })
+                "form_values": None
+            }
+            if row_dict.get("form_values"):
+                try:
+                    chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                except json.JSONDecodeError:
+                    logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+                    chat_entry["form_values"] = row_dict["form_values"]
+            chat_history.append(chat_entry)
 
         # Final structured output
         final_output = {
@@ -1532,8 +1539,15 @@ def get_share_session_history(share_session_id, audience_row_key):
                 "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "prompt_id": row_dict.get("prompt_id"),
-                "form_values": json.loads(row_dict["form_values"]) if row_dict.get("form_values") else None
-            })
+                "form_values": None
+            }
+            if row_dict.get("form_values"):
+                try:
+                    chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                except json.JSONDecodeError:
+                    logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+                    chat_entry["form_values"] = row_dict["form_values"]
+            chat_history.append(chat_entry)
 
         # ✅ Final structured output
         final_output = {
