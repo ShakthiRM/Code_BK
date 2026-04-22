@@ -11,6 +11,7 @@ from utils.utils_app import has_valid_response
 from utils.utils_db import insert_submit_row, get_job_status, get_completed_job_response
 from utils.utils_promptflow import promptflow_local, _format_status_response
 from utils.utils_testing import TESTING_KEYS
+from utils.utils_observability import trace_operation
 
 bp_promptflow = func.Blueprint()
 
@@ -66,7 +67,20 @@ def promptflow(req: func.HttpRequest) -> func.HttpResponse:
     """
     logging.info('Python HTTP trigger function processed a request.')
 
-    output, status_code = promptflow_local(test_num=None, req=req)
+    # Extract request attributes for trace context
+    try:
+        req_body = req.get_json()
+        req_params = req_body.get("parameters", {})
+        trace_attrs = {
+            "query": str(req_params.get("query", ""))[:200],
+            "task_type": req_params.get("task_type"),
+            "user_email": req_params.get("user_email"),
+        }
+    except Exception:
+        trace_attrs = {}
+
+    with trace_operation("promptflow", trace_attrs):
+        output, status_code = promptflow_local(test_num=None, req=req)
     
     # TODO: [USER REVIEW REQUIRED] Check if response is valid, return 500 if all responses are invalid
     if status_code == 200 and not has_valid_response(output.get('responses', [])):

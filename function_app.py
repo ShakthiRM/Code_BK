@@ -4,6 +4,11 @@ import logging
 logger = logging.getLogger(__name__)
 # logging.getLogger().setLevel(logging.ERROR)
 
+# Initialize LLM observability before any blueprint imports
+# This ensures all LLM/embedding/retrieval calls are auto-instrumented
+from utils.utils_observability import init_observability
+init_observability()
+
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
 
 # Register blueprints (modular endpoints)

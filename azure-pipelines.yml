@@ -18,6 +18,8 @@ variables:
     value: 'commercialdmsacr.azurecr.io'
   - name: imageName
     value: 'gai-audience-assistant-azfunc'
+  - name: phoenixImageName
+    value: 'phoenix-sidecar'
   - name: imageTag
     value: "$(Build.SourceBranchName)-v$(Build.BuildId)"
   
@@ -154,6 +156,41 @@ extends:
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
                 displayName: 'Display Image Information'
 
+          - job: build_phoenix_sidecar
+            displayName: "Build and push Phoenix sidecar image"
+            templateContext:
+              outputs:
+                - output: containerImage
+                  image: $(acrLoginServer)/$(phoenixImageName):$(imageTag)
+            steps:
+              - checkout: self
+                clean: true
+
+              - task: AzureCLI@2
+                displayName: 'Login to Azure Container Registry'
+                inputs:
+                  azureSubscription: $(azureServiceConnection)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    az acr login --name $(acrName)
+
+              - task: 1ES.BuildContainerImage@1
+                displayName: 'Build and Push $(phoenixImageName):$(imageTag)'
+                inputs:
+                  image: $(acrLoginServer)/$(phoenixImageName):$(imageTag)
+                  context: $(Build.SourcesDirectory)
+                  dockerfile: $(Build.SourcesDirectory)/Dockerfile.phoenix
+                  enableNetwork: true
+                  enablePull: false
+                  enableCache: true
+                  useBuildKit: true
+
+              - script: |
+                  echo "✅ Phoenix sidecar image pushed successfully!"
+                  echo "Image: $(acrLoginServer)/$(phoenixImageName):$(imageTag)"
+                displayName: 'Display Phoenix Image Information'
+
       - stage: deploy_azure_functions_staging
         displayName: "Deploy to Azure Functions Staging Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
@@ -213,6 +250,25 @@ extends:
                           echo "Function App: ${APP_NAME}"
                           echo "Image: ${IMAGE}"
                           echo "======================================"
+
+                    - task: AzureCLI@2
+                      displayName: 'Deploy Phoenix Sidecar to Staging Slot'
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          PHOENIX_IMAGE="$(acrLoginServer)/$(phoenixImageName):$(imageTag)"
+                          echo "Deploying Phoenix sidecar: ${PHOENIX_IMAGE}"
+                          az functionapp config container set \
+                            --name "$(FUNCTION_APP_NAME)" \
+                            --resource-group "$(RESOURCE_GROUP)" \
+                            --slot "staging" \
+                            --container-name phoenix-sidecar \
+                            --image "${PHOENIX_IMAGE}" \
+                            --registry-server "$(acrLoginServer)" \
+                            --target-port 6006
+                          echo "✅ Phoenix sidecar deployed to staging"
 
                     - task: AzureCLI@2
                       displayName: "Verify Container Image in Staging Slot"
@@ -285,6 +341,24 @@ extends:
                           echo "Function App: ${APP_NAME}"
                           echo "Image: ${IMAGE}"
                           echo "======================================"
+
+                    - task: AzureCLI@2
+                      displayName: 'Deploy Phoenix Sidecar to Production'
+                      inputs:
+                        azureSubscription: $(azureServiceConnection)
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: |
+                          PHOENIX_IMAGE="$(acrLoginServer)/$(phoenixImageName):$(imageTag)"
+                          echo "Deploying Phoenix sidecar: ${PHOENIX_IMAGE}"
+                          az functionapp config container set \
+                            --name "$(FUNCTION_APP_NAME)" \
+                            --resource-group "$(RESOURCE_GROUP)" \
+                            --container-name phoenix-sidecar \
+                            --image "${PHOENIX_IMAGE}" \
+                            --registry-server "$(acrLoginServer)" \
+                            --target-port 6006
+                          echo "✅ Phoenix sidecar deployed to production"
 
                     - task: AzureCLI@2
                       displayName: "Verify Container Image in Production Slot"

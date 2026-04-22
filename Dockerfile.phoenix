@@ -1,0 +1,15 @@
+# Phoenix Sidecar Container for LLM Observability
+# Deployed alongside the Azure Functions container
+# Receives OTLP traces and provides a real-time trace UI
+
+FROM python:3.10-slim
+
+RUN pip install --no-cache-dir arize-phoenix
+
+# Persistent storage directory — mount Azure Files here
+ENV PHOENIX_WORKING_DIR=/phoenix-data
+RUN mkdir -p /phoenix-data
+
+EXPOSE 6006
+
+CMD ["python", "-m", "phoenix.server.main", "serve"]

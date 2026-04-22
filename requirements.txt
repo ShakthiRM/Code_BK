@@ -36,3 +36,11 @@ markitdown==0.1.5
 beautifulsoup4==4.14.3
 PyJWT==2.12.1
 cryptography==46.0.7
+
+# LLM Observability (Phoenix + OpenTelemetry)
+arize-phoenix-otel>=0.10.0
+openinference-instrumentation-openai>=0.2.0
+openinference-instrumentation-llama-index>=3.0.0
+azure-monitor-opentelemetry-exporter>=1.0.0b33
+opentelemetry-sdk>=1.27.0
+opentelemetry-exporter-otlp>=1.27.0
