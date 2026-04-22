@@ -1350,6 +1350,7 @@ def get_prompt_history(user_email, chat_session_id):
                 "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "prompt_id": row_dict.get("prompt_id"),
+                "task_type": row_dict.get("task_type"),
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1530,7 +1531,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
 
-            chat_history.append({
+            chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
@@ -1538,6 +1539,7 @@ def get_share_session_history(share_session_id, audience_row_key):
                 "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "prompt_id": row_dict.get("prompt_id"),
+                "task_type": row_dict.get("task_type"),
                 "form_values": None
             }
             if row_dict.get("form_values"):
