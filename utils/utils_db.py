@@ -1239,6 +1239,7 @@ def get_prompt_history(user_email, chat_session_id):
         audience_selected_names = first_row_dict["audience_selected"]
         audience_ids = first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
+        prompt_id = first_row_dict.get("prompt_id")
         blog_id = first_row_dict["blog_id"]
         image_id = first_row_dict["image_id"]
 
@@ -1349,8 +1350,6 @@ def get_prompt_history(user_email, chat_session_id):
                 "query": row_dict["query"],
                 "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
-                "prompt_id": row_dict.get("prompt_id"),
-                "task_type": row_dict.get("task_type"),
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1365,6 +1364,7 @@ def get_prompt_history(user_email, chat_session_id):
             "task_type": task_type,
             "tasks": tasks,
             "status": status,
+            "prompt_id": prompt_id,
             "audiences": audiences,
             "chat_history": chat_history
         }
@@ -1433,6 +1433,7 @@ def get_share_session_history(share_session_id, audience_row_key):
         # ✅ Collect all distinct task-level metadata across all rows
         task_type = None
         tasks = None
+        prompt_id = None
         blog_id = None
         image_id = None
         all_audiences = {}
@@ -1442,6 +1443,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             row_dict = dict(zip(column_names, row))
             task_type = task_type or row_dict.get("task_type")
             tasks = tasks or row_dict.get("tasks")
+            prompt_id = prompt_id or row_dict.get("prompt_id")
             blog_id = blog_id or row_dict.get("blog_id")
             image_id = image_id or row_dict.get("image_id")
 
@@ -1538,8 +1540,6 @@ def get_share_session_history(share_session_id, audience_row_key):
                 "query": row_dict["query"],
                 "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
-                "prompt_id": row_dict.get("prompt_id"),
-                "task_type": row_dict.get("task_type"),
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1553,6 +1553,7 @@ def get_share_session_history(share_session_id, audience_row_key):
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
+            "prompt_id": prompt_id,
             "audiences": audiences,
             "chat_history": chat_history
         }
