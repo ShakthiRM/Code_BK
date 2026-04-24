@@ -6,6 +6,7 @@ from sqlalchemy import true
 from utils.utils_creds import token_provider
 import random
 import os
+import httpx
 # Initialize Azure OpenAI Service client with Entra ID authentication
 from llama_index.llms.azure_openai import AzureOpenAI
 from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding
@@ -36,6 +37,7 @@ max_history_length = 5000
 AzOAImodels = {
             "gpt-5-nano": json.loads(os.getenv("AzOAI_model_config_gpt_5_nano", "[]").replace("'",'"')),
             "gpt-4.1": json.loads(os.getenv("AzOAI_model_config_gpt_4_1", "[]").replace("'",'"')),
+            "gpt-5.2": json.loads(os.getenv("AzOAI_model_config_gpt_5_2", "[]").replace("'",'"')),
             "gpt-4.1-mini": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_mini", "[]").replace("'",'"')),
             "gpt-4.1-nano": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_nano", "[]").replace("'",'"')),
             "gpt-4o": json.loads(os.getenv("AzOAI_model_config_gpt_4o", "[]").replace("'",'"')),
@@ -46,10 +48,11 @@ AzOAImodels = {
 AzOAImodels_maxTokens = {
             'gpt-5-nano': 32000,
             'gpt-4.1': 32000,
+            'gpt-5.2': 32000,
             'gpt-4.1-mini': 32000,
             "gpt-4.1-nano": 32000,
             "gpt-4o": 16000,
-        } 
+        }
 
 tasks_config = {
     "response": {"model_name": os.getenv("gpt_model_response", "gpt-4.1"), "timeout": 360},
@@ -111,6 +114,10 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
     model_name = curr_AzOAI_details['model']
     deployment_name = curr_AzOAI_details['deployment']
 
+    # Reduce max_retries for non-response tasks to avoid long retry spirals
+    # (LlamaIndex retry decorator adds its own layer on top of SDK retries)
+    max_retries = 3 if task == "response" else 1
+
     llm = AzureOpenAI(
         model=model_name,
         deployment_name=deployment_name,
@@ -120,7 +127,8 @@ def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response
         api_version=aoai_api_version,
         temperature=0.4,
         max_tokens=maxTokens,
-        timeout=timeout,
+        timeout=float(timeout),
+        max_retries=max_retries,
         default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
     )
 

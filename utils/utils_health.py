@@ -261,9 +261,10 @@ def run_all_health_checks(trigger="manual"):
         except Exception as e:
             latency = time.time() - start_time
             all_latencies.append(latency)
+            _dep_name = deployment_name if 'deployment_name' in dir() else "unknown"
             health_results["checks"].append({
                 "category": "openai_llm",
-                "instance": f"{deployment_name} Instance {instance_idx}",
+                "instance": f"{_dep_name} Instance {instance_idx}",
                 "status": "unhealthy",
                 "latency_seconds": latency,
                 "endpoint": "",
@@ -311,9 +312,10 @@ def run_all_health_checks(trigger="manual"):
         except Exception as e:
             latency = time.time() - start_time
             all_latencies.append(latency)
+            _dep_name = deployment_name if 'deployment_name' in dir() else "unknown"
             health_results["checks"].append({
                 "category": "openai_embedding",
-                "instance": f"{deployment_name} Embedding Instance {instance_idx}",
+                "instance": f"{_dep_name} Embedding Instance {instance_idx}",
                 "status": "unhealthy",
                 "latency_seconds": latency,
                 "endpoint": "",
@@ -519,20 +521,28 @@ def run_all_health_checks(trigger="manual"):
             logger.info(f"[HEALTH CHECK] {label} run {run_idx + 1}/{num_runs} finished: {result['status']} ({result['latency_seconds']:.3f}s)")
             return run_idx, result, row_key
 
-        # Fire runs in parallel (cap at 2 to limit concurrent DB connections)
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        # Run sequentially (max_workers=1) to avoid concurrent DB connection issues
+        with ThreadPoolExecutor(max_workers=1) as executor:
             futures = [executor.submit(_execute_single_run, i) for i in range(num_runs)]
 
-            for future in as_completed(futures):
-                run_idx, result, row_key = future.result()
-                run_latencies.append(result["latency_seconds"])
-                row_keys_to_cleanup.append(row_key)
+            try:
+                for future in as_completed(futures, timeout=600):
+                    run_idx, result, row_key = future.result()
+                    run_latencies.append(result["latency_seconds"])
+                    row_keys_to_cleanup.append(row_key)
 
-                if result["status"] == "healthy":
-                    passed += 1
-                else:
-                    failed += 1
-                    errors.append(f"Run {run_idx + 1}: {result.get('error', 'unknown')}")
+                    if result["status"] == "healthy":
+                        passed += 1
+                    else:
+                        failed += 1
+                        errors.append(f"Run {run_idx + 1}: {result.get('error', 'unknown')}")
+            except TimeoutError:
+                # Cancel any futures that haven't started yet
+                for future in futures:
+                    future.cancel()
+                remaining = num_runs - passed - failed
+                failed += remaining
+                errors.append(f"{remaining} run(s) timed out after 600s")
 
         # Clean up all test rows after parallel runs complete
         for row_key in row_keys_to_cleanup:
@@ -676,6 +686,85 @@ def run_all_health_checks(trigger="manual"):
             "is_slow": False
         })
         logger.error(f"[HEALTH CHECK] FAIL Generate followup FAILED: {e}")
+        health_results["overall_status"] = "unhealthy"
+        health_results["summary"]["failed"] += 1
+
+    health_results["summary"]["total_checks"] += 1
+
+    # Test 5: Document Processing (Validate & Extract Pipeline)
+    logger.info("[HEALTH CHECK] Testing document processing pipeline (validate_and_extract)...")
+    start_time = time.time()
+    try:
+        from tests.test_data import (
+            TEST_DOCUMENT_PROCESSING_PARAMS,
+            EXPECTED_DOCUMENT_PROCESSING_CRITERIA,
+        )
+        from utils.utils_sharepoint import validate_and_extract_content
+        from utils.utils_db import load_prompt_schema_config
+
+        tile_name = TEST_DOCUMENT_PROCESSING_PARAMS["tile_name"]
+        prompt_id = TEST_DOCUMENT_PROCESSING_PARAMS["prompt_id"]
+        schema_config = load_prompt_schema_config(tile_name=tile_name, prompt_id=prompt_id)
+
+        if not schema_config or schema_config == [{}]:
+            raise ValueError(f"Schema not found for tile_name='{tile_name}', prompt_id='{prompt_id}'")
+
+        test_file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', TEST_DOCUMENT_PROCESSING_PARAMS["test_file"])
+        with open(test_file_path, 'rb') as f:
+            file_content = f.read()
+
+        file_name = os.path.basename(test_file_path)
+
+        doc_result = validate_and_extract_content(
+            file_content=file_content,
+            file_name=file_name,
+            schema_config=schema_config if isinstance(schema_config, list) else [schema_config],
+            max_pages=TEST_DOCUMENT_PROCESSING_PARAMS.get("max_pages", 10)
+        )
+
+        if not doc_result.get("success"):
+            raise ValueError(f"Document extraction failed: {doc_result.get('error', 'unknown error')}")
+
+        for field in EXPECTED_DOCUMENT_PROCESSING_CRITERIA["required_fields"]:
+            if field not in doc_result:
+                raise ValueError(f"Document result missing field: {field}")
+
+        values = doc_result.get("values", {})
+        if not values:
+            raise ValueError("Document extraction returned empty values")
+
+        pillar_count = (doc_result.get("instanceCounts") or {}).get("pillar", 0)
+
+        latency = time.time() - start_time
+        all_latencies.append(latency)
+        is_slow = latency > LATENCY_THRESHOLDS["document_processing"]
+
+        health_results["checks"].append({
+            "category": "document_processing",
+            "instance": "Validate & Extract Pipeline",
+            "status": "healthy",
+            "latency_seconds": latency,
+            "endpoint": "",
+            "details": f"Schema: {tile_name}/{prompt_id}, File: {file_name}, {len(values)} fields, {pillar_count} pillars",
+            "is_slow": is_slow
+        })
+        logger.info(f"[HEALTH CHECK] OK Document processing: OK ({latency:.3f}s, {len(values)} fields, {pillar_count} pillars)")
+        health_results["summary"]["passed"] += 1
+
+    except Exception as e:
+        latency = time.time() - start_time
+        all_latencies.append(latency)
+        health_results["checks"].append({
+            "category": "document_processing",
+            "instance": "Validate & Extract Pipeline",
+            "status": "unhealthy",
+            "latency_seconds": latency,
+            "endpoint": "",
+            "details": "",
+            "error": str(e),
+            "is_slow": False
+        })
+        logger.error(f"[HEALTH CHECK] FAIL Document processing FAILED: {e}")
         health_results["overall_status"] = "unhealthy"
         health_results["summary"]["failed"] += 1
 

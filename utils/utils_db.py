@@ -1216,7 +1216,9 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
-            "Feedback"
+            "Feedback",
+            "prompt_id",
+            "form_values"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1237,6 +1239,7 @@ def get_prompt_history(user_email, chat_session_id):
         audience_selected_names = first_row_dict["audience_selected"]
         audience_ids = first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
+        prompt_id = first_row_dict.get("prompt_id")
         blog_id = first_row_dict["blog_id"]
         image_id = first_row_dict["image_id"]
 
@@ -1341,19 +1344,27 @@ def get_prompt_history(user_email, chat_session_id):
             # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
 
-            chat_history.append({
+            chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": frontend_responses,
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
-            })
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
+                "form_values": None
+            }
+            if row_dict.get("form_values"):
+                try:
+                    chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                except json.JSONDecodeError:
+                    logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+            chat_history.append(chat_entry)
 
         # Final structured output
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
             "status": status,
+            "prompt_id": prompt_id,
             "audiences": audiences,
             "chat_history": chat_history
         }
@@ -1396,7 +1407,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
-            "response_comparison", "Feedback"
+            "response_comparison", "Feedback", "prompt_id", "form_values"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1422,6 +1433,7 @@ def get_share_session_history(share_session_id, audience_row_key):
         # ✅ Collect all distinct task-level metadata across all rows
         task_type = None
         tasks = None
+        prompt_id = None
         blog_id = None
         image_id = None
         all_audiences = {}
@@ -1431,6 +1443,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             row_dict = dict(zip(column_names, row))
             task_type = task_type or row_dict.get("task_type")
             tasks = tasks or row_dict.get("tasks")
+            prompt_id = prompt_id or row_dict.get("prompt_id")
             blog_id = blog_id or row_dict.get("blog_id")
             image_id = image_id or row_dict.get("image_id")
 
@@ -1520,19 +1533,27 @@ def get_share_session_history(share_session_id, audience_row_key):
             # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
 
-            chat_history.append({
+            chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
                 "responses": frontend_responses,
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None
-            })
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
+                "form_values": None
+            }
+            if row_dict.get("form_values"):
+                try:
+                    chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                except json.JSONDecodeError:
+                    logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+            chat_history.append(chat_entry)
 
         # ✅ Final structured output
         final_output = {
             "task_type": task_type,
             "tasks": tasks,
+            "prompt_id": prompt_id,
             "audiences": audiences,
             "chat_history": chat_history
         }
@@ -1905,7 +1926,8 @@ def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
-        query = "SELECT PromptSchema FROM [dbo].[PromptTable_Staging] WHERE ID = ? AND TileName = ?"
+        prompt_table = os.environ.get("PromptTable", "PromptTable_Staging")
+        query = f"SELECT PromptSchema FROM [dbo].[{prompt_table}] WHERE ID = ? AND TileName = ?"
         
         cursor.execute(query, (prompt_id, tile_name))
         result = cursor.fetchone()

@@ -5,7 +5,7 @@ import re
 import time
 import asyncio
 import nest_asyncio
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime
 from typing import Dict, Any, List, Tuple, Optional
 
@@ -1107,7 +1107,7 @@ async def _execute_query_with_retry_with_history(
         # history_list now contains the metrics from ALL failed attempts
         logging.warning(f"Query failed after all retries. Error: {e}")
         logging.warning(f"Total failed attempts recorded: {len(metrics)}")
-        logging.warning("Failure History:", metrics)
+        logging.warning(f"Failure History: {metrics}")
         
         # You can return the failure history here or handle it as needed
         return None, metrics, None
@@ -1361,8 +1361,8 @@ async def _execute_query_with_retry(
                     prompt_version=params.prompt_version
                 )
 
-            llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(selected_instance=params.audience_index, task=params.task)
-            embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance(selected_instance=params.audience_index)
+            llm, aoai_endpoint, deployment_name_chat = get_llm_chat_instance(task=params.task)
+            embed_model, aoai_embed_endpoint, deployment_name_embed = get_llm_embed_instance()
 
             token_counter = TokenCountingHandler(
                 tokenizer=tiktoken.encoding_for_model("gpt-4o").encode
@@ -1459,7 +1459,7 @@ async def _execute_query_with_retry(
         ))
 
         flush_logs()  # CRITICAL: Flush logs even on fatal error
-        return None, metrics, execution_rag_type
+        raise
 
 async def _run_parallel_queries(
     params: RAGExecutionParams,
@@ -1508,8 +1508,8 @@ async def _run_parallel_queries(
             error_message += f"{error_msg}. "
             responses.append("Error generating response. Please try again later.")
 
-            # Add error metrics
-            all_metrics.append({
+            # Add error metrics (wrapped in list to match expected List[List[Dict]] structure)
+            all_metrics.append([{
                 "response_latency_seconds": 0,
                 "response_llm_used": "unknown",
                 "response_embedding_model_used": "unknown",
@@ -1520,7 +1520,7 @@ async def _run_parallel_queries(
                 "success": False,
                 "error_details": error_msg,
                 "timestamp": datetime.utcnow().isoformat()
-            })
+            }])
         else:
             # Query succeeded
             response_text, metrics, rag_type = result
@@ -1554,7 +1554,7 @@ def apply_brand_guidelines(response_text: str, audience_index: int = None) -> Tu
         refinement_prompt = template.render(original_response=response_text)
 
         # Get LLM instance for refinement
-        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(selected_instance=audience_index, maxTokens=16000, task="brand_guidelines")
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=16000, task="brand_guidelines")
 
         logging.info("Applying brand guidelines to response...")
 
@@ -1717,7 +1717,7 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     if need_brand_guidelines==1 and task!="follow_up":
         logging.info("Applying brand guidelines to response...")
-        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations, audience_index=audience_index)
+        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
         reply_with_citations = replace_em_dashes(reply_with_citations)
 
     else:
@@ -1982,6 +1982,7 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
     Returns:
         tuple: (generated_title, followup_questions, llm_logs)
     """
+    FOLLOWUP_HARD_TIMEOUT = 60  # Hard deadline in seconds — kills hung LLM calls
     start_time = time.time()
     logging.info("Generating follow-up questions (direct LLM call - no RAG)")
     
@@ -2004,15 +2005,23 @@ def generate_followup_questions(query, audiences_list, formatted_responses, task
         
         # Get LLM instance - direct call, no RAG pipeline
         # Use task='follow_up' for correct timeout (45s) instead of default 'response' (360s)
-        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000, task='follow_up')
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(task='follow_up')
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(followup_prompt)
         
         logging.info(f"Calling LLM for follow-up generation (input tokens: {input_tokens})")
         
-        # Make direct LLM call - bypasses vector store, embeddings, retrieval
-        response_obj = llm.complete(followup_prompt)
+        # Make direct LLM call with hard timeout wrapper.
+        # The httpx/SDK timeout can be bypassed when APIM keeps the TCP connection alive,
+        # so we use ThreadPoolExecutor as an application-level kill switch.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(llm.complete, followup_prompt)
+            try:
+                response_obj = future.result(timeout=FOLLOWUP_HARD_TIMEOUT)
+            except FuturesTimeoutError:
+                logging.error(f"Follow-up LLM call exceeded hard timeout of {FOLLOWUP_HARD_TIMEOUT}s — aborting")
+                raise TimeoutError(f"Follow-up LLM call hung for >{FOLLOWUP_HARD_TIMEOUT}s (hard timeout enforced)")
         followup_response_str = str(response_obj.text).strip()
 
         # Validate follow-up response
@@ -2097,6 +2106,7 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
     Returns:
         Tuple of (generated_title, followup_questions, llm_logs)
     """
+    FOLLOWUP_HARD_TIMEOUT = 60  # Hard deadline in seconds — kills hung LLM calls
     start_time = time.time()
     logging.info("Generating follow-up questions for unified message (direct LLM call)")
     
@@ -2110,16 +2120,24 @@ def generate_followup_questions_unified(query, unified_response, task_type, unif
             task_type=task_type
         )
         
-        # Get LLM instance
-        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000)
+        # Get LLM instance — use follow_up task for correct timeout and reduced retries
+        llm, aoai_endpoint, deployment_name = get_llm_chat_instance(maxTokens=2000, task='follow_up')
         
         # Calculate input tokens
         input_tokens = num_tokens_from_string(followup_prompt)
         
         logging.info(f"Calling LLM for unified follow-up generation (input tokens: {input_tokens})")
         
-        # Make direct LLM call
-        response = llm.complete(followup_prompt)
+        # Make direct LLM call with hard timeout wrapper.
+        # The httpx/SDK timeout can be bypassed when APIM keeps the TCP connection alive,
+        # so we use ThreadPoolExecutor as an application-level kill switch.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(llm.complete, followup_prompt)
+            try:
+                response = future.result(timeout=FOLLOWUP_HARD_TIMEOUT)
+            except FuturesTimeoutError:
+                logging.error(f"Unified follow-up LLM call exceeded hard timeout of {FOLLOWUP_HARD_TIMEOUT}s — aborting")
+                raise TimeoutError(f"Unified follow-up LLM call hung for >{FOLLOWUP_HARD_TIMEOUT}s (hard timeout enforced)")
         followup_response_str = str(response.text).strip()
 
         # Validate follow-up response - raises EmptyResponseError if None/empty
@@ -2332,7 +2350,7 @@ async def run_multi_audience_queries(
             audience_id = audience['audience_id']
             audience_selected = audience['audience_selected']
             
-            logging.info(f"Processing audience - Row Key: {audience_row_key}, ID: {audience_id}, Selected: {audience_selected}, Endpoint Index: {audience_index}")
+            logging.info(f"Processing audience - Row Key: {audience_row_key}, ID: {audience_id}, Selected: {audience_selected}, Audience Index: {audience_index}")
             
             # Get the current event loop
             loop = asyncio.get_running_loop()
