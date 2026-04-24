@@ -679,6 +679,22 @@ def blockquotes_formatting(html: str) -> str:
         logging.error(f"Error in convert_blockquotes: {e}")
         return html  # Return original html as fallback
 
+def _add_class_preserving_attrs(html: str, tag: str, class_name: str) -> str:
+    if not html or not isinstance(html, str):
+        return html
+    
+    pattern = f'<{tag}(?:\\s+[^/>]*?)?>'  # Match tag with optional attributes
+    def replacer(match):
+        tag_str = match.group(0)
+        if 'class=' in tag_str:
+            # Append to existing class attribute
+            return tag_str.replace('class="', f'class="{class_name} ', 1)
+        else:
+            # Add new class before closing >
+            return tag_str[:-1] + f' class="{class_name}">'
+    return re.sub(pattern, replacer, html, flags=re.IGNORECASE)
+
+
 def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
     """
     Convert markdown text to styled HTML with CSS classes.
@@ -709,19 +725,20 @@ def replace_format_reply(text: str, markdown_formatting: bool = True) -> str:
         else:
             output = text
 
-        output = output.replace('<table>', '<table class="bot-response-table">') \
-            .replace('<tr>', '<tr class="bot-response-row">') \
-            .replace('<th>', '<th class="bot-response-header">') \
-            .replace('<td>', '<td class="bot-response-cell">')
+        # Use regex to handle tags with attributes (e.g., <th style="...">) while preserving existing inline styles
+        output = _add_class_preserving_attrs(output, 'table', 'bot-response-table')
+        output = _add_class_preserving_attrs(output, 'tr', 'bot-response-row')
+        output = _add_class_preserving_attrs(output, 'th', 'bot-response-header')
+        output = _add_class_preserving_attrs(output, 'td', 'bot-response-cell')
 
-        output = output.replace('<p>', '<p class="bot-response-paragraph">')
+        output = _add_class_preserving_attrs(output, 'p', 'bot-response-paragraph')
 
         for h in range(1, 7):
-            output = output.replace(f'<h{h}>', f'<h{h} class="bot-response-heading bot-response-h{h}">')
+            output = _add_class_preserving_attrs(output, f'h{h}', f'bot-response-heading bot-response-h{h}')
 
-        output = output.replace('<ul>', '<ul class="bot-response-list">')
-        output = output.replace('<ol>', '<ol class="bot-response-list bot-response-ordered">')
-        output = output.replace('<li>', '<li class="bot-response-list-item">')
+        output = _add_class_preserving_attrs(output, 'ul', 'bot-response-list')
+        output = _add_class_preserving_attrs(output, 'ol', 'bot-response-list bot-response-ordered')
+        output = _add_class_preserving_attrs(output, 'li', 'bot-response-list-item')
 
         output = f'<div class="bot-response-content">{output}</div>'
 
