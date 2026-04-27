@@ -64,7 +64,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
         allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
-        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema FROM [{PromptTable}]"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema, [Badge], [Subtitle] FROM [{PromptTable}]"
         cursor.execute(sql_query)
         columns = [col[0] for col in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
@@ -123,6 +123,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
                 "prompt": row["Prompt_HTML"],
                 "order": row["Order"],
                 "group": row["Group"],
+                "badge": row.get("Badge"),
+                "subtitle": row.get("Subtitle"),
                 "prompt_schema": prompt_schema
             }
 
