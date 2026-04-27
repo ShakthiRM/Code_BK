@@ -609,7 +609,7 @@ def render_section_content(
     section_layout = normalize_key(section.get("layout") or "card")
     section_title = section.get("title") or ""
     output_only_sql_content = is_output_format_section(section)
-    show_field_label = output_only_sql_content or is_unique_value_proposition_section(section)
+    show_field_label = True
 
     for field in section.get("fields", []):
         field_id = field.get("id")
@@ -622,6 +622,47 @@ def render_section_content(
         value = form_data.get(field_id)
         lookup_rule = resolve_lookup_rule(section, field, normalized_lookup_config)
 
+        # --- FIX 1: extract value/followUp from dict fields (e.g. NPB009) ---
+        follow_up_text = None
+        if isinstance(value, dict) and field_type != "kpi_grid":
+            follow_up_text = value.get("followUp")
+            value = value.get("value", "")
+
+        # Handle JSON-encoded list strings (e.g. '["OP010","OP011"]')
+        if isinstance(value, str) and value.strip().startswith("["):
+            try:
+                parsed = json.loads(value)
+                if isinstance(parsed, list):
+                    value = parsed
+            except (json.JSONDecodeError, ValueError):
+                pass
+
+        # --- FIX 2: flatten list-of-scalars or lookup each item individually ---
+        if isinstance(value, list) and field_type != "kpi_grid" and section_layout != "table":
+            if value and all(isinstance(v, (str, int, float)) for v in value):
+                if lookup_rule:
+                    for item_value in value:
+                        render_lookup_enriched_value(
+                            html_parts,
+                            field,
+                            item_value,
+                            lookup_rule,
+                            lookup_connection,
+                            connection_factory,
+                            lookup_cache,
+                            field_label=field_label,
+                            use_bullets=not output_only_sql_content,
+                            include_label=show_field_label,
+                            include_primary_value=not output_only_sql_content,
+                        )
+                        show_field_label = False
+                    if follow_up_text:
+                        append_content(html_parts, follow_up_text)
+                    continue
+                else:
+                    resolved_items = [str(resolve_option_label(field, v)) for v in value]
+                    value = ", ".join(resolved_items)
+
         if field_type == "kpi_grid":
             render_kpi_grid(
                 html_parts,
@@ -632,7 +673,7 @@ def render_section_content(
                 connection_factory,
                 lookup_cache,
             )
-        elif value in (None, "", [], {}):
+        elif not value:
             continue
         elif section_layout == "table" and isinstance(value, list):
             render_table_field(html_parts, section_title, field, value)
@@ -650,6 +691,10 @@ def render_section_content(
                 include_label=show_field_label,
                 include_primary_value=not output_only_sql_content,
             )
+
+        # --- FIX 3: append follow-up text if extracted from dict value ---
+        if follow_up_text:
+            append_content(html_parts, follow_up_text)
 
     repeat = section.get("repeatableGroup")
     if repeat:
