@@ -1574,35 +1574,44 @@ def get_share_session_history(share_session_id, audience_row_key):
 
 
 
-def get_task_critical_instructions(task_type):
+def get_task_critical_instructions(task_type, tasks=None):
     """
-    Get critical instructions for a specific task type.
+    Get critical instructions for a specific task type and task.
 
     Args:
-        task_type (str): Type of task to get instructions for.
+        task_type (str): Type of task (e.g., "Create", "Optimize") mapped to TileName.
+        tasks (str, optional): Specific task name mapped to Task column.
 
     Returns:
         str: Critical instructions text, or empty string if not found.
     """
-    logging.info(f"Fetching task_critical_instructions for task_type: {task_type}")
+    logging.info(f"Fetching task_critical_instructions for task_type: {task_type}, tasks: {tasks}")
 
     try:
         conn = get_sql_connection()  
         cursor = conn.cursor()
 
-        sql_query = f"""
-            SELECT TOP 1 Task_Critical_Instructions
-            FROM {PromptTable}
-            WHERE Task = ?
-        """
-        cursor.execute(sql_query, (task_type,))
+        if tasks:
+            sql_query = f"""
+                SELECT TOP 1 Task_Critical_Instructions
+                FROM {PromptTable}
+                WHERE TileName = ? AND Task = ?
+            """
+            cursor.execute(sql_query, (task_type, tasks))
+        else:
+            sql_query = f"""
+                SELECT TOP 1 Task_Critical_Instructions
+                FROM {PromptTable}
+                WHERE Task = ?
+            """
+            cursor.execute(sql_query, (task_type,))
         row = cursor.fetchone()
 
         if row and row[0]:
-            logging.info(f"Fetched task_critical_instructions for task_type: {task_type}")
+            logging.info(f"Fetched task_critical_instructions for task_type: {task_type}, tasks: {tasks}")
             return row[0]
         else:
-            logging.info(f"No task_critical_instructions found for task_type: {task_type}")
+            logging.info(f"No task_critical_instructions found for task_type: {task_type}, tasks: {tasks}")
             return ""
     except Exception as e:
         logging.error(f"Error fetching task_critical_instructions: {e}")
@@ -1610,6 +1619,49 @@ def get_task_critical_instructions(task_type):
     finally:
         cursor.close()
         conn.close()
+
+
+def get_pre_evaluation_instructions(task_type, tasks):
+    """
+    Get PreEvaluation_Instructions for a specific task type and task name.
+
+    Args:
+        task_type (str): Type of task (maps to TileName column).
+        tasks (str): Task/tile name (maps to Task column).
+
+    Returns:
+        str: PreEvaluation_Instructions text, or empty string if not found.
+    """
+    logging.info(f"Fetching PreEvaluation_Instructions for task_type: {task_type}, tasks: {tasks}")
+    conn = None
+    cursor = None
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        sql_query = f"""
+            SELECT TOP 1 PreEvaluation_Instructions
+            FROM {PromptTable}
+            WHERE Task = ? AND TileName = ?
+        """
+        cursor.execute(sql_query, (task_type, tasks))
+        row = cursor.fetchone()
+
+        if row and row[0]:
+            logging.info(f"[PRE_EVAL_DB] SUCCESS - Fetched PreEvaluation_Instructions for task_type='{task_type}', tasks='{tasks}', length={len(str(row[0]))} chars")
+            logging.info(f"[PRE_EVAL_DB] Content preview: {str(row[0])[:200]}...")
+            return row[0]
+        else:
+            logging.warning(f"[PRE_EVAL_DB] EMPTY - No PreEvaluation_Instructions found for task_type='{task_type}', tasks='{tasks}'. Row={row}")
+            return ""
+    except Exception as e:
+        logging.error(f"Error fetching PreEvaluation_Instructions: {e}")
+        return ""
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 
 # ============================================================================

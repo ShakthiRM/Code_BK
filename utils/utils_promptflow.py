@@ -18,7 +18,7 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_pre_evaluation_instructions
 from utils.utils_email import send_email
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
@@ -536,6 +536,18 @@ def promptflow_local(test_num:int, req):
         # Run queries for all audiences (single or multi)
         logging.info(f"=== RUNNING QUERIES FOR {len(audiences_list)} AUDIENCE(S) ===")
 
+        # Fetch PreEvaluation_Instructions for the current task
+        pre_evaluation_instructions = None
+        logging.info(f"[PRE_EVAL_FETCH] Attempting fetch - task_type='{params.get('task_type')}', tasks='{params.get('tasks', '')}', form_values_present={bool(params.get('form_values'))}")
+        pre_evaluation_instructions = get_pre_evaluation_instructions(
+            params['task_type'], params.get('tasks', '')
+        )
+        if pre_evaluation_instructions:
+            logging.info(f"[PRE_EVAL_FETCH] SUCCESS - Got PreEvaluation_Instructions, length={len(pre_evaluation_instructions)} chars")
+            logging.info(f"[PRE_EVAL_FETCH] Content preview: {pre_evaluation_instructions[:200]}...")
+        else:
+            logging.warning(f"[PRE_EVAL_FETCH] EMPTY - No PreEvaluation_Instructions returned for task_type='{params['task_type']}', tasks='{params.get('tasks', '')}'")
+
         results['retriever_type'] = DEFAULT_RETRIEVER
         # Run queries in parallel (works for both single and multi-audience)
         processed_results, error_message = loop.run_until_complete(
@@ -545,7 +557,8 @@ def promptflow_local(test_num:int, req):
                 conversation=trimmed_conversation,
                 no_of_iterations=int(params['no_of_iterations']),
                 prompt_version=params['prompt_version'],
-                retriever_type=DEFAULT_RETRIEVER
+                retriever_type=DEFAULT_RETRIEVER,
+                pre_evaluation_instructions=pre_evaluation_instructions
             )
         )
         # Extract rag_type from successful metrics - this ensures we get the type that ACTUALLY succeeded,
