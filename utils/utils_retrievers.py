@@ -94,8 +94,11 @@ def get_query_fusion_reranker():
         if _reranker is None:
             
             logger.info(f"Initializing SentenceTransformer reranker (model: cross-encoder/ms-marco-MiniLM-L-6-v2, top_n={top_n})")
+            # Use local model path to avoid network downloads and reduce latency
+            local_model_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "cross-encoder-ms-marco-MiniLM-L-6-v2")
+            model_ref = local_model_path if os.path.isdir(local_model_path) else "cross-encoder/ms-marco-MiniLM-L-6-v2"
             _reranker = SentenceTransformerRerank(
-                model="cross-encoder/ms-marco-MiniLM-L-6-v2",  # Fast, decent quality
+                model=model_ref,
                 top_n=top_n
             )
             logger.info("Reranker initialized successfully")
