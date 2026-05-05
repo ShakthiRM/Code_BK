@@ -31,23 +31,32 @@ def preload_sentence_transformer():
     Size: ~260MB
     Purpose: Reranking retrieved chunks in Query Fusion retriever
     
+    Loads from the local ./models/ directory to avoid network downloads
+    and reduce cold-start latency.
+    
     Raises:
-        Exception: If model download fails
+        Exception: If model loading fails
     """
     try:
         
         logger.info("Importing sentence_transformers...")
         from sentence_transformers import CrossEncoder
         
-        model_name = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-        logger.info(f"Downloading model: {model_name}")
-        logger.info("This may take few minutes on first download...")
+        # Resolve local model path relative to the project root
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        project_root = os.path.dirname(script_dir)
+        local_model_path = os.path.join(project_root, "models", "cross-encoder-ms-marco-MiniLM-L-6-v2")
         
-        # Download and cache the model
-        model = CrossEncoder(model_name, max_length=512)
+        if not os.path.isdir(local_model_path):
+            raise FileNotFoundError(f"Local model not found at: {local_model_path}")
         
-        logger.info("Model downloaded and cached successfully!")
-        logger.info(f"Model loaded: {model_name}")
+        logger.info(f"Loading model from local path: {local_model_path}")
+        
+        # Load from local directory — no network download needed
+        model = CrossEncoder(local_model_path, max_length=512)
+        
+        logger.info("Model loaded successfully from local path!")
+        logger.info(f"Model path: {local_model_path}")
         logger.info("=" * 70)
         
         return True
