@@ -120,6 +120,19 @@ extends:
                   inlineScript: |
                     az acr login --name $(acrName)
 
+              # Download cross-encoder model from Azure Artifacts
+              # Replaces model files previously committed to git.
+              # Uses pipeline's built-in auth — no extra service connections needed.
+              - task: UniversalPackages@0
+                displayName: 'Download cross-encoder model from Azure Artifacts'
+                inputs:
+                  command: 'download'
+                  feedsToUse: 'internal'
+                  vstsFeed: 'AI Apps and Data Science/AMA_PublicPackage'
+                  vstsFeedPackage: 'cross-encoder-ms-marco-minilm-l-6-v2'
+                  vstsPackageVersion: '1.0.0'
+                  downloadDirectory: '$(Build.SourcesDirectory)/models/cross-encoder-ms-marco-MiniLM-L-6-v2'
+
               # Build and push container image
               - task: 1ES.BuildContainerImage@1
                 displayName: 'Build and Push $(imageName):$(imageTag)'
