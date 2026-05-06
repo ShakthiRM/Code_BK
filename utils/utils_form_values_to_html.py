@@ -1,15 +1,19 @@
 import json
 import logging
+import os
 from html import escape
 from typing import Any, Callable, Dict, Iterable, Optional
 
 from utils.utils_connections import get_sql_connection
 
+db_schema = os.getenv("ama_db_schema", "staging")
+PromptTable = os.getenv("PromptTable", "PromptTable_Staging")
+
 PROMPT_SCHEMA_TABLES = (
-    "[dbo].[PromptTable_Staging]",
-    "[staging].[PromptTable_Staging]",
-    "PromptTable_Staging",
-    "staging.PromptTable_Staging",
+    f"[dbo].[{PromptTable}]",
+    f"[{db_schema}].[{PromptTable}]",
+    PromptTable,
+    f"{db_schema}.{PromptTable}",
 )
 PROMPT_TASK_COLUMNS = ("TileName", "TitleName", "Task")
 PROMPT_SCHEMA_COLUMN = "PromptSchema"
@@ -18,17 +22,45 @@ AUDIENCE_SCORING_NOTE = "Use the audience scoring metrics below as the KPI frame
 DEFAULT_LOOKUP_CONFIG = {
     "field_lookups": {
         "output format": {
-            "table": "staging.PromptOutputFormat",
+            "table": f"[{db_schema}].PromptOutputFormat",
             "match_column": "ID",
             "fallback_match_column": "metric",
             "label_column": "metric",
             "description_column": "backend_desc",
             "mode": "field_value",
-        }
+            "fuzzy_match": True,
+        },
+        "tone": {
+            "table": f"[{db_schema}].ToneDefinition",
+            "match_column": "ID",
+            "fallback_match_column": "Tone",
+            "label_column": "Tone",
+            "description_column": "backend_desc",
+            "mode": "field_value",
+            "fuzzy_match": True,
+        },
+        "structure": {
+            "table": f"[{db_schema}].StructureDefinition",
+            "match_column": "ID",
+            "fallback_match_column": "Structure",
+            "label_column": "Structure",
+            "description_column": "backend_desc",
+            "mode": "field_value",
+            "fuzzy_match": True,
+        },
+        "channel": {
+            "table": f"[{db_schema}].ChannelDefinition",
+            "match_column": "ID",
+            "fallback_match_column": "Channel",
+            "label_column": "Channel",
+            "description_column": "backend_desc",
+            "mode": "field_value",
+            "fuzzy_match": True,
+        },
     },
     "field_type_lookups": {
         "kpi_grid": {
-            "table": "staging.AudienceScoremetrics",
+            "table": f"[{db_schema}].AudienceScoremetrics",
             "match_column": "ID",
             "fallback_match_column": "metric",
             "label_column": "metric",
@@ -164,7 +196,8 @@ def render_heading(html_parts: list[str], text: Any, level: int = 2) -> None:
 
 
 def is_output_format_section(section: Dict[str, Any]) -> bool:
-    return normalize_key(section.get("id") or section.get("title")) == "output format"
+    section_key = normalize_key(section.get("id") or section.get("title"))
+    return section_key in ("output format", "style guidelines")
 
 
 def is_audience_perspective_section(section: Dict[str, Any]) -> bool:
@@ -183,6 +216,20 @@ def get_first_present(item: Dict[str, Any], keys: Iterable[str]) -> Any:
     return None
 
 
+def _normalize_for_fuzzy(value: Any) -> str:
+    """Normalize a value for fuzzy LIKE matching by stripping separators."""
+    if value is None:
+        return ""
+    text = str(value).strip().lower()
+    # Replace common separators with % for LIKE pattern
+    for ch in ("_", "-", "/", "\\", "→", ">", "–", "—", " "):
+        text = text.replace(ch, "%")
+    # Collapse multiple % into one
+    while "%%" in text:
+        text = text.replace("%%", "%")
+    return f"%{text.strip('%')}%"
+
+
 def fetch_lookup_row(
     table_name: str,
     match_column: str,
@@ -191,13 +238,14 @@ def fetch_lookup_row(
     connection=None,
     connection_factory: Optional[Callable[[], Any]] = None,
     cache: Optional[dict] = None,
+    fuzzy_match: bool = False,
 ):
     if match_value in (None, "", []):
         return None
 
     cache = cache if cache is not None else {}
     columns = [column for column in columns if column]
-    cache_key = (table_name, match_column, str(match_value), tuple(columns))
+    cache_key = (table_name, match_column, str(match_value), tuple(columns), fuzzy_match)
 
     if cache_key in cache:
         return cache[cache_key]
@@ -217,9 +265,18 @@ def fetch_lookup_row(
 
         cursor = conn.cursor()
         select_list = ", ".join(columns)
+
+        # Try exact match first
         query = f"SELECT TOP 1 {select_list} FROM {table_name} WHERE {match_column} = ?"
         cursor.execute(query, match_value)
         row = cursor.fetchone()
+
+        # If no exact match and fuzzy enabled, try LIKE with normalized pattern
+        if row is None and fuzzy_match:
+            like_pattern = _normalize_for_fuzzy(match_value)
+            query = f"SELECT TOP 1 {select_list} FROM {table_name} WHERE LOWER({match_column}) LIKE ?"
+            cursor.execute(query, like_pattern)
+            row = cursor.fetchone()
 
         if row is None:
             cache[cache_key] = None
@@ -320,14 +377,32 @@ def resolve_lookup_rule(section: Dict[str, Any], field: Dict[str, Any], lookup_c
         if key_value and key_value in group:
             return group[key_value]
 
+    # Fallback: partial match on field label against field_lookups keys
+    # e.g. "Channel / Placement" contains "channel", "Tone of Voice" contains "tone"
+    if label_key:
+        field_lookups = lookup_config.get("field_lookups", {})
+        for lookup_key, lookup_value in field_lookups.items():
+            if lookup_key in label_key or label_key in lookup_key:
+                return lookup_value
+
     return None
 
 
 def resolve_option_label(field: Dict[str, Any], raw_value: Any) -> Any:
-    for option in field.get("options", []):
-        if option.get("value") == raw_value:
-            return option.get("label") or raw_value
+    for source in (field.get("options", []), field.get("checkboxOptions", []), field.get("chips", [])):
+        for option in source:
+            if option.get("value") == raw_value:
+                return option.get("label") or raw_value
     return raw_value
+
+
+def resolve_option_id(field: Dict[str, Any], raw_value: Any) -> Optional[str]:
+    """Resolve the backend ID from the schema option matching the selected value."""
+    for source in (field.get("options", []), field.get("checkboxOptions", []), field.get("chips", [])):
+        for option in source:
+            if option.get("value") == raw_value:
+                return option.get("id")
+    return None
 
 
 def get_selected_kpi_items(field: Dict[str, Any], selected_values: Optional[list[dict]]) -> list[dict]:
@@ -401,30 +476,84 @@ def render_lookup_enriched_value(
                 [lookup_rule.get("description_column"), lookup_rule.get("label_column")]
             )
         )
+        use_fuzzy = lookup_rule.get("fuzzy_match", False)
 
-        lookup_row = fetch_lookup_row(
-            table_name=lookup_rule["table"],
-            match_column=lookup_rule["match_column"],
-            match_value=raw_value,
-            columns=columns,
-            connection=lookup_connection,
-            connection_factory=connection_factory,
-            cache=lookup_cache,
-        )
-
-        if lookup_row is None and lookup_rule.get("fallback_match_column"):
+        # First, try using the option's backend ID (e.g., SD003, TD003, CD005)
+        option_id = resolve_option_id(field, raw_value)
+        if option_id:
             lookup_row = fetch_lookup_row(
                 table_name=lookup_rule["table"],
-                match_column=lookup_rule["fallback_match_column"],
+                match_column=lookup_rule["match_column"],
+                match_value=option_id,
+                columns=columns,
+                connection=lookup_connection,
+                connection_factory=connection_factory,
+                cache=lookup_cache,
+                fuzzy_match=False,
+            )
+
+        # Fallback: try with the raw form value (e.g., "before_after")
+        if lookup_row is None:
+            lookup_row = fetch_lookup_row(
+                table_name=lookup_rule["table"],
+                match_column=lookup_rule["match_column"],
                 match_value=raw_value,
                 columns=columns,
                 connection=lookup_connection,
                 connection_factory=connection_factory,
                 cache=lookup_cache,
+                fuzzy_match=use_fuzzy,
             )
 
+        # Fallback: try with the fallback column (e.g., Tone, Structure, Channel)
+        if lookup_row is None and lookup_rule.get("fallback_match_column"):
+            # Try option_id against fallback column
+            if option_id:
+                lookup_row = fetch_lookup_row(
+                    table_name=lookup_rule["table"],
+                    match_column=lookup_rule["fallback_match_column"],
+                    match_value=option_id,
+                    columns=columns,
+                    connection=lookup_connection,
+                    connection_factory=connection_factory,
+                    cache=lookup_cache,
+                    fuzzy_match=use_fuzzy,
+                )
+
+            # Try raw value against fallback column
+            if lookup_row is None:
+                lookup_row = fetch_lookup_row(
+                    table_name=lookup_rule["table"],
+                    match_column=lookup_rule["fallback_match_column"],
+                    match_value=raw_value,
+                    columns=columns,
+                    connection=lookup_connection,
+                    connection_factory=connection_factory,
+                    cache=lookup_cache,
+                    fuzzy_match=use_fuzzy,
+                )
+
+        # Last resort: try matching with the display label from schema options
+        if lookup_row is None and lookup_rule.get("fallback_match_column"):
+            option_label = resolve_option_label(field, raw_value)
+            if option_label != raw_value:
+                lookup_row = fetch_lookup_row(
+                    table_name=lookup_rule["table"],
+                    match_column=lookup_rule["fallback_match_column"],
+                    match_value=option_label,
+                    columns=columns,
+                    connection=lookup_connection,
+                    connection_factory=connection_factory,
+                    cache=lookup_cache,
+                    fuzzy_match=use_fuzzy,
+                )
+
         if lookup_row:
-            display_value = lookup_row.get(lookup_rule.get("label_column")) or display_value
+            # Only use DB label if schema options didn't resolve a proper label;
+            # schema option labels (e.g. "Included in existing SKU") take priority
+            # over DB label column values (which may contain raw keys with underscores).
+            if display_value == raw_value:
+                display_value = lookup_row.get(lookup_rule.get("label_column")) or display_value
 
     if include_primary_value:
         label_to_use = field_label if include_label else None
@@ -609,12 +738,12 @@ def render_section_content(
     section_layout = normalize_key(section.get("layout") or "card")
     section_title = section.get("title") or ""
     output_only_sql_content = is_output_format_section(section)
-    show_field_label = True
 
     for field in section.get("fields", []):
         field_id = field.get("id")
         field_label = field.get("field")
         field_type = field.get("type")
+        show_field_label = True
 
         if not field_id:
             continue
