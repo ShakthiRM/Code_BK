@@ -19,10 +19,13 @@ PROMPT_TASK_COLUMNS = ("TileName", "TitleName", "Task")
 PROMPT_SCHEMA_COLUMN = "PromptSchema"
 AUDIENCE_SCORING_NOTE = "Use the audience scoring metrics below as the KPI framework for evaluation."
 
+FORM_FIELD_OPTIONS_TABLE = f"[{db_schema}].FormFieldOptions"
+
 DEFAULT_LOOKUP_CONFIG = {
     "field_lookups": {
         "output format": {
-            "table": f"[{db_schema}].PromptOutputFormat",
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "OutputFormat",
             "match_column": "ID",
             "fallback_match_column": "metric",
             "label_column": "metric",
@@ -31,28 +34,41 @@ DEFAULT_LOOKUP_CONFIG = {
             "fuzzy_match": True,
         },
         "tone": {
-            "table": f"[{db_schema}].ToneDefinition",
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "Tone",
             "match_column": "ID",
-            "fallback_match_column": "Tone",
-            "label_column": "Tone",
+            "fallback_match_column": "metric",
+            "label_column": "metric",
             "description_column": "backend_desc",
             "mode": "field_value",
             "fuzzy_match": True,
         },
         "structure": {
-            "table": f"[{db_schema}].StructureDefinition",
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "Structure",
             "match_column": "ID",
-            "fallback_match_column": "Structure",
-            "label_column": "Structure",
+            "fallback_match_column": "metric",
+            "label_column": "metric",
             "description_column": "backend_desc",
             "mode": "field_value",
             "fuzzy_match": True,
         },
         "channel": {
-            "table": f"[{db_schema}].ChannelDefinition",
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "Channel",
             "match_column": "ID",
-            "fallback_match_column": "Channel",
-            "label_column": "Channel",
+            "fallback_match_column": "metric",
+            "label_column": "metric",
+            "description_column": "backend_desc",
+            "mode": "field_value",
+            "fuzzy_match": True,
+        },
+        "business objective": {
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "BusinessObjective",
+            "match_column": "ID",
+            "fallback_match_column": "metric",
+            "label_column": "metric",
             "description_column": "backend_desc",
             "mode": "field_value",
             "fuzzy_match": True,
@@ -60,7 +76,8 @@ DEFAULT_LOOKUP_CONFIG = {
     },
     "field_type_lookups": {
         "kpi_grid": {
-            "table": f"[{db_schema}].AudienceScoremetrics",
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "AudienceScoreMetric",
             "match_column": "ID",
             "fallback_match_column": "metric",
             "label_column": "metric",
@@ -239,13 +256,14 @@ def fetch_lookup_row(
     connection_factory: Optional[Callable[[], Any]] = None,
     cache: Optional[dict] = None,
     fuzzy_match: bool = False,
+    category: Optional[str] = None,
 ):
     if match_value in (None, "", []):
         return None
 
     cache = cache if cache is not None else {}
     columns = [column for column in columns if column]
-    cache_key = (table_name, match_column, str(match_value), tuple(columns), fuzzy_match)
+    cache_key = (table_name, match_column, str(match_value), tuple(columns), fuzzy_match, category)
 
     if cache_key in cache:
         return cache[cache_key]
@@ -266,16 +284,22 @@ def fetch_lookup_row(
         cursor = conn.cursor()
         select_list = ", ".join(columns)
 
+        category_clause = ""
+        category_params = ()
+        if category:
+            category_clause = " AND category = ?"
+            category_params = (category,)
+
         # Try exact match first
-        query = f"SELECT TOP 1 {select_list} FROM {table_name} WHERE {match_column} = ?"
-        cursor.execute(query, match_value)
+        query = f"SELECT TOP 1 {select_list} FROM {table_name} WHERE {match_column} = ?{category_clause}"
+        cursor.execute(query, match_value, *category_params)
         row = cursor.fetchone()
 
         # If no exact match and fuzzy enabled, try LIKE with normalized pattern
         if row is None and fuzzy_match:
             like_pattern = _normalize_for_fuzzy(match_value)
-            query = f"SELECT TOP 1 {select_list} FROM {table_name} WHERE LOWER({match_column}) LIKE ?"
-            cursor.execute(query, like_pattern)
+            query = f"SELECT TOP 1 {select_list} FROM {table_name} WHERE LOWER({match_column}) LIKE ?{category_clause}"
+            cursor.execute(query, like_pattern, *category_params)
             row = cursor.fetchone()
 
         if row is None:
@@ -288,10 +312,11 @@ def fetch_lookup_row(
 
     except Exception as exc:
         logging.warning(
-            "Lookup failed for %s.%s=%s: %s",
+            "Lookup failed for %s.%s=%s (category=%s): %s",
             table_name,
             match_column,
             match_value,
+            category,
             exc,
         )
         cache[cache_key] = None
@@ -490,6 +515,7 @@ def render_lookup_enriched_value(
                 connection_factory=connection_factory,
                 cache=lookup_cache,
                 fuzzy_match=False,
+                category=lookup_rule.get("category"),
             )
 
         # Fallback: try with the raw form value (e.g., "before_after")
@@ -503,6 +529,7 @@ def render_lookup_enriched_value(
                 connection_factory=connection_factory,
                 cache=lookup_cache,
                 fuzzy_match=use_fuzzy,
+                category=lookup_rule.get("category"),
             )
 
         # Fallback: try with the fallback column (e.g., Tone, Structure, Channel)
@@ -518,6 +545,7 @@ def render_lookup_enriched_value(
                     connection_factory=connection_factory,
                     cache=lookup_cache,
                     fuzzy_match=use_fuzzy,
+                    category=lookup_rule.get("category"),
                 )
 
             # Try raw value against fallback column
@@ -531,6 +559,7 @@ def render_lookup_enriched_value(
                     connection_factory=connection_factory,
                     cache=lookup_cache,
                     fuzzy_match=use_fuzzy,
+                    category=lookup_rule.get("category"),
                 )
 
         # Last resort: try matching with the display label from schema options
@@ -546,6 +575,7 @@ def render_lookup_enriched_value(
                     connection_factory=connection_factory,
                     cache=lookup_cache,
                     fuzzy_match=use_fuzzy,
+                    category=lookup_rule.get("category"),
                 )
 
         if lookup_row:
@@ -617,6 +647,7 @@ def render_kpi_grid(
                     connection=lookup_connection,
                     connection_factory=connection_factory,
                     cache=lookup_cache,
+                    category=lookup_rule.get("category"),
                 )
 
         if lookup_row:
