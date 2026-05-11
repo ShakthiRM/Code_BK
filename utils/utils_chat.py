@@ -1515,8 +1515,9 @@ async def _run_parallel_queries(
     # Execute all tasks in parallel
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
-    # Process results
+    # Process results and track iterations that returned None for retry
     execution_rag_type = None
+    none_retry_indices = []  # Track iterations that returned None
     for i, result in enumerate(results):
         if isinstance(result, Exception):
             # Query failed even after retries
@@ -1539,13 +1540,49 @@ async def _run_parallel_queries(
                 "timestamp": datetime.utcnow().isoformat()
             }])
         else:
-            # Query succeeded
+            # Query succeeded — check if response is None
             response_text, metrics, rag_type = result
-            responses.append(response_text)
             all_metrics.append(metrics)
             # Capture rag_type from first successful iteration
-            if execution_rag_type is None:
+            if execution_rag_type is None and rag_type is not None:
                 execution_rag_type = rag_type
+
+            if response_text is None:
+                logging.warning(f"Iteration {i} returned None response, queuing for retry.")
+                none_retry_indices.append(i)
+                responses.append(None)  # Placeholder, will be replaced after retry
+            else:
+                responses.append(response_text)
+
+    # Retry iterations that returned None (single retry)
+    if none_retry_indices:
+        logging.info(f"Retrying {len(none_retry_indices)} iteration(s) that returned None: {none_retry_indices}")
+        retry_tasks = [
+            _execute_query_with_retry_with_history(
+                params=params,
+                iteration=idx,
+            )
+            for idx in none_retry_indices
+        ]
+        retry_results = await asyncio.gather(*retry_tasks, return_exceptions=True)
+
+        for idx, retry_result in zip(none_retry_indices, retry_results):
+            if isinstance(retry_result, Exception):
+                logging.error(f"Retry for iteration {idx} failed with exception: {retry_result}")
+                responses[idx] = "Error generating response. Please try again later."
+                error_message += f"Iteration {idx} retry failed: {str(retry_result)}. "
+            else:
+                retry_response_text, retry_metrics, retry_rag_type = retry_result
+                all_metrics.extend([retry_metrics] if not isinstance(retry_metrics, list) else [retry_metrics])
+                if retry_response_text is not None:
+                    logging.info(f"Retry for iteration {idx} succeeded.")
+                    responses[idx] = retry_response_text
+                    if execution_rag_type is None and retry_rag_type is not None:
+                        execution_rag_type = retry_rag_type
+                else:
+                    logging.error(f"Retry for iteration {idx} still returned None.")
+                    responses[idx] = "Error generating response. Please try again later."
+                    error_message += f"Iteration {idx} returned None after retry. "
 
     return responses, all_metrics, error_message, execution_rag_type
 
