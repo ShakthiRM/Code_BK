@@ -63,6 +63,16 @@ DEFAULT_LOOKUP_CONFIG = {
             "mode": "field_value",
             "fuzzy_match": True,
         },
+        "business objective": {
+            "table": FORM_FIELD_OPTIONS_TABLE,
+            "category": "BusinessObjective",
+            "match_column": "ID",
+            "fallback_match_column": "metric",
+            "label_column": "metric",
+            "description_column": "backend_desc",
+            "mode": "field_value",
+            "fuzzy_match": True,
+        },
     },
     "field_type_lookups": {
         "kpi_grid": {
