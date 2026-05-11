@@ -41,7 +41,7 @@ MAX_UPLOAD_RETRIES = int(os.getenv("MAX_UPLOAD_RETRIES", 3))
 RETRY_DELAY_SECONDS = int(os.getenv("RETRY_DELAY_SECONDS", 2))
 SUPPORTED_EXTENSIONS = ['.pdf', '.docx']
 SUPPORTED_FORMATS = "PDF, DOCX"
-CHARACTER_LIMIT = 7500
+CHARACTER_LIMIT = 30000
 
 
 class ErrorDetail(BaseModel):
@@ -611,7 +611,7 @@ def get_fields_by_section_id(sections, section_id, sub_key=None):
             return {f["id"]: f for f in section.get("fields", [])}
     return {}
 
-def validate_and_extract_content(file_content: bytes, file_name: str, schema_config: dict, template_path: str = "templates", max_pages: int = 3) -> Dict:
+def validate_and_extract_content(file_content: bytes, file_name: str, schema_config: dict, template_path: str = "templates", max_pages: int = 10) -> Dict:
     try:
         # 1. File Size Validation
         if len(file_content) > 30 * 1024 * 1024:

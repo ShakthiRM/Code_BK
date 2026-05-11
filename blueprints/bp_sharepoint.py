@@ -331,7 +331,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
-        extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=3)
+        extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=10)
         
         if not extraction_result.get("success"):
             error_msg = extraction_result.get("error", "Extraction failed")
