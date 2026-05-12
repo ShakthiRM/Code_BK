@@ -21,7 +21,7 @@ AUDIENCE_SCORING_NOTE = "Use the audience scoring metrics below as the KPI frame
 
 FORM_FIELD_OPTIONS_TABLE = f"[{db_schema}].FormFieldOptions"
 
-DEFAULT_LOOKUP_CONFIG = {
+_HARDCODED_LOOKUP_CONFIG = {
     "field_lookups": {
         "output format": {
             "table": FORM_FIELD_OPTIONS_TABLE,
@@ -88,6 +88,45 @@ DEFAULT_LOOKUP_CONFIG = {
         }
     },
 }
+
+
+def _load_lookup_config_from_env() -> Dict[str, Any]:
+    """Load lookup config from the DEFAULT_LOOKUP_CONFIG env var.
+
+    Expected env var value: a JSON string matching the structure of
+    ``_HARDCODED_LOOKUP_CONFIG`` (keys: field_lookups, field_type_lookups,
+    section_lookups, field_id_lookups — each mapping field names to dicts with
+    category, match_column, label_column, etc.).
+
+    If the env var is missing or contains invalid JSON, the hardcoded fallback
+    ``_HARDCODED_LOOKUP_CONFIG`` is returned.  For entries that omit a
+    ``table`` key, the runtime value of ``FORM_FIELD_OPTIONS_TABLE`` is
+    injected automatically.
+    """
+    raw = os.getenv("DEFAULT_LOOKUP_CONFIG")
+    if not raw:
+        return _HARDCODED_LOOKUP_CONFIG
+
+    try:
+        config = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        logging.warning("Failed to parse DEFAULT_LOOKUP_CONFIG env var, using hardcoded fallback")
+        return _HARDCODED_LOOKUP_CONFIG
+
+    # Inject the runtime table name into all lookup entries
+    for group in ("field_lookups", "field_type_lookups", "section_lookups", "field_id_lookups"):
+        group_val = config.get(group, {})
+        if not isinstance(group_val, dict):
+            logging.warning("DEFAULT_LOOKUP_CONFIG group '%s' is not a dict, using hardcoded fallback", group)
+            return _HARDCODED_LOOKUP_CONFIG
+        for entry in group_val.values():
+            if isinstance(entry, dict) and "table" not in entry:
+                entry["table"] = FORM_FIELD_OPTIONS_TABLE
+
+    return config
+
+
+DEFAULT_LOOKUP_CONFIG = _load_lookup_config_from_env()
 
 
 def normalize_key(value: Any) -> str:
@@ -189,9 +228,10 @@ def append_content(html_parts: list[str], value: Any, allow_html: bool = False, 
         html_parts.append(f"<{wrap_tag}>{rendered}</{wrap_tag}>")
 
 
-def append_list_item(html_parts: list[str], label: Optional[str] = None, value: Any = None, allow_html: bool = False) -> None:
+def append_list_item(html_parts: list[str], label: Optional[str] = None, value: Any = None, description: Any = None, allow_html: bool = False) -> None:
     rendered_value = format_value_for_html(value, allow_html=allow_html)
-    if not rendered_value and not label:
+    rendered_description = format_value_for_html(description, allow_html=allow_html)
+    if not rendered_value and not label and not rendered_description:
         return
 
     if label and rendered_value:
@@ -200,6 +240,9 @@ def append_list_item(html_parts: list[str], label: Optional[str] = None, value: 
         item_html = f"<strong>{escape(str(label))}</strong>"
     else:
         item_html = rendered_value
+
+    if rendered_description:
+        item_html += f" - <em>{rendered_description}</em>"
 
     html_parts.append(f"<ul><li>{item_html}</li></ul>")
 
@@ -402,12 +445,12 @@ def resolve_lookup_rule(section: Dict[str, Any], field: Dict[str, Any], lookup_c
         if key_value and key_value in group:
             return group[key_value]
 
-    # Fallback: partial match on field label against field_lookups keys
+    # Fallback: partial match on field id against field_lookups keys
     # e.g. "Channel / Placement" contains "channel", "Tone of Voice" contains "tone"
-    if label_key:
+    if field_id_key:
         field_lookups = lookup_config.get("field_lookups", {})
         for lookup_key, lookup_value in field_lookups.items():
-            if lookup_key in label_key or label_key in lookup_key:
+            if lookup_key in field_id_key or field_id_key in lookup_key:
                 return lookup_value
 
     return None
@@ -420,6 +463,12 @@ def resolve_option_label(field: Dict[str, Any], raw_value: Any) -> Any:
                 return option.get("label") or raw_value
     return raw_value
 
+def resolve_option_description(field: Dict[str, Any], raw_value: Any) -> Any:
+    for source in (field.get("options", []), field.get("checkboxOptions", []), field.get("chips", [])):
+        for option in source:
+            if option.get("value") == raw_value:
+                return option.get("description")
+    return None
 
 def resolve_option_id(field: Dict[str, Any], raw_value: Any) -> Optional[str]:
     """Resolve the backend ID from the schema option matching the selected value."""
@@ -494,6 +543,7 @@ def render_lookup_enriched_value(
 ) -> None:
     lookup_row = None
     display_value = resolve_option_label(field, raw_value)
+    display_description = resolve_option_description(field, raw_value)
 
     if lookup_rule:
         columns = list(
@@ -584,11 +634,12 @@ def render_lookup_enriched_value(
             # over DB label column values (which may contain raw keys with underscores).
             if display_value == raw_value:
                 display_value = lookup_row.get(lookup_rule.get("label_column")) or display_value
+                display_description = None # If lookup row is available, don't show description from frontend schema options
 
     if include_primary_value:
         label_to_use = field_label if include_label else None
         if use_bullets and (label_to_use or display_value):
-            append_list_item(html_parts, label_to_use, display_value)
+            append_list_item(html_parts, label_to_use, display_value, display_description)
         else:
             append_content(html_parts, display_value)
     elif include_label and field_label:
