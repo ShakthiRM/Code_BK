@@ -11,6 +11,15 @@ bp_prompt = func.Blueprint()
 UserAccessEmail=os.getenv("UserAccessEmail","UserAccessEmail")
 PromptTable=os.getenv("PromptTable","PromptTable")
 
+
+def _parse_email_list(raw_value) -> list:
+    """Parse a JSON array string of emails into a normalized lowercase list."""
+    try:
+        return [e.strip().lower() for e in json.loads(raw_value or "[]") if isinstance(e, str) and e.strip()]
+    except (json.JSONDecodeError, TypeError):
+        return []
+
+
 @bp_prompt.function_name(name="FetchPrompts")
 @bp_prompt.route(route="fetch_prompts", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
 def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
@@ -64,7 +73,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         cursor.execute(sql_query_allowed_emails)
         rows_allowed_emails = cursor.fetchall()
         allowed_emails = [row[0].lower().strip() for row in rows_allowed_emails]    
-        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema, [Badge], [Subtitle] FROM [{PromptTable}]"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema, [Badge], [Subtitle], [allowed_users], [restricted_users] FROM [{PromptTable}]"
         cursor.execute(sql_query)
         columns = [col[0] for col in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
@@ -117,13 +126,27 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
                 except (json.JSONDecodeError, TypeError):
                     prompt_schema = None
 
+            prompt_value = row["Prompt_HTML"]
+            badge_value = row.get("Badge")
+
+            # Handle role-based access control
+            allowed_users = _parse_email_list(row.get("allowed_users"))
+            restricted_users = _parse_email_list(row.get("restricted_users"))
+            
+            if not user_email.startswith("v-"):
+                if allowed_users and user_email not in allowed_users:
+                    badge_value, prompt_value, prompt_schema = "coming_soon", "<p>Coming soon</p>", None
+
+                if restricted_users and user_email in restricted_users:
+                    badge_value, prompt_value, prompt_schema = "coming_soon", "<p>Coming soon</p>", None
+
             item = {
                 "id": row["ID"],
                 "title": row["Task"],
-                "prompt": row["Prompt_HTML"],
+                "prompt": prompt_value,
                 "order": row["Order"],
                 "group": row["Group"],
-                "badge": row.get("Badge"),
+                "badge": badge_value,
                 "subtitle": row.get("Subtitle"),
                 "prompt_schema": prompt_schema
             }
