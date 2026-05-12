@@ -1600,6 +1600,19 @@ def apply_brand_guidelines(response_text: str, audience_index: int = None) -> Tu
     """
     start_time = time.time()
 
+    # Early return if response is None, empty, or an error placeholder — no point refining
+    if not response_text or response_text.startswith("Error generating response") or response_text == "Please try again!":
+        logging.warning(f"Skipping brand guidelines — invalid input: '{str(response_text)[:50]}'")
+        return response_text or "Error generating response. Please try again later.", {
+            "brand_guidelines_applied": False,
+            "brand_guidelines_latency_seconds": 0,
+            "brand_guidelines_llm_used": "skipped",
+            "brand_guidelines_input_tokens": 0,
+            "brand_guidelines_output_tokens": 0,
+            "brand_guidelines_success": False,
+            "brand_guidelines_error": "Skipped — input is None/empty/error message"
+        }
+
     try:
         # Load the brand guidelines template
         template = jinja_env.get_template('response_refinement.jinja')
@@ -1737,20 +1750,30 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             logging.info('Single iteration mode')
             final_response = qe_responses[0]
         else:
-            # Summarize multiple responses
+            # Summarize multiple responses — filter out None/error placeholders
             logging.info('Multiple iterations - summarizing responses')
-            llm_summarize, _ = get_llm_chat_instance()
-            embed_model_summarize, _ = get_llm_embed_instance()
-            Settings.llm = llm_summarize
-            Settings.embed_model = embed_model_summarize
+            valid_chunks = [str(resp) for resp in qe_responses if resp is not None and not str(resp).startswith("Error generating response")]
+            if not valid_chunks:
+                logging.warning("All iterations failed — no valid chunks to summarize")
+                final_response = "Error generating response. Please try again later."
+            else:
+                llm_summarize, _ = get_llm_chat_instance()
+                embed_model_summarize, _ = get_llm_embed_instance()
+                Settings.llm = llm_summarize
+                Settings.embed_model = embed_model_summarize
 
-            summarizer = TreeSummarize(verbose=True)
-            final_response = summarizer.get_response(
-                f'Summarize all the individual results that answers the query given: {query}. '
-                f'Put the summarized output in the required format properly. Include all the details.',
-                text_chunks=[str(resp) for resp in qe_responses]
-            )
-            logging.info('Summarization completed')
+                summarizer = TreeSummarize(verbose=True)
+                final_response = summarizer.get_response(
+                    f'Summarize all the individual results that answers the query given: {query}. '
+                    f'Put the summarized output in the required format properly. Include all the details.',
+                    text_chunks=valid_chunks
+                )
+                logging.info('Summarization completed')
+
+        # Guard against None final_response
+        if final_response is None:
+            logging.error("final_response is None after processing — replacing with error message")
+            final_response = "Error generating response. Please try again later."
 
         logging.info(f"Final response length: {len(str(final_response))}")
 
@@ -1770,9 +1793,13 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
     brand_guidelines_metrics = {}
 
     if need_brand_guidelines==1 and task!="follow_up":
-        logging.info("Applying brand guidelines to response...")
-        reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
-        reply_with_citations = replace_em_dashes(reply_with_citations)
+        # Skip brand guidelines if response is an error message — no point refining it
+        if reply_with_citations and not reply_with_citations.startswith("Error generating response") and reply_with_citations != "Please try again!":
+            logging.info("Applying brand guidelines to response...")
+            reply_with_citations, brand_guidelines_metrics = apply_brand_guidelines(reply_with_citations)
+            reply_with_citations = replace_em_dashes(reply_with_citations)
+        else:
+            logging.warning("Skipping brand guidelines — response is an error/fallback message")
 
     else:
         logging.info("!!Skipping brand guidelines evaluation!!")
@@ -2735,8 +2762,8 @@ def format_multi_audience_responses(
     for result_data in processed_results:
         result = result_data.get("result", {})
         
-        # Get unformatted and formatted replies
-        unformatted = result.get("reply", "Error generating response")
+        # Get unformatted and formatted replies — use 'or' to catch None values
+        unformatted = result.get("reply") or "Error generating response"
         formatted = replace_format_reply(format_reply(unformatted))
         
         # Extract LLM logs with robust error handling
