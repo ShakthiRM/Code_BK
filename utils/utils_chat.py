@@ -1201,7 +1201,7 @@ async def _execute_query_with_retry(
         logging.info(f"Retriever Type: {params.retriever_type}")
         logging.info(f"Vector Store TopK: {topK}")
 
-        metrics = []   
+        metrics.clear()   
         start_time = time.time()
         response_text = None
         execution_rag_type = RAG_TYPE
@@ -2536,8 +2536,7 @@ async def run_multi_audience_queries(
     logging.info(f"Multi-audience queries completed. Errors: {error_message or 'None'}")
     
    
-    trace_file = save_trace_to_json(llama_debug, output_dir="traces", filename_prefix="my_trace")
-    
+    trace_file = save_trace_to_json(llama_debug, output_dir="traces", filename_prefix="my_trace")    
     return processed_results, error_message
 
 
