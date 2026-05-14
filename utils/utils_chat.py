@@ -1471,6 +1471,7 @@ async def _execute_query_with_retry(
             llm_deployment_name=deployment_name_chat if 'deployment_name_chat' in locals() else "unknown",
             embed_endpoint=aoai_embed_endpoint if 'aoai_embed_endpoint' in locals() else "unknown",
             embed_deployment_name=deployment_name_embed if 'deployment_name_embed' in locals() else "unknown",
+            query=params.query if 'params' in locals() else "",
             response="",
             attempt_number=1,
             success=False,
