@@ -1461,12 +1461,16 @@ async def _execute_query_with_retry(
         total_time = round(time.time() - start_time, 2)
         logging.error(f"[Iteration {iteration}] FATAL ERROR after {total_time}s - {error_details}", exc_info=True)
 
+        import traceback
+        tb_str = traceback.format_exc()
+        logging.error(f"[Iteration {iteration}] TRACEBACK: {tb_str}")
+
         metrics.append(_collect_llm_metrics(
             start_time=start_time if 'start_time' in locals() else time.time(),
-            llm_endpoint="unknown",
-            llm_deployment_name="unknown",
-            embed_endpoint="unknown",
-            embed_deployment_name="unknown",
+            llm_endpoint=aoai_endpoint if 'aoai_endpoint' in locals() else "unknown",
+            llm_deployment_name=deployment_name_chat if 'deployment_name_chat' in locals() else "unknown",
+            embed_endpoint=aoai_embed_endpoint if 'aoai_embed_endpoint' in locals() else "unknown",
+            embed_deployment_name=deployment_name_embed if 'deployment_name_embed' in locals() else "unknown",
             query=params.query if 'params' in locals() else "",
             response="",
             attempt_number=1,
