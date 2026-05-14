@@ -960,6 +960,8 @@ def generate_html_prompt(
         html.append("<hr/>")
 
         for section in schema.get("sections", []):
+            if section.get("in_prompt") is False:
+                continue
             title = section.get("title")
             section_html: list[str] = []
 
