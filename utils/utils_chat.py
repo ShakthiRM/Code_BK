@@ -1413,6 +1413,8 @@ async def _execute_query_with_retry(
             response = query_engine.query(params.query)
             response_text = str(response.response)
 
+            logging.info(f"[Iteration {iteration}] Raw response.response type: {type(response.response)}, value: '{str(response.response)[:200]}'")
+
             response_text = validate_llm_response(
                 response_text,
                 context=f"Function RAG iteration {iteration}"
