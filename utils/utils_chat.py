@@ -559,6 +559,13 @@ def convert_html_to_markdown(html_content: str) -> str:
         markdown_output = html_content  # Fallback to original HTML if conversion fails
     return markdown_output
 
+def clean_table_empty_cells(text: str) -> str:
+    """
+    Remove lone commas from empty markdown table cells.
+    """
+    return re.sub(r'(?<=\|)\s*,\s*(?=\|)', ' ', text)
+
+
 def format_reply(reply: str) -> str:
     """
     Format and clean an LLM reply for display.
@@ -571,6 +578,7 @@ def format_reply(reply: str) -> str:
     """
     reply = clean_markdown(reply)
     reply = reply.replace("|\n\n|", "|\n|").strip('assistant:').strip()
+    reply = clean_table_empty_cells(reply)
     return reply
 
 def convert_dash_bullets(html: str) -> str:
