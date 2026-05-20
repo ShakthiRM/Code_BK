@@ -20,6 +20,7 @@ from llama_index.core import VectorStoreIndex, Settings
 from llama_index.core.response_synthesizers import TreeSummarize
 from llama_index.core.prompts import PromptTemplate
 from llama_index.core.callbacks import CallbackManager, TokenCountingHandler
+from llama_index.core.schema import QueryBundle
 from tenacity import retry, stop_after_attempt, wait_exponential, before_sleep_log, RetryCallState
 
 from utils.utils_app import MIN_REPLY_LENGTH, validate_llm_response, EmptyResponseError
@@ -94,6 +95,7 @@ DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
 DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "3"))
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 RAG_TYPE = os.getenv("RAG_TYPE", "azure_function")
+DEFAULT_QUERY_EMBEDDING_MAX_LENGTH = int(os.getenv("DEFAULT_QUERY_EMBEDDING_MAX_LENGTH", "10000"))
 
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 default_static_prompt= "{'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}"
@@ -1417,8 +1419,15 @@ async def _execute_query_with_retry(
             )
 
             token_counter.reset_counts()
+                
+            safe_embed_string = params.query[:DEFAULT_QUERY_EMBEDDING_MAX_LENGTH]
+            query_bundle = QueryBundle(
+                query_str=params.query,                   # The FULL massive query goes to GPT-4.1
+                custom_embedding_strs=[safe_embed_string] # The SAFE truncated query goes to ada-002
+            )
+            logging.info(f"[Iteration {iteration}] Executing query with safe embedding truncation (original len: {len(params.query)}, embed len: {len(safe_embed_string)})")
 
-            response = query_engine.query(params.query)
+            response = query_engine.query(query_bundle)
             response_text = str(response.response)
 
             logging.info(f"[Iteration {iteration}] Raw response.response type: {type(response.response)}, value: '{str(response.response)[:200]}'")
