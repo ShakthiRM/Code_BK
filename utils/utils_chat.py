@@ -95,6 +95,7 @@ DEFAULT_RETRIEVER = os.getenv("DEFAULT_RETRIEVER", "simple")
 DEFAULT_PROMPT_VERSION = int(os.getenv("DEFAULT_PROMPT_VERSION", "3"))
 need_brand_guidelines = int(os.getenv("brand_guidelines", 1))
 RAG_TYPE = os.getenv("RAG_TYPE", "azure_function")
+DEFAULT_QUERY_EMBEDDING_MAX_LENGTH = int(os.getenv("DEFAULT_QUERY_EMBEDDING_MAX_LENGTH", "10000"))
 
 jinja_env = Environment(loader=FileSystemLoader('templates'))
 default_static_prompt= "{'title':'Unified Message','Question':'Create a single optimized message that effectively addresses both audience perspectives.'}"
@@ -1411,7 +1412,7 @@ async def _execute_query_with_retry(
 
             token_counter.reset_counts()
                 
-            safe_embed_string = params.query[:30000]
+            safe_embed_string = params.query[:DEFAULT_QUERY_EMBEDDING_MAX_LENGTH]
             query_bundle = QueryBundle(
                 query_str=params.query,                   # The FULL massive query goes to GPT-4.1
                 custom_embedding_strs=[safe_embed_string] # The SAFE truncated query goes to ada-002
