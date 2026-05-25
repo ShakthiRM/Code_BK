@@ -5,6 +5,7 @@ import logging
 
 from utils.utils_chat import generate_followup_questions
 from utils.utils_db import update_followup_questions, update_followup_error
+from utils.utils_observability import trace_operation
 
 bp_followup = func.Blueprint()
 
@@ -98,14 +99,19 @@ def generate_followup_endpoint(req: func.HttpRequest) -> func.HttpResponse:
         logging.info(f"Generating follow-ups for row_key: {row_key}, chat_session_id: {chat_session_id}")
 
         # Generate follow-up questions using existing function
-        generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
-            query=query,
-            audiences_list=[{"audience_selected": audience_selected, "audience_row_key": audience_row_key}], 
-            formatted_responses=[{"reply_unformatted": response_unformatted}],
-            task_type=task_type,
-            conversation=conversation,
-            prompt_version=prompt_version
-        )
+        with trace_operation("followup_generation", {
+            "query": query[:200],
+            "audience": audience_selected,
+            "task_type": task_type,
+        }):
+            generated_title, followup_questions, followup_llm_logs = generate_followup_questions(
+                query=query,
+                audiences_list=[{"audience_selected": audience_selected, "audience_row_key": audience_row_key}], 
+                formatted_responses=[{"reply_unformatted": response_unformatted}],
+                task_type=task_type,
+                conversation=conversation,
+                prompt_version=prompt_version
+            )
 
         # Update database with follow-up questions and logs
         update_followup_questions(
