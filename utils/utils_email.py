@@ -9,6 +9,7 @@ from utils.utils_db import get_impact_tracker_tasks, db_schema
 from tests.test_data import HEALTH_CHECK_EMAIL_RECIPIENTS
 
 from utils.utils_secure_azure_credential import get_secure_credential
+from utils.utils_disclaimer import RESPONSIBLE_AI_DISCLAIMER_BODY_HTML
 """
 Utils Email Module
 ==================
@@ -189,7 +190,8 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 'audience_selected': audience_selected,
                 'multi_audience_responses': [(audience_formatted_name, id_responsehtml[0], id_responsehtml[1]) for audience_formatted_name, id_responsehtml in zip(audience_selected.split(";"), multi_audience_responses.items())],
                 'similarities_differences': similarities_differences,
-                'timestamp': now_pacific_str
+                'timestamp': now_pacific_str,
+                'responsible_ai_disclaimer_html': RESPONSIBLE_AI_DISCLAIMER_BODY_HTML,
             }
 
             # Format audience names for subject line
@@ -204,7 +206,8 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 'query': query,
                 'audience_selected': audience_selected,
                 'reply_formatted': reply_formatted,
-                'timestamp': now_pacific_str
+                'timestamp': now_pacific_str,
+                'responsible_ai_disclaimer_html': RESPONSIBLE_AI_DISCLAIMER_BODY_HTML,
             }
 
             subject = f"AI Messaging Assistant - {audience_selected} - {now_pacific_str}"
