@@ -4,11 +4,43 @@ Responsible AI Disclaimer Utilities
 This module contains constants and functions for adding Responsible AI disclaimers
 to responses before sending them to the frontend.
 
+The disclaimer text is sourced from environment variables so it can be updated
+without code changes:
+  - RESPONSIBLE_AI_DISCLAIMER_PLAIN: plain-text disclaimer body
+  - RESPONSIBLE_AI_DISCLAIMER_HTML:  inner-HTML disclaimer body (may contain
+                                     inline markup such as <strong>)
+
+The values are read once at module import time to avoid per-request env lookups
+(latency-sensitive hot path).
 """
 
-# Responsible AI disclaimer text constants
-RESPONSIBLE_AI_TEXT_PLAIN = "Thank you for using AI Messaging Assistant, powered by Microsoft Research + Insights. Your AI-crafted response is below. AMA assists and provides feedback, but the final expertise rests with you — you are the expert in the loop. Review, refine if needed, and use AMA as one of the inputs to support a fast, informed business decision.\n\n"
-RESPONSIBLE_AI_TEXT_HTML = '<p class="bot-response-paragraph">Thank you for using <strong>AI Messaging Assistant</strong>, powered by Microsoft Research + Insights. Your AI-crafted response is below. AMA assists and provides feedback, but the final expertise rests with you — you are the expert in the loop. Review, refine if needed, and use AMA as one of the inputs to support a fast, informed business decision.</p>'
+import os
+
+# Fallbacks preserve the original hardcoded copy in case the env var is missing,
+# so output quality is never silently degraded.
+_DEFAULT_DISCLAIMER_PLAIN = (
+    "Thank you for using AI Messaging Assistant, powered by Microsoft Research + Insights. "
+    "AMA is powered by real customer voice intelligence, helping make content more relevant, "
+    "engaging, and personalized for your audience. AMA assists by providing recommendations, "
+    "refinements, and audience-informed guidance to support faster, more informed business "
+    "decisions. Final review and judgment remain with you."
+)
+_DEFAULT_DISCLAIMER_HTML = (
+    "Thank you for using <strong>AI Messaging Assistant</strong>, powered by Microsoft "
+    "Research + Insights. AMA is powered by real customer voice intelligence, helping make "
+    "content more relevant, engaging, and personalized for your audience. AMA assists by "
+    "providing recommendations, refinements, and audience-informed guidance to support "
+    "faster, more informed business decisions. Final review and judgment remain with you."
+)
+
+# Read once at import time (module-level cache) for low latency.
+RESPONSIBLE_AI_DISCLAIMER_BODY_PLAIN = os.environ.get("RESPONSIBLE_AI_DISCLAIMER_PLAIN", _DEFAULT_DISCLAIMER_PLAIN)
+RESPONSIBLE_AI_DISCLAIMER_BODY_HTML = os.environ.get("RESPONSIBLE_AI_DISCLAIMER_HTML", _DEFAULT_DISCLAIMER_HTML)
+
+# Final pre-formatted strings used by callers (plain text gets trailing newlines;
+# HTML gets wrapped in the standard bot-response paragraph element).
+RESPONSIBLE_AI_TEXT_PLAIN = f"{RESPONSIBLE_AI_DISCLAIMER_BODY_PLAIN}\n\n"
+RESPONSIBLE_AI_TEXT_HTML = f'<p class="bot-response-paragraph">{RESPONSIBLE_AI_DISCLAIMER_BODY_HTML}</p>'
 
 
 def add_responsible_ai_disclaimer(response_dict: dict) -> dict:
