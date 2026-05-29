@@ -7,12 +7,21 @@ import json
 import logging
 import os
 import pyodbc
+import threading
+import uuid
 
 from utils.utils_blob import upload_blob_data, BlobServiceClient
 from utils.utils_connections import get_sql_connection
 from utils.utils_creds import request_user_delegation_key
+from utils.utils_db import insert_upload_record, update_upload_status
 from utils.utils_image import  process_single_image_async,update_sql_table_image
+from utils.utils_Image_extraction import (
+    MAX_IMAGES,
+    async_upload_image_and_update,
+    validate_and_extract_image_content,
+)
 from utils.utils_secure_azure_credential import get_secure_credential
+from utils.utils_sharepoint import ErrorDetail, ErrorResponse
 
 bp_image = func.Blueprint()
 
@@ -20,6 +29,189 @@ bp_image = func.Blueprint()
 ImageContent=os.getenv("ImageContent", "ImageContent")
 
 #--------------------------------Image Concept-------------------------------------
+
+#------------------ Validate and Extract Images ----------------------
+@bp_image.function_name(name="ValidateAndExtractImages")
+@bp_image.route(route="validate_and_extract_images", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Validate uploaded images (size, extension, blank check), extract structured
+    per-option metadata via a SINGLE multi-image vision LLM call (so the model
+    sees all options together and labels them Option 1..N in upload order),
+    log to the DocUpload table, and asynchronously push the originals to the
+    `User Uploaded Images` SharePoint folder.
+
+    Form fields:
+      - images     : 1..MAX_IMAGES file parts
+      - user_email : str (required)
+    """
+    def _map_error_code(error_msg: str) -> tuple[int, str]:
+        msg = (error_msg or "").lower()
+        if any(w in msg for w in ["too large", "exceeds", "limit"]):
+            return 413, "FILE_TOO_LARGE"
+        if any(w in msg for w in ["unsupported", "format"]):
+            return 415, "UNSUPPORTED_FILE_TYPE"
+        if any(w in msg for w in ["blank", "empty", "corrupted", "unreadable"]):
+            return 422, "INVALID_IMAGE_CONTENT"
+        return 400, "VALIDATION_ERROR"
+
+    try:
+        form_data = req.form
+        files = req.files
+
+        uploaded_images = files.getlist("images") if "images" in files else []
+        uploaded_images = [f for f in uploaded_images if f and f.filename]
+
+        if not uploaded_images:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(
+                    code="VALIDATION_ERROR", message="At least one image is required (field 'images')."
+                )).model_dump()),
+                status_code=400, mimetype="application/json",
+            )
+
+        if len(uploaded_images) > MAX_IMAGES:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(
+                    code="TOO_MANY_IMAGES",
+                    message=f"Max {MAX_IMAGES} images per request (received {len(uploaded_images)})."
+                )).model_dump()),
+                status_code=400, mimetype="application/json",
+            )
+
+        user_email = form_data.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps(ErrorResponse(success=False, error=ErrorDetail(
+                    code="VALIDATION_ERROR", message="user_email required"
+                )).model_dump()),
+                status_code=400, mimetype="application/json",
+            )
+
+        # Read all images up-front (need bytes for both LLM + background upload)
+        # and create one DocUpload audit row per file.
+        prepared = []
+        for f in uploaded_images:
+            file_name = f.filename
+            file_content = f.read()
+            file_ext = os.path.splitext(file_name)[1].lstrip(".").lower()
+            doc_id = str(uuid.uuid4())
+            try:
+                insert_upload_record(
+                    doc_id=doc_id, user_email=user_email,
+                    file_name=file_name, file_type=file_ext,
+                )
+            except Exception as ins_err:
+                logging.error(f"[IMG_VALIDATE_EXTRACT] insert_upload_record failed: {ins_err}")
+            prepared.append({
+                "doc_id": doc_id, "file_name": file_name,
+                "file_content": file_content,
+            })
+
+        logging.info(
+            f"[IMG_VALIDATE_EXTRACT] Processing {len(prepared)} image(s) (user={user_email})"
+        )
+
+        # Single multi-image vision call; preserves cross-option ordering.
+        extraction = validate_and_extract_image_content(
+            images=[
+                {"file_name": p["file_name"], "file_content": p["file_content"]}
+                for p in prepared
+            ],
+        )
+
+        # Index DocUpload rows by file_name for quick lookup.
+        by_name = {p["file_name"]: p for p in prepared}
+
+        # --- Validation failures: mark each affected DocUpload row as failed.
+        validation_errors_out = []
+        for v_err in extraction.get("validation_errors", []) or []:
+            f_name = v_err.get("file_name")
+            err_msg = v_err.get("error") or "Image validation failed."
+            sc, ec = _map_error_code(err_msg)
+            item = by_name.get(f_name)
+            if item is not None:
+                try:
+                    update_upload_status(
+                        item["doc_id"], user_email, status="failed", file_name=f_name,
+                        error_message=err_msg, status_code=sc,
+                        extraction_status="failed", extraction_status_code=sc,
+                    )
+                except Exception as db_err:
+                    logging.error(f"[IMG_VALIDATE_EXTRACT] DB update (failed) error: {db_err}")
+            validation_errors_out.append({
+                "doc_id": item["doc_id"] if item else None,
+                "file_name": f_name,
+                "error": {"code": ec, "message": err_msg},
+            })
+
+        # --- Batch-level failure (e.g. all images invalid, template error, LLM error)
+        if not extraction.get("success"):
+            err_msg = extraction.get("error", "Extraction failed")
+            sc, ec = _map_error_code(err_msg)
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False,
+                    "count": len(prepared),
+                    "options": [],
+                    "validation_errors": validation_errors_out,
+                    "error": {"code": ec, "message": err_msg},
+                }, ensure_ascii=False),
+                status_code=sc if sc >= 400 else 422,
+                mimetype="application/json",
+            )
+
+        # --- Successful options: mark each row pending_upload + fire background upload
+        options_out = []
+        for opt in extraction.get("options", []) or []:
+            f_name = opt.get("file_name")
+            item = by_name.get(f_name)
+            if item is None:
+                # Defensive: model returned an unknown file_name; skip DB/upload
+                options_out.append({**opt, "doc_id": None})
+                continue
+
+            doc_id = item["doc_id"]
+            try:
+                update_upload_status(
+                    doc_id=doc_id, file_name=f_name, user_email=user_email,
+                    status="pending_upload", status_code=200,
+                    extraction_status="success", extraction_status_code=200,
+                    upload_status="pending",
+                )
+            except Exception as db_err:
+                logging.error(f"[IMG_VALIDATE_EXTRACT] DB update (pending_upload) error: {db_err}")
+
+            threading.Thread(
+                target=async_upload_image_and_update,
+                args=(doc_id, f_name, item["file_content"], user_email),
+                daemon=False,
+            ).start()
+
+            options_out.append({"doc_id": doc_id, **opt})
+
+        any_success = len(options_out) > 0
+        status_code = 200 if any_success else 422
+
+        return func.HttpResponse(
+            json.dumps({
+                "success": any_success,
+                "count": len(prepared),
+                "options": options_out,
+                "validation_errors": validation_errors_out,
+            }, ensure_ascii=False),
+            status_code=status_code, mimetype="application/json",
+        )
+
+    except Exception as e:
+        logging.error(f"[IMG_VALIDATE_EXTRACT] CRITICAL ERROR: {str(e)}", exc_info=True)
+        return func.HttpResponse(
+            json.dumps(ErrorResponse(success=False, error=ErrorDetail(
+                code="INTERNAL_SERVER_ERROR", message=str(e)
+            )).model_dump()),
+            status_code=500, mimetype="application/json",
+        )
+
 
 #------------------ Upload Images----------------------
 @bp_image.function_name(name="UploadImages")
