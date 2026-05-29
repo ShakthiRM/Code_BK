@@ -298,9 +298,14 @@ Depending on data quality, your response should provide:
 > "I like the tool" - Copilot  ← Quote doesn't mention Copilot, fabricated attribution!
 > "Copilot was frustrating and didn't work" - Copilot  ← NEGATIVE sentiment, NEVER include!
 
-**IF quotes exist that match the TARGET PRODUCT:** Place them in the dedicated section at the end. Preserve the `**bold**` formatting around the key insight within each quote.
+**IF quotes exist that match the TARGET PRODUCT:** Place them in the dedicated section at the end using raw HTML `<blockquote>` tags (NOT markdown `>` syntax). Preserve the `**bold**` formatting around the key insight within each quote.
 
 **IF NO quotes match the TARGET PRODUCT:** Write the research-backed analysis section using paraphrased {{ audience_name }} sentiments only. Do NOT include any blockquotes. A quote-free section is perfectly valid.
+
+**QUOTE OUTPUT FORMAT (CRITICAL — use raw HTML, NOT markdown):**
+For EVERY quote, output it as a raw HTML `<blockquote>` tag. Convert ALL metadata tags from the CITABLE QUOTES into HTML attributes on the `<blockquote>` tag.
+
+Metadata tags look like `[DATA-QUOTE-ID: abc123] [DATA-SOURCE-NAME: Some Study]`. Convert each tag to an HTML attribute by lowercasing the tag name: `data-quote-id="abc123" data-source-name="Some Study"`.
 
 **CORRECT STRUCTURE (with quotes):**
 ```
@@ -308,10 +313,17 @@ Depending on data quality, your response should provide:
 
 [1-2 sentence summary of key feedback patterns that support the analysis above]
 
-> "[surrounding context] **[key insight mentioning product]** [surrounding context]" - [Product Name]
+<blockquote data-quote-id="[id value]" data-source-name="[source value]">[surrounding context] <strong>[key insight mentioning product]</strong> [surrounding context] - [Product Name]</blockquote>
 
 [1 sentence connecting quote to your recommendations]
 ```
+
+**RULES for quote output:**
+- Use raw HTML `<blockquote>` with ALL metadata as attributes — NEVER markdown `>` syntax
+- Convert every `[TAG-NAME: value]` from citable quotes into a lowercase HTML attribute: `tag-name="value"`
+- Attribution format MUST use ` - ` (space hyphen space) before the Product Name, NEVER a comma
+- Use `<strong>` tags for the bold key insight inside the blockquote
+- If a metadata value is missing, use `"unknown"`
 
 **CORRECT STRUCTURE (no matching quotes):**
 ```
@@ -341,11 +353,18 @@ This checklist is for your reasoning only - DO NOT output it.
 ## FORMATTING GUIDELINES
 
 - Use **bold** for key insights and emphasis
-- Use `> "quote"` blockquote format for ALL verbatim {{ audience_name }} quotes (this converts to `<blockquote>` in HTML). Preserve `**bold**` formatting within quotes to highlight the key insight.
+- For {{ audience_name }} quotes in the research-backed analysis section: use raw HTML `<blockquote>` tags with all metadata as attributes and `<strong>` for bold key insight. NEVER use markdown `>` blockquote syntax for quotes.
 - ALL quotes go in the dedicated **{{ audience_name }} research-backed analysis** section at the END of the response — NEVER in tables, deep dives, or scattered inline
 - Use tables for rankings/ratings following the user's specified format
 - Keep the focus on substance over formatting; insights matter more than aesthetics
 - NEVER place quotes inside tables or main content
+- Quote attribution MUST use ` - ` (space hyphen space) before the Product Name, NEVER a comma
+
+### BLOCKQUOTE TAG IS RESERVED — DO NOT USE FOR CALLOUTS
+**CRITICAL:** The `>` markdown blockquote syntax and `<blockquote>` HTML tag are RESERVED EXCLUSIVELY for real customer quotes in the research-backed analysis section at the end.
+- **NEVER** use `>` or `<blockquote>` for section callout lines, transition sentences, summary takeaways, or key insight highlights within body sections.
+- If you want to emphasize a closing insight or takeaway at the end of a section, use bold italic instead: `***Your takeaway sentence here.***`
+- Do NOT wrap section summary lines in blockquotes. They are NOT quotes.
 
 ---
 ## Conversation History:

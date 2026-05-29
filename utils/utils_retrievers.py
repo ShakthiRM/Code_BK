@@ -310,9 +310,23 @@ def get_query_fusion_retriever(
             logger.info(f"JTBD Summarizer processing {len(nodes)} nodes")
             
             # Combine all chunk texts for summarization
+            # Include all configured metadata fields as tags for the LLM
+            from utils.utils_vector_store import QUOTE_METADATA_FIELDS
+            def _build_chunk_header(node):
+                node_obj = node.node
+                meta = getattr(node_obj, 'metadata', {}) or {}
+                tags = []
+                for col_name, attr_name in QUOTE_METADATA_FIELDS:
+                    if col_name == 'id':
+                        val = meta.get(col_name, '') or getattr(node_obj, 'id_', 'unknown')
+                    else:
+                        val = meta.get(col_name, 'unknown')
+                    tags.append(f"[{attr_name.upper()}: {val}]")
+                text = node_obj.get_content() if hasattr(node_obj, 'get_content') else str(node_obj)
+                return " ".join(tags) + "\n" + text
+
             all_chunks_text = "\n\n---CHUNK---\n\n".join([
-                f"[CHUNK_ID: {getattr(node.node, 'id_', 'unknown')}]\n{node.node.get_content() if hasattr(node.node, 'get_content') else str(node.node)}"
-                for node in nodes
+                _build_chunk_header(node) for node in nodes
             ])
             
             # Sanitize before passing to LLM to reduce content filter triggers
