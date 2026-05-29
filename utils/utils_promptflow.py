@@ -14,7 +14,7 @@ from utils.utils_chat import (
         generate_followup_questions, generate_followup_questions_unified,
         is_multi_audience_request, run_multi_audience_queries,
         format_multi_audience_responses, generate_similarities_differences, update_followups, unified_message_prompt,
-        generate_unified_message, get_persona_details, format_reply, replace_format_reply,
+    generate_unified_message, generate_combined_audience, get_persona_details, format_reply, replace_format_reply,
         DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
@@ -57,11 +57,15 @@ def _run_db_thread(target_func, args, label, timeout=30):
 
 def _format_status_response(output: dict) -> dict:
     """Extract the frontend-facing response fields from durable function output."""
+    combined = output.get("combined_audience") or output.get("combined_section", "")
     return {
         "row_key": output.get("row_key", ""),
         "chat_session_id": output.get("chat_session_id", ""),
         "responses": output.get("responses", []),
         "similarities_differences": output.get("similarities_differences", ""),
+        "combined_audience": combined,
+        # Kept for frontend backward-compatibility; mirrors combined_audience.
+        "combined_section": combined,
         "followup_questions": output.get("followup_questions", [])
     }
 
@@ -839,19 +843,47 @@ def promptflow_local(test_num:int, req):
         results['followup_questions'] = followup_questions
         results['generated_title'] = generated_title
 
-        # Generate similarities/differences for multi-audience
+        # Generate similarities/differences and combined audience for multi-audience
         similarities_differences = ""
         similarities_differences_metrics = {}
+        combined_audience_html = ""
+        combined_audience_metrics = {}
         if is_multi_audience:
-            similarities_differences, similarities_differences_metrics = loop.run_until_complete(
-                generate_similarities_differences(
-                    query=query_with_critical_instructions,
-                    responses_list=formatted_responses,
-                    audiences_list=audiences_list
+            async def _run_post_response_tasks():
+                return await asyncio.gather(
+                    generate_similarities_differences(
+                        query=query_with_critical_instructions,
+                        responses_list=formatted_responses,
+                        audiences_list=audiences_list
+                    ),
+                    generate_combined_audience(
+                        query=query_with_critical_instructions,
+                        formatted_responses=formatted_responses,
+                        audiences_list=audiences_list,
+                    ),
+                    return_exceptions=True,
                 )
-            )
+
+            simdiff_res, combined_res = loop.run_until_complete(_run_post_response_tasks())
+
+            if isinstance(simdiff_res, Exception):
+                logging.error(f"Sim/diff branch failed: {simdiff_res}")
+                similarities_differences, similarities_differences_metrics = "", {"comparison_error": str(simdiff_res)}
+            else:
+                similarities_differences, similarities_differences_metrics = simdiff_res
+
+            if isinstance(combined_res, Exception):
+                logging.error(f"Combined-audience branch failed: {combined_res}")
+                combined_audience_html, _, combined_audience_metrics = "", "", {"combined_audience_error": str(combined_res)}
+            else:
+                combined_audience_html, _, combined_audience_metrics = combined_res
+
             comprehensive_llm_logs["similarities_differences"] = similarities_differences_metrics
-            logging.info(f"Similarities/differences generation completed: {similarities_differences_metrics.get('comparison_success', False)}")
+            comprehensive_llm_logs["combined_audience"] = combined_audience_metrics
+            logging.info(
+                f"Similarities/differences generated: {similarities_differences_metrics.get('comparison_success', False)}; "
+                f"Combined audience generated: {combined_audience_metrics.get('combined_audience_success', False)}"
+            )
 
             results['llm_logs'] = json.dumps(comprehensive_llm_logs)
             results['response_comparison'] = similarities_differences
@@ -875,6 +907,7 @@ def promptflow_local(test_num:int, req):
             row_key=params['row_key'],
             chat_session_id=params['chat_session_id'],
             similarities_differences=similarities_differences,
+            combined_audience=combined_audience_html,
             is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
         )
         

@@ -1155,6 +1155,7 @@ def _build_new_response_output(
     row_key: str,
     chat_session_id: str,
     similarities_differences: str = "",
+    combined_audience: str = "",
     is_followup: bool = False
 ) -> dict:
     """
@@ -1166,17 +1167,23 @@ def _build_new_response_output(
     if is_followup:
         frontend_responses = responses
         frontend_similarities_differences = similarities_differences
+        frontend_combined_audience = combined_audience
     else:
         # Add disclaimer to responses for frontend display only
         frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
         # Add disclaimer to similarities/differences for frontend display only
         frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-   
+        # Reuse the same disclaimer helper for combined audience content
+        frontend_combined_audience = add_disclaimer_to_similarities_differences(combined_audience)
+
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
         "responses": frontend_responses,
         "similarities_differences": frontend_similarities_differences,
+        "combined_audience": frontend_combined_audience,
+        # Kept for frontend backward-compatibility; mirrors combined_audience.
+        "combined_section": frontend_combined_audience,
         "followup_questions": followup_questions
     }
 
