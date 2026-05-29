@@ -1547,6 +1547,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             if row_dict.get("form_values"):
                 try:
                     chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                    del chat_entry["query"]
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
             chat_history.append(chat_entry)
