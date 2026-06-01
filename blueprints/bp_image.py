@@ -103,7 +103,24 @@ def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
                 file_name=file_name, file_type=file_ext,
             )
         except Exception as ins_err:
-            logging.error(f"[IMG_VALIDATE_EXTRACT] insert_upload_record failed: {ins_err}")
+            # If the upload record can't be created, fail the request rather than
+            # returning a docId with no backing DocUpload row (which would orphan
+            # the reference and break downstream status updates).
+            logging.error(
+                f"[IMG_VALIDATE_EXTRACT] insert_upload_record failed (doc_id={doc_id}): {ins_err}",
+                exc_info=True,
+            )
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False, "data": None,
+                    "error": {
+                        "code": "DOCUPLOAD_CREATE_FAILED",
+                        "message": "Failed to create upload record. Please retry later.",
+                        "docId": doc_id,
+                    },
+                }, ensure_ascii=False),
+                status_code=500, mimetype="application/json",
+            )
 
         logging.info(
             f"[IMG_VALIDATE_EXTRACT] Processing image '{file_name}' (user={user_email})"
@@ -199,11 +216,17 @@ def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     except Exception as e:
-        logging.error(f"[IMG_VALIDATE_EXTRACT] CRITICAL ERROR: {str(e)}", exc_info=True)
+        # Log full detail server-side, but return a generic message to the client
+        # so internal implementation details are not exposed.
+        logging.error("[IMG_VALIDATE_EXTRACT] CRITICAL ERROR", exc_info=True)
         return func.HttpResponse(
             json.dumps({
                 "success": False, "data": None,
-                "error": {"code": "INTERNAL_SERVER_ERROR", "message": str(e), "docId": None},
+                "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "An unexpected error occurred. Please try again later.",
+                    "docId": None,
+                },
             }),
             status_code=500, mimetype="application/json",
         )

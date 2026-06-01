@@ -57,10 +57,11 @@ MAX_IMAGES = int(os.getenv("MAX_IMAGES", 4))
 # Vision-capable deployment used for image metadata extraction. Default matches
 # the GPT-5.2 deployment already used by `utils/utils_image.py::analyze_image`.
 IMAGE_EXTRACTION_MODEL = os.getenv("IMAGE_EXTRACTION_MODEL", "gpt-5.2_ama_app_global")
-IMAGE_EXTRACTION_ENDPOINT = os.getenv(
-    "IMAGE_EXTRACTION_ENDPOINT",
-    "https://cap-dev-dms-swc-openai.openai.azure.com/",
-)
+# Intentionally NO hard-coded default to avoid accidentally sending user image
+# data to a dev resource. Require explicit configuration; fall back only to the
+# shared AZURE_OPENAI_ENDPOINT env var. A clear runtime error is raised at call
+# time if neither is set.
+IMAGE_EXTRACTION_ENDPOINT = os.getenv("IMAGE_EXTRACTION_ENDPOINT") or os.getenv("AZURE_OPENAI_ENDPOINT")
 IMAGE_EXTRACTION_API_VERSION = os.getenv("IMAGE_EXTRACTION_API_VERSION", "2024-12-01-preview")
 IMAGE_EXTRACTION_TEMPLATE = os.getenv("IMAGE_EXTRACTION_TEMPLATE", "image_extraction.jinja")
 
@@ -127,6 +128,22 @@ def _validate_image_bytes(file_content: bytes, file_name: str) -> Dict:
     try:
         with Image.open(BytesIO(file_content)) as img:
             width, height = img.size
+
+            # Guard against highly-compressed but extremely large images (a small
+            # byte payload can still decode to a huge bitmap and exhaust memory
+            # during convert("L")/analysis). Reject by dimension/pixel count
+            # before doing any full-image conversion.
+            max_dimension = int(os.getenv("MAX_IMAGE_DIMENSION", 10_000))
+            max_pixels = int(os.getenv("MAX_IMAGE_PIXELS", 40_000_000))
+            if width > max_dimension or height > max_dimension or (width * height) > max_pixels:
+                return {
+                    "success": False,
+                    "error": (
+                        "Image dimensions are too large to process safely. "
+                        f"Max dimension: {max_dimension}px; max pixels: {max_pixels}."
+                    ),
+                }
+
             content_type = (
                 img.get_format_mimetype()
                 if hasattr(img, "get_format_mimetype") else None
@@ -254,6 +271,18 @@ def validate_and_extract_image_content(
             user_content.append({"type": "text", "text": f"Option {idx}: {it['file_name']}"})
             user_content.append({"type": "image_url", "image_url": {"url": data_url}})
         user_content.append({"type": "text", "text": prompt})
+
+        if not IMAGE_EXTRACTION_ENDPOINT:
+            logger.error(
+                "[IMAGE_EXTRACT] No vision endpoint configured. Set IMAGE_EXTRACTION_ENDPOINT "
+                "(or AZURE_OPENAI_ENDPOINT) in the environment."
+            )
+            return {
+                "success": False,
+                "options": [],
+                "validation_errors": validation_errors,
+                "error": "Image extraction endpoint is not configured.",
+            }
 
         credential = get_secure_credential()
         oai_client = AzureOpenAI(
