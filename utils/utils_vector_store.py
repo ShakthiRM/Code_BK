@@ -46,6 +46,14 @@ logger = logging.getLogger(__name__)
 
 AISConn = {"api_base": "https://cap-dev-dms-ncus-ais.search.windows.net/"}
 
+# Config: AI Search columns to carry as metadata on quote blockquotes.
+# Format: (index_column_name, html_attribute_name)
+# Adding a new field here auto-propagates through retrieval → JTBD summarizer → final response.
+QUOTE_METADATA_FIELDS = [
+    ("id", "data-quote-id"),
+    ("source_fe", "data-source-name"),
+]
+
 _metadata_cache = {}
 _METADATA_CACHE_TTL = 300  # 5 minutes
 
@@ -204,7 +212,7 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
 
         res.extend(res_1)
 
-        res.extend(['opentextquestion', 'opentextanswer', 'source'])
+        res.extend(['opentextquestion', 'opentextanswer', 'source', 'source_fe'])
 
         return res
     
@@ -312,6 +320,12 @@ class AzureQueryResultSearchBaseCustom(AzureQueryResultSearchBase):
                 metadata = {}
                 score = result["@search.score"]
                 chunk = result[self._field_mapping["chunk"]]
+
+                # Store configured quote metadata fields
+                for col_name, _ in QUOTE_METADATA_FIELDS:
+                    val = result.get(col_name, "")
+                    if val:
+                        metadata[col_name] = val
 
                 try:
                     node = metadata_dict_to_node(metadata)
