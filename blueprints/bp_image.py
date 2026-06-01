@@ -138,7 +138,7 @@ def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
             sc, ec = _map_error_code(err_msg)
             try:
                 update_upload_status(
-                    doc_id, user_email, status="failed", file_name=file_name,
+                    doc_id=doc_id, user_email=user_email, status="failed", file_name=file_name,
                     error_message=err_msg, status_code=sc,
                     extraction_status="failed", extraction_status_code=sc,
                 )
@@ -155,14 +155,21 @@ def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
         # --- Extraction / LLM failure (no usable option returned)
         options = extraction.get("options") or []
         if not extraction.get("success") or not options:
-            err_msg = extraction.get("error") or "Unable to analyze the image."
-            sc, ec = _map_error_code(err_msg)
+            raw_err_msg = extraction.get("error")
+            client_msg = "Unable to analyze the image. Please try again later."
+            # Use raw error detail for internal logging and status mapping only.
+            msg_for_mapping = raw_err_msg or client_msg
+            sc, ec = _map_error_code(msg_for_mapping)
             if ec == "VALIDATION_ERROR":
                 ec = "IMAGE_ANALYSIS_FAILED"
+            if raw_err_msg:
+                logging.error(
+                    f"[IMG_VALIDATE_EXTRACT] Extraction failure (doc_id={doc_id}, file={file_name}): {raw_err_msg}"
+                )
             try:
                 update_upload_status(
-                    doc_id, user_email, status="failed", file_name=file_name,
-                    error_message=err_msg, status_code=sc,
+                    doc_id=doc_id, user_email=user_email, status="failed", file_name=file_name,
+                    error_message=client_msg, status_code=sc,
                     extraction_status="failed", extraction_status_code=sc,
                 )
             except Exception as db_err:
@@ -170,7 +177,7 @@ def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
             return func.HttpResponse(
                 json.dumps({
                     "success": False, "data": None,
-                    "error": {"code": ec, "message": err_msg, "docId": doc_id},
+                    "error": {"code": ec, "message": client_msg, "docId": doc_id},
                 }, ensure_ascii=False),
                 status_code=sc if sc >= 400 else 422, mimetype="application/json",
             )
@@ -191,7 +198,7 @@ def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
         threading.Thread(
             target=async_upload_image_and_update,
             args=(doc_id, file_name, file_content, user_email),
-            daemon=False,
+            daemon=True,
         ).start()
 
         data = {

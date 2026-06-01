@@ -122,7 +122,8 @@ def _validate_image_bytes(file_content: bytes, file_name: str) -> Dict:
         with Image.open(BytesIO(file_content)) as img:
             img.verify()
     except Exception as e:
-        return {"success": False, "error": f"Image is corrupted or unreadable: {str(e)}"}
+        logger.warning("[IMAGE_VALIDATE] Image failed structural verification: %s", e)
+        return {"success": False, "error": "Image is corrupted or unreadable."}
 
     # Re-open after verify() (verify() leaves the image unusable for further ops)
     try:
@@ -163,7 +164,8 @@ def _validate_image_bytes(file_content: bytes, file_name: str) -> Dict:
                     "error": "Image appears to be blank or contains no discernible content.",
                 }
     except Exception as e:
-        return {"success": False, "error": f"Unable to read image: {str(e)}"}
+        logger.warning("[IMAGE_VALIDATE] Unable to read image for stats: %s", e)
+        return {"success": False, "error": "Unable to read image."}
 
     return {
         "success": True,
@@ -206,8 +208,18 @@ def validate_and_extract_image_content(
     valid_items: List[Dict] = []
 
     try:
+        # --- Hard cap to prevent oversized requests / cost DoS. Anything beyond
+        # MAX_IMAGES is rejected with a validation error rather than processed.
+        images_to_process = images[:MAX_IMAGES]
+        if len(images) > MAX_IMAGES:
+            for img in images[MAX_IMAGES:]:
+                validation_errors.append({
+                    "file_name": img.get("file_name"),
+                    "error": f"Too many images submitted. Max allowed is {MAX_IMAGES}.",
+                })
+
         # --- Per-image local validation (size/extension/decodability/blank)
-        for img in images:
+        for img in images_to_process:
             file_name = img.get("file_name")
             file_content = img.get("file_content")
             v = _validate_image_bytes(file_content, file_name)
@@ -337,12 +349,14 @@ def validate_and_extract_image_content(
         }
 
     except Exception as e:
-        logger.error(f"[IMAGE_EXTRACT_ERROR] {str(e)}", exc_info=True)
+        # Log full detail server-side, but return a generic message so internal
+        # service/system details (endpoints, SDK/request info) are not leaked.
+        logger.error("[IMAGE_EXTRACT_ERROR] Unexpected error during image extraction", exc_info=True)
         return {
             "success": False,
             "options": [],
             "validation_errors": validation_errors,
-            "error": str(e),
+            "error": "An unexpected error occurred while processing images.",
         }
 
 
@@ -388,11 +402,11 @@ def async_upload_image_and_update(
             error_msg = upload_result.get("error", "SharePoint upload failed")
             logging.error(f"[ASYNC_IMG_UPLOAD] Upload failed: {error_msg}")
             update_upload_status(
-                doc_id,
-                user_email,
+                doc_id=doc_id,
+                user_email=user_email,
                 status="failed",
                 file_name=file_name,
-                error_message=error_msg,
+                error_message="Image upload to storage failed.",
                 status_code=502,
                 upload_status="failed",
                 upload_status_code=502,
@@ -427,11 +441,11 @@ def async_upload_image_and_update(
         )
         try:
             update_upload_status(
-                doc_id,
-                user_email,
+                doc_id=doc_id,
+                user_email=user_email,
                 status="failed",
                 file_name=file_name,
-                error_message=str(e),
+                error_message="Image upload failed unexpectedly.",
                 status_code=500,
                 upload_status="failed",
                 upload_status_code=500,
