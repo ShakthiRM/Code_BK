@@ -1,0 +1,24 @@
+FROM mcr.microsoft.com/devcontainers/python:3.12
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PHOENIX_HOST=0.0.0.0 \
+    PHOENIX_PORT=6006 \
+    PHOENIX_WORKING_DIR=/var/phoenix
+
+RUN mkdir -p /var/phoenix
+
+# BuildKit secrets for internal Azure Artifacts pip feed (same pattern as main Dockerfile).
+# All three secrets are optional; the build falls back to the default public PyPI if absent.
+RUN --mount=type=secret,id=pip_index_url,required=false \
+    --mount=type=secret,id=uv_index_cap_username,required=false \
+    --mount=type=secret,id=uv_index_cap_password,required=false \
+    if [ -f /run/secrets/pip_index_url ]; then \
+        export PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)"; \
+    fi && \
+    pip install --upgrade pip && \
+    pip install "arize-phoenix>=7.0.0,<8.0.0"
+
+EXPOSE 6006
+
+CMD ["python", "-m", "phoenix.server.main", "serve"]

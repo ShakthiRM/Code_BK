@@ -76,7 +76,7 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
         dev_emails = [row[0].lower().strip() for row in rows_allowed_emails if row[1].lower().strip() == "dev"]
         
         # Step 2: Query prompts
-        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema, [Badge], [Subtitle], [allowed_users], [restricted_users] FROM [{PromptTable}]"
+        sql_query = f"SELECT ID, TileName, Task, Prompt_HTML, [Order],[Group], PromptSchema, [Badge], [Subtitle], [allowed_users], [restricted_users], [MaxAudiences] FROM [{PromptTable}]"
         cursor.execute(sql_query)
         columns = [col[0] for col in cursor.description]
         rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
@@ -125,7 +125,8 @@ def fetch_all_prompts(req: func.HttpRequest) -> func.HttpResponse:
                 "group": row["Group"],
                 "badge": badge_value,
                 "subtitle": row.get("Subtitle"),
-                "prompt_schema": prompt_schema
+                "prompt_schema": prompt_schema,
+                "max_audiences": row.get("MaxAudiences")
             }
 
             if tile not in grouped_result:

@@ -714,6 +714,83 @@ def render_kpi_grid(
     return True
 
 
+def _is_placement_list(value: Any) -> bool:
+    """Return True if value is a list of placement objects with 'value' and 'limits' keys."""
+    if not isinstance(value, list) or not value:
+        return False
+    return all(
+        isinstance(item, dict) and "value" in item and "limits" in item
+        for item in value
+    )
+
+
+_LIMIT_KEY_LABELS = {
+    "H": "Headline",
+    "B": "Body",
+    "CTA": "CTA",
+    "H/line": "Headline",
+    "B/line": "Body",
+}
+
+# Constant line counts for the "canvas" placement
+_CANVAS_LINE_COUNTS = {
+    "H": 2,
+    "B": 7,
+}
+
+
+def render_placement_field(html_parts: list[str], field: Dict[str, Any], placements: list[dict]) -> None:
+    """Render placement objects with character limit instructions.
+
+    Each placement dict has the shape:
+        {"value": "mini_canvas_notifications", "limits": {"H": 30, "B": 200, "CTA": 20}}
+    or for canvas:
+        {"value": "canvas", "limits": {"H/line": 28, "B/line": 81}}
+
+    For keys ending in '/line', the value is a per-line character limit.
+    For the 'canvas' placement, line counts are constant (Headline: 2, Body: 7).
+    """
+    field_label = field.get("field") or "Placements"
+    html_parts.append(f"<h3>{escape(str(field_label))}</h3>")
+
+    for placement in placements:
+        placement_value = placement.get("value", "")
+        limits = placement.get("limits", {})
+
+        # Format placement name: replace underscores/hyphens with spaces and title-case
+        placement_name = str(placement_value).replace("_", " ").replace("-", " ").strip().title()
+        is_canvas = normalize_key(placement_value) == "canvas"
+
+        html_parts.append(f"<p><strong>Placement:</strong> {escape(placement_name)}</p>")
+
+        if limits:
+            html_parts.append(
+                f"<p>Generate copy for the <strong>{escape(placement_name)}</strong> placement "
+                f"adhering to the following character constraints:</p>"
+            )
+            html_parts.append("<ul>")
+            for key, char_limit in limits.items():
+                # Determine if this is a per-line limit (key contains '/line')
+                is_per_line = "/line" in key.lower()
+                base_key = key.split("/")[0].strip() if is_per_line else key
+                label = _LIMIT_KEY_LABELS.get(key, _LIMIT_KEY_LABELS.get(base_key, key))
+
+                if is_per_line and is_canvas:
+                    line_count = _CANVAS_LINE_COUNTS.get(base_key.upper(), 1)
+                    html_parts.append(
+                        f"<li>The {escape(label)} must be {int(char_limit)} characters and {line_count} lines.</li>"
+                    )
+                elif is_per_line:
+                    html_parts.append(
+                        f"<li>The {escape(label)} must be {int(char_limit)} characters per line.</li>"
+                    )
+                else:
+                    html_parts.append(
+                        f"<li>The {escape(label)} must be {int(char_limit)} characters.</li>"
+                    )
+            html_parts.append("</ul>")
+
+
 def render_table_field(html_parts: list[str], section_title: str, field: Dict[str, Any], value: Any) -> None:
     if not isinstance(value, list) or not value:
         return
@@ -847,6 +924,13 @@ def render_section_content(
                     value = parsed
             except (json.JSONDecodeError, ValueError):
                 pass
+
+        # --- Placement field handling (list of objects with value + limits) ---
+        if isinstance(value, list) and _is_placement_list(value):
+            render_placement_field(html_parts, field, value)
+            if follow_up_text:
+                append_content(html_parts, follow_up_text)
+            continue
 
         # --- FIX 2: flatten list-of-scalars or lookup each item individually ---
         if isinstance(value, list) and field_type != "kpi_grid" and section_layout != "table":

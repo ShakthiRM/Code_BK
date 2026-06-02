@@ -7,12 +7,21 @@ import json
 import logging
 import os
 import pyodbc
+import threading
+import uuid
 
 from utils.utils_blob import upload_blob_data, BlobServiceClient
 from utils.utils_connections import get_sql_connection
 from utils.utils_creds import request_user_delegation_key
+from utils.utils_db import insert_upload_record, update_upload_status
 from utils.utils_image import  process_single_image_async,update_sql_table_image
+from utils.utils_Image_extraction import (
+    MAX_IMAGES,
+    async_upload_image_and_update,
+    validate_and_extract_image_content,
+)
 from utils.utils_secure_azure_credential import get_secure_credential
+from utils.utils_sharepoint import ErrorDetail, ErrorResponse
 
 bp_image = func.Blueprint()
 
@@ -20,6 +29,215 @@ bp_image = func.Blueprint()
 ImageContent=os.getenv("ImageContent", "ImageContent")
 
 #--------------------------------Image Concept-------------------------------------
+
+#------------------ Validate and Extract Images ----------------------
+@bp_image.function_name(name="ValidateAndExtractImages")
+@bp_image.route(route="validate_and_extract_images", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def validate_and_extract_images_api(req: func.HttpRequest) -> func.HttpResponse:
+    """
+    Validate a single uploaded image (size, extension, blank check), extract
+    structured metadata via a vision LLM call, log to the DocUpload table, and
+    asynchronously push the original to the `User Uploaded Images` SharePoint
+    folder.
+
+    Single-image endpoint: only the first image is processed; extra files are
+    ignored.
+
+    Form fields:
+      - images     : 1 file part (first one used)
+      - user_email : str (required)
+    """
+    def _map_error_code(error_msg: str) -> tuple[int, str]:
+        msg = (error_msg or "").lower()
+        if any(w in msg for w in ["too large", "exceeds", "limit"]):
+            return 413, "FILE_TOO_LARGE"
+        if any(w in msg for w in ["unsupported", "format"]):
+            return 415, "UNSUPPORTED_FILE_TYPE"
+        if any(w in msg for w in ["blank", "empty", "corrupted", "unreadable"]):
+            return 422, "INVALID_IMAGE_CONTENT"
+        return 400, "VALIDATION_ERROR"
+
+    try:
+        form_data = req.form
+        files = req.files
+
+        uploaded_images = files.getlist("images") if "images" in files else []
+        uploaded_images = [f for f in uploaded_images if f and f.filename]
+
+        if not uploaded_images:
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False, "data": None,
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "At least one image is required (field 'images').",
+                        "docId": None,
+                    },
+                }),
+                status_code=400, mimetype="application/json",
+            )
+
+        user_email = form_data.get("user_email")
+        if not user_email:
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False, "data": None,
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "user_email required",
+                        "docId": None,
+                    },
+                }),
+                status_code=400, mimetype="application/json",
+            )
+
+        # Single-image endpoint: process only the first image; ignore any extras.
+        image = uploaded_images[0]
+        file_name = image.filename
+        file_content = image.read()
+        file_ext = os.path.splitext(file_name)[1].lstrip(".").lower()
+        doc_id = str(uuid.uuid4())
+        try:
+            insert_upload_record(
+                doc_id=doc_id, user_email=user_email,
+                file_name=file_name, file_type=file_ext,
+            )
+        except Exception as ins_err:
+            # If the upload record can't be created, fail the request rather than
+            # returning a docId with no backing DocUpload row (which would orphan
+            # the reference and break downstream status updates).
+            logging.error(
+                f"[IMG_VALIDATE_EXTRACT] insert_upload_record failed (doc_id={doc_id}): {ins_err}",
+                exc_info=True,
+            )
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False, "data": None,
+                    "error": {
+                        "code": "DOCUPLOAD_CREATE_FAILED",
+                        "message": "Failed to create upload record. Please retry later.",
+                        "docId": doc_id,
+                    },
+                }, ensure_ascii=False),
+                status_code=500, mimetype="application/json",
+            )
+
+        logging.info(
+            f"[IMG_VALIDATE_EXTRACT] Processing image '{file_name}' (user={user_email})"
+        )
+
+        # Single-image vision call.
+        extraction = validate_and_extract_image_content(
+            images=[{"file_name": file_name, "file_content": file_content}],
+        )
+
+        # --- Validation failure (single image)
+        validation_errors = extraction.get("validation_errors") or []
+        if validation_errors:
+            err_msg = validation_errors[0].get("error") or "Image validation failed."
+            sc, ec = _map_error_code(err_msg)
+            try:
+                update_upload_status(
+                    doc_id=doc_id, user_email=user_email, status="failed", file_name=file_name,
+                    error_message=err_msg, status_code=sc,
+                    extraction_status="failed", extraction_status_code=sc,
+                )
+            except Exception as db_err:
+                logging.error(f"[IMG_VALIDATE_EXTRACT] DB update (failed) error: {db_err}")
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False, "data": None,
+                    "error": {"code": ec, "message": err_msg, "docId": doc_id},
+                }, ensure_ascii=False),
+                status_code=sc if sc >= 400 else 422, mimetype="application/json",
+            )
+
+        # --- Extraction / LLM failure (no usable option returned)
+        options = extraction.get("options") or []
+        if not extraction.get("success") or not options:
+            raw_err_msg = extraction.get("error")
+            client_msg = "Unable to analyze the image. Please try again later."
+            # Use raw error detail for internal logging and status mapping only.
+            msg_for_mapping = raw_err_msg or client_msg
+            sc, ec = _map_error_code(msg_for_mapping)
+            if ec == "VALIDATION_ERROR":
+                ec = "IMAGE_ANALYSIS_FAILED"
+            if raw_err_msg:
+                logging.error(
+                    f"[IMG_VALIDATE_EXTRACT] Extraction failure (doc_id={doc_id}, file={file_name}): {raw_err_msg}"
+                )
+            try:
+                update_upload_status(
+                    doc_id=doc_id, user_email=user_email, status="failed", file_name=file_name,
+                    error_message=client_msg, status_code=sc,
+                    extraction_status="failed", extraction_status_code=sc,
+                )
+            except Exception as db_err:
+                logging.error(f"[IMG_VALIDATE_EXTRACT] DB update (failed) error: {db_err}")
+            return func.HttpResponse(
+                json.dumps({
+                    "success": False, "data": None,
+                    "error": {"code": ec, "message": client_msg, "docId": doc_id},
+                }, ensure_ascii=False),
+                status_code=sc if sc >= 400 else 422, mimetype="application/json",
+            )
+
+        # --- Success: mark pending_upload, fire background upload, build response
+        opt = options[0]
+        meta = opt.get("fileMetadata") or {}
+        try:
+            update_upload_status(
+                doc_id=doc_id, file_name=file_name, user_email=user_email,
+                status="pending_upload", status_code=200,
+                extraction_status="success", extraction_status_code=200,
+                upload_status="pending",
+            )
+        except Exception as db_err:
+            logging.error(f"[IMG_VALIDATE_EXTRACT] DB update (pending_upload) error: {db_err}")
+
+        threading.Thread(
+            target=async_upload_image_and_update,
+            args=(doc_id, file_name, file_content, user_email),
+            daemon=True,
+        ).start()
+
+        data = {
+            "fileMetadata": {
+                "docId": doc_id,
+                "fileName": meta.get("fileName", file_name),
+                "contentType": meta.get("contentType"),
+                "sizeBytes": meta.get("sizeBytes"),
+                "width": meta.get("width"),
+                "height": meta.get("height"),
+            },
+            "optionLabel": opt.get("option_label", "Option 1"),
+            "copyText": opt.get("copy_text", ""),
+            "imageVisualPosition": opt.get("image_visual_position", ""),
+            "uiElements": opt.get("ui_elements", ""),
+            "layoutStructure": opt.get("layout_structure", ""),
+        }
+
+        return func.HttpResponse(
+            json.dumps({"success": True, "data": data, "error": None}, ensure_ascii=False),
+            status_code=200, mimetype="application/json",
+        )
+
+    except Exception as e:
+        # Log full detail server-side, but return a generic message to the client
+        # so internal implementation details are not exposed.
+        logging.error("[IMG_VALIDATE_EXTRACT] CRITICAL ERROR", exc_info=True)
+        return func.HttpResponse(
+            json.dumps({
+                "success": False, "data": None,
+                "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "An unexpected error occurred. Please try again later.",
+                    "docId": None,
+                },
+            }),
+            status_code=500, mimetype="application/json",
+        )
+
 
 #------------------ Upload Images----------------------
 @bp_image.function_name(name="UploadImages")
