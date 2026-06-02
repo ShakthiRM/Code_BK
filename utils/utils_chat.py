@@ -1854,6 +1854,10 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
             except Exception as e:
                 logging.warning(f"Character limit retry failed (non-critical): {e}")
 
+    # Fix unquoted data-* attributes on blockquote tags for frontend tooltip
+    from utils.utils_app import fix_blockquote_attributes
+    reply_with_citations = fix_blockquote_attributes(reply_with_citations)
+
     # Calculate overall execution time
     overall_end_time = time.time()
     overall_latency_seconds = round(overall_end_time - overall_start_time, 2)
