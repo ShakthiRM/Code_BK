@@ -1,6 +1,6 @@
 # API Functions Documentation
 
-> This reference documents all HTTP and timer-trigger endpoints exposed by the **GAI Audience Assistant** Azure Functions service. Functions are grouped by feature domain and blueprint module. Each entry covers the HTTP method, URL, request/response schema, and error codes.
+> This reference documents all HTTP and timer-trigger endpoints exposed by the **AI Messaging Assistant** Azure Functions service. Functions are grouped by feature domain and blueprint module. Each entry covers the HTTP method, URL, request/response schema, and error codes.
 >
 > **Authentication**: All HTTP endpoints require an `x-functions-key` header unless explicitly marked as **anonymous**. Timer-triggered functions execute automatically on their configured schedule.
 

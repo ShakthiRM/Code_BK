@@ -1,6 +1,6 @@
 # PR Review Guidelines
 
-This file defines Copilot PR review behavior for the GAI Audience Assistant Azure Functions project.
+This file defines Copilot PR review behavior for the AI Messaging Assistant Azure Functions project.
 Primary engineering objective: **reduce latency without degrading output quality, correctness, or completeness.**
 
 ---

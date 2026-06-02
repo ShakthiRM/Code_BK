@@ -1,4 +1,4 @@
-# GAI Audience Assistant Azure Functions Constitution
+# AI Messaging Assistant Azure Functions Constitution
 
 ## Core Principles
 
@@ -79,12 +79,39 @@ Before approving any change, verify:
 6. No missed caching opportunities for stable metadata.
 7. No missing connection reuse opportunities (SQL, HTTP clients, Azure clients).
 
+## Implementation Discipline
+
+These guidelines reduce common coding mistakes and apply to all contributors and AI coding agents working in this repository.
+
+> **Tradeoff**: These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+### Think Before Coding
+State assumptions explicitly before implementing. If multiple interpretations exist, present them — do not pick one silently. If a simpler approach exists, say so and push back when warranted. If something is unclear, stop and ask.
+In this project: before optimizing a prompt pipeline, retrieval step, or context generation path, explicitly state the assumed quality impact and confirm it does not violate Principle II above.
+
+### Simplicity First
+Write the minimum code that solves the problem. No features beyond what was asked. No abstractions for single-use code. No configurability that was not requested. No error handling for impossible scenarios.
+If 200 lines could be 50, rewrite it. Ask: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+### Surgical Changes
+Touch only what you must. Do not improve adjacent code, comments, or formatting. Do not refactor code that is not broken. Match existing style even if you would do it differently. If you notice unrelated dead code, mention it — do not delete it.
+When your changes create orphans (unused imports, variables, or functions), remove those orphans. Do not remove pre-existing dead code unless explicitly asked.
+Every changed line must trace directly to the stated request.
+
+### Goal-Driven Execution
+Transform tasks into verifiable goals before starting:
+- "Add validation" → "Write tests for invalid inputs, then make them pass."
+- "Fix the bug" → "Write a test that reproduces it, then make it pass."
+- "Optimize latency" → "Measure baseline latency, apply change, confirm improvement without quality regression."
+
+For multi-step tasks, state a brief plan with explicit verification steps before executing.
+
 ## Governance
 
 This constitution supersedes all other coding practices and style guides for this repository.
-All pull requests and code reviews must verify compliance with the Core Principles and Engineering Constraints above.
+All pull requests and code reviews must verify compliance with the Core Principles, Engineering Constraints, and Implementation Discipline above.
 Amendments require documentation of the change, justification, and an update to the Last Amended date.
 For runtime development guidance, refer to `.github/copilot-instructions.md` and `Agents.md`.
 Complexity must be justified; prefer the simplest implementation that satisfies latency and quality requirements.
 
-**Version**: 1.0.0 | **Ratified**: 2026-06-02 | **Last Amended**: 2026-06-02
+**Version**: 1.1.0 | **Ratified**: 2026-06-02 | **Last Amended**: 2026-06-02

@@ -4,7 +4,7 @@ This file provides guidance to AI coding agents working with code in this reposi
 
 ## Repository Overview
 
-**GAI Audience Assistant Azure Functions** is a backend service for LLM-driven marketing content generation workflows.
+**AI Messaging Assistant Azure Functions** is a backend service for LLM-driven marketing content generation workflows.
 
 The service is used by internal teams to generate audience-specific messaging, run prompt workflows, manage feedback and history, and support impact-tracking and related integrations.
 

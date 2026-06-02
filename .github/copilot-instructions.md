@@ -7,7 +7,7 @@ shell commands, and other important information, read the current plan
 
 ## Project Overview
 
-GAI Audience Assistant Azure Functions is a backend service for LLM-driven marketing content generation workflows.
+AI Messaging Assistant Azure Functions is a backend service for LLM-driven marketing content generation workflows.
 The system exposes modular Azure Function endpoints (blueprints) for promptflow orchestration, chat history, feedback capture, impact tracking, SharePoint and image workflows, and supporting utilities.
 
 Primary project objective: reduce latency without degrading output quality, correctness, completeness, or relevance.

@@ -1,4 +1,4 @@
-# GAI Audience Assistant Azure Functions
+# AI Messaging Assistant Azure Functions
 
 Backend Azure Functions application for LLM-driven marketing content workflows.
 The service exposes modular HTTP endpoints (via Azure Functions blueprints) for prompt execution, audience-aware response generation, follow-ups, history, feedback, impact tracking, SharePoint operations, image flows, and health checks.
