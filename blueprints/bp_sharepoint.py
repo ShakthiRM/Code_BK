@@ -5,7 +5,7 @@ import os
 import threading
 import uuid
 
-from utils.utils_db import insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, load_prompt_schema_config
+from utils.utils_db import insert_upload_record, update_upload_status, get_upload_record, mark_upload_deleted, load_prompt_schema_config, load_prompt_metadata
 from utils.utils_sharepoint import (
     test_sharepoint_access, 
     get_access_token_managed_identity, 
@@ -274,6 +274,7 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
     doc_id = None
     user_email = None
     file_name = None
+    task_name = ""
     
     def _map_error_code(error_msg: str) -> tuple[int, str]:
         if any(w in error_msg.lower() for w in ["too large", "too long", "exceeds", "limit"]):
@@ -312,8 +313,13 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
                 json.dumps(ErrorResponse(success=False, error=ErrorDetail(code="VALIDATION_ERROR", message="prompt_id required")).model_dump()),
                 status_code=400, mimetype="application/json"
             )
-        # Fetch the Schema from DB using TileName and TaskID
-        schema_config = load_prompt_schema_config(tile_name=tile_name, prompt_id=prompt_id)
+        
+        metadata = load_prompt_metadata(tile_name=tile_name, prompt_id=prompt_id)
+        schema_config = metadata.get("schema_config") or {}
+        task_name = metadata.get("task") or ""
+
+        if not schema_config:
+            schema_config = load_prompt_schema_config(tile_name=tile_name, prompt_id=prompt_id)
         
         if not schema_config or schema_config == [{}]:
             return func.HttpResponse(
@@ -331,7 +337,13 @@ def validate_and_extract_api(req: func.HttpRequest) -> func.HttpResponse:
         
         insert_upload_record(doc_id=doc_id, user_email=user_email, file_name=file_name, file_type=file_ext)
         
-        extraction_result = validate_and_extract_content(file_content, file_name, schema_config=schema_config, max_pages=10)
+        extraction_result = validate_and_extract_content(
+            file_content,
+            file_name,
+            schema_config=schema_config,
+            max_pages=10,
+            task_name=task_name
+        )
         
         if not extraction_result.get("success"):
             error_msg = extraction_result.get("error", "Extraction failed")
