@@ -1950,3 +1950,54 @@ def load_prompt_schema_config(tile_name: str, prompt_id: str) -> dict:
             cursor.close()
         if conn:
             conn.close()
+
+
+def load_prompt_metadata(tile_name: str, prompt_id: str) -> dict:
+    """
+    Load prompt metadata for a tile/prompt pair.
+
+    Returns a dict with:
+      - schema_config: PromptSchema parsed as dict
+      - task: Prompt task name from PromptTable(_Staging)
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        prompt_table = os.environ.get("PromptTable", "PromptTable_Staging")
+        query = f"SELECT PromptSchema, Task FROM [dbo].[{prompt_table}] WHERE ID = ? AND TileName = ?"
+
+        cursor.execute(query, (prompt_id, tile_name))
+        result = cursor.fetchone()
+
+        if not result:
+            return {"schema_config": {}, "task": ""}
+
+        raw_schema, task = result[0], result[1]
+        parsed_schema = {}
+        if raw_schema:
+            config = json.loads(raw_schema)
+            if isinstance(config, dict):
+                parsed_schema = config
+            elif isinstance(config, list) and config:
+                parsed_schema = config[0]
+
+        return {
+            "schema_config": parsed_schema,
+            "task": (task or "")
+        }
+    except Exception as e:
+        logging.error(f"DB Error (load_prompt_metadata): {str(e)}")
+        return {"schema_config": {}, "task": ""}
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
+def load_prompt_task(tile_name: str, prompt_id: str) -> str:
+    """Convenience helper to load only task name for prompt routing."""
+    metadata = load_prompt_metadata(tile_name=tile_name, prompt_id=prompt_id)
+    return metadata.get("task", "")
