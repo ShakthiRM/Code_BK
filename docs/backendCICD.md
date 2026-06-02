@@ -18,7 +18,7 @@ This Azure DevOps pipeline automates the build, test, and deployment of a **Pyth
 | [Variables & Configuration](#variables-&-configuration)     | Variable groups and pipeline configuration     |
 | [Trigger Configuration](#trigger-configuration)             | CI/PR triggers and manual overrides            |
 | [Environment Strategy](#environment-strategy)               | Staging and production deployment strategy     |
-| [Docker Multi-Stage Build](#docker-multi-stage-build)       | Container build process and optimization       |
+| [Docker Build](#docker-build)                               | Container build process and optimization       |
 | [Azure Artifacts Integration](#azure-artifacts-integration) | PyPI feed configuration and authentication     |
 | [Deployment Strategy](#deployment-strategy)                 | Deployment process and rollback strategy       |
 | [Monitoring & Verification](#monitoring-&-verification)     | Deployment verification and health checks      |
@@ -213,19 +213,27 @@ RUN --mount=type=secret,id=pip_index_url,required=true \
 
 ## Pipeline Architecture Flow
 
-::: mermaid
+```mermaid
 graph TD
 A[Code Push/PR] --> B{Trigger}
 B -->|main/develop/staging| C[Stage 1: Build & Push]
 
-    C --> D[Checkout Code]
-    D --> E[Setup Python 3.11]
+    C --> D1[Job: build_azure_functions]
+    C --> D2[Job: build_phoenix_sidecar]
+
+    D1 --> E[Checkout & Setup Python 3.11]
     E --> F[Authenticate Azure Artifacts]
     F --> G[Login to ACR]
-    G --> H[Build Docker Image with BuildKit]
-    H --> I[Push to ACR]
+    G --> G1[Download cross-encoder model]
+    G1 --> H[Build Azure Functions image with BuildKit]
+    H --> I[Push gai-audience-assistant-azfunc to ACR]
+
+    D2 --> P1[Authenticate Azure Artifacts]
+    P1 --> P2[Build Phoenix sidecar image]
+    P2 --> P3[Push phoenix-sidecar to ACR]
 
     I --> J{Branch Decision}
+    P3 --> J
 
     J -->|staging branch| K[Stage 2: Deploy Staging]
     J -->|main branch| L[Stage 3: Deploy Production]
@@ -233,22 +241,23 @@ B -->|main/develop/staging| C[Stage 1: Build & Push]
 
     K --> N[Update Staging Container]
     N --> O[Restart Staging Slot]
-    O --> P[Verify Deployment]
-    P --> Q[Staging Deployment Complete]
+    O --> OV[Verify Staging Image]
+    OV --> OS[Deploy Phoenix Sidecar to Staging]
+    OS --> Q[Staging Deployment Complete]
 
     L --> R{Manual Approval Required}
     R -->|Approved| S[Update Production Container]
     R -->|Rejected| T[Deployment Cancelled]
     S --> U[Restart Production]
-    U --> V[Verify Deployment]
-    V --> W[Production Deployment Complete]
+    U --> UV[Verify Production Image]
+    UV --> UP[Deploy Phoenix Sidecar to Production]
+    UP --> W[Production Deployment Complete]
 
     style C fill:#e1f5ff,stroke:#0078d4,stroke-width:2px
     style K fill:#e8f5e9,stroke:#107c10,stroke-width:2px
     style L fill:#ffe8e8,stroke:#d13438,stroke-width:2px
     style R fill:#fff9e6,stroke:#f59e0b,stroke-width:3px
-
-:::
+```
 
 ---
 
@@ -256,17 +265,20 @@ B -->|main/develop/staging| C[Stage 1: Build & Push]
 
 ### **Stage 1: Build and Push Container Image**
 
-Runs on all trigger branches (main, develop, staging)
+Runs on all trigger branches (main, develop, staging). Contains two **parallel** jobs.
 
-| Step                       | Purpose                                                                    |
-| -------------------------- | -------------------------------------------------------------------------- |
-| **Checkout Code**          | Clean checkout of source repository                                        |
-| **Setup Python 3.11**      | Install Python runtime for pipeline tasks                                  |
-| **Authenticate Artifacts** | Authenticate with Azure Artifacts PyPI feed (`AMA_PublicPackage`)          |
-| **Login to ACR**           | Authenticate with Azure Container Registry using service connection        |
-| **Build Container Image**  | Build Docker image using BuildKit with secrets and pip authentication      |
-| **Push to ACR**            | Push image to `commercialdmsacr.azurecr.io` with tag `<branch>-v<buildId>` |
-| **Display Image Info**     | Output image name and tag for traceability                                 |
+#### Job: `build_azure_functions`
+
+| Step                                | Purpose                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------- |
+| **Checkout Code**                   | Clean checkout of source repository                                         |
+| **Setup Python 3.11**               | Install Python runtime for pipeline tasks                                   |
+| **Authenticate Artifacts**          | Authenticate with Azure Artifacts PyPI feed (`AMA_PublicPackage`)           |
+| **Login to ACR**                    | Authenticate with Azure Container Registry using service connection         |
+| **Download cross-encoder model**    | Pull `cross-encoder-ms-marco-MiniLM-L-6-v2 v1.0.0` from Azure Artifacts Universal Packages into `models/cross-encoder-ms-marco-MiniLM-L-6-v2/` |
+| **Build Container Image**           | Build Docker image using `1ES.BuildContainerImage@1` with BuildKit secrets  |
+| **Push to ACR**                     | Push image to `commercialdmsacr.azurecr.io` with tag `<branch>-v<buildId>`  |
+| **Display Image Info**              | Output image name and tag for traceability                                  |
 
 **Docker Build Features**:
 
@@ -274,6 +286,16 @@ Runs on all trigger branches (main, develop, staging)
 - Pip extra index URL for Azure Artifacts packages
 - Build cache enabled for faster builds
 - Network enabled for external package downloads
+- `--progress=plain` flag for full build log output
+
+#### Job: `build_phoenix_sidecar`
+
+Runs in parallel with `build_azure_functions`. Builds and pushes the LLM observability sidecar image.
+
+| Step                       | Purpose                                                                          |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| **Authenticate Artifacts** | Authenticate with Azure Artifacts PyPI feed (`AMA_PublicPackage`)                |
+| **Build & Push Phoenix**   | Build `phoenix-sidecar` image from `Dockerfile.phoenix` and push to ACR via Azure CLI with BuildKit secrets |
 
 ---
 
@@ -281,11 +303,21 @@ Runs on all trigger branches (main, develop, staging)
 
 Triggers when: `staging` branch builds successfully
 
-| Step                     | Purpose                                                      |
-| ------------------------ | ------------------------------------------------------------ |
-| **Deploy Container**     | Update staging slot with new container image using Azure CLI |
-| **Restart Staging Slot** | Restart Azure Functions staging slot to pull new image       |
-| **Verify Deployment**    | Validate deployed container image matches expected tag       |
+| Step                              | Purpose                                                                             |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| **Deploy Container**              | Update staging slot with new container image using `az functionapp config container set --slot staging` |
+| **Restart Staging Slot**          | Restart staging slot; wait 30 seconds for container initialization                  |
+| **Verify Deployment**             | Validate deployed container image matches expected tag via `az webapp config container show` |
+| **Deploy Phoenix Sidecar**        | Register `phoenix-sidecar` image as a sidecar container on the staging slot via ARM REST API; restarts slot to bind sidecar |
+
+**Phoenix Sidecar Environment Variables** (staging slot):
+
+| Variable | Value |
+|---|---|
+| `PHOENIX_HOST` | `0.0.0.0` |
+| `PHOENIX_PORT` | `6006` |
+| `PHOENIX_WORKING_DIR` | `/var/phoenix` |
+| `PHOENIX_HOST_ROOT_PATH` | `/phoenix` |
 
 **Environment**: `AMA-Backend-Staging` (no approval required)
 
@@ -295,11 +327,21 @@ Triggers when: `staging` branch builds successfully
 
 Triggers when: `main` branch builds successfully
 
-| Step                   | Purpose                                              |
-| ---------------------- | ---------------------------------------------------- |
-| **Deploy Container**   | Update production slot with new container image      |
-| **Restart Production** | Restart Azure Functions production to pull new image |
-| **Verify Deployment**  | Validate deployed container image version            |
+| Step                              | Purpose                                                                             |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| **Deploy Container**              | Update production slot with new container image using `az functionapp config container set` |
+| **Restart Production**            | Restart production function app; wait 30 seconds for container initialization       |
+| **Verify Deployment**             | Validate deployed container image matches expected tag via `az webapp config container show` |
+| **Deploy Phoenix Sidecar**        | Register `phoenix-sidecar` image as a sidecar container on the production slot via ARM REST API; restarts app to bind sidecar |
+
+**Phoenix Sidecar Environment Variables** (production slot):
+
+| Variable | Value |
+|---|---|
+| `PHOENIX_HOST` | `0.0.0.0` |
+| `PHOENIX_PORT` | `6006` |
+| `PHOENIX_WORKING_DIR` | `/var/phoenix` |
+| `PHOENIX_HOST_ROOT_PATH` | `/phoenix` |
 
 **Environment**: `AMA-Backend-Production` (approval gate required)
 
@@ -324,11 +366,12 @@ Triggers when: `main` branch builds successfully
 
 ### **SDL Configuration**
 
-- **Source Analysis Pool**: Windows-based agents for specialized scanning
+- **Build Agent Pool**: `MSSecurity-1ES-Ubuntu-2204` (Linux) for build and container jobs
+- **Source Analysis Pool**: `MSSecurity-1ES-Windows-2022` (Windows) for SDL scans
 - **CodeQL Language**: Python
 - **Auto-baselining**: Enabled to track and manage existing violations
-- **CodeQL Cadence**: Set to 0 (run on every build)
-- **Database Publishing**: Enabled for audit and analysis
+- **CodeQL on non-default branches**: Enabled when branch is `staging` (`enabledOnNonDefaultBranches: true`)
+- **Component Detection Timeout**: Increased to 900 seconds to handle pip dependency resolution
 
 ---
 
@@ -347,18 +390,21 @@ Triggers when: `main` branch builds successfully
 
 ### **Pipeline Variables**
 
-| Variable                 | Value                                         | Description                   |
-| ------------------------ | --------------------------------------------- | ----------------------------- |
-| `acrName`                | `commercialdmsacr`                            | Azure Container Registry name |
-| `acrLoginServer`         | `commercialdmsacr.azurecr.io`                 | ACR login server              |
-| `imageName`              | `gai-audience-assistant-azfunc`               | Docker image name             |
-| `imageTag`               | `<branch>-v<buildId>`                         | Dynamic image tag             |
-| `azureServiceConnection` | `CMR CAP Sandbox`                             | Azure subscription connection |
-| `artifactsFeedPypi`      | `https://pkgs.dev.azure.com/.../pypi/simple/` | Azure Artifacts PyPI feed URL |
+| Variable                     | Value                                                                                                              | Description                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| `acrName`                    | `commercialdmsacr`                                                                                                 | Azure Container Registry name                |
+| `acrLoginServer`             | `commercialdmsacr.azurecr.io`                                                                                      | ACR login server                             |
+| `imageName`                  | `gai-audience-assistant-azfunc`                                                                                    | Main Azure Functions Docker image name       |
+| `phoenixImageName`           | `phoenix-sidecar`                                                                                                  | Phoenix observability sidecar image name     |
+| `imageTag`                   | `$(Build.SourceBranchName)-v$(Build.BuildId)`                                                                      | Dynamic image tag for all images             |
+| `azureServiceConnection`     | `CMR CAP Sandbox`                                                                                                  | Azure subscription service connection        |
+| `artifactsFeedPypi`          | `https://pkgs.dev.azure.com/cmr-cap/0c8dfe80-47e5-4fc5-886b-18474e180a83/_packaging/AMA_PublicPackage/pypi/simple/` | Azure Artifacts PyPI feed URL              |
+| `ComponentDetection.Timeout` | `900`                                                                                                              | Component detection timeout in seconds       |
 
 ### **Docker Build Arguments**
 
 ```bash
+--progress=plain
 --secret id=pip_index_url,env=PIP_INDEX_URL
 --secret id=uv_index_cap_username,env=UV_INDEX_CAP_USERNAME
 --secret id=uv_index_cap_password,env=UV_INDEX_CAP_PASSWORD
@@ -410,16 +456,19 @@ ELSE IF branch == 'develop' → Build and push image Only
 
 ---
 
-## Docker Multi-Stage Build
+## Docker Build
 
-The Dockerfile is optimized for Azure Functions with Python 3.10 runtime:
+The Dockerfile targets Azure Functions with a Python 3.10 runtime:
 
-| Component                   | Details                                                 |
-| --------------------------- | ------------------------------------------------------- |
-| **Base Image**              | `mcr.microsoft.com/azure-functions/python:4-python3.10` |
-| **ODBC Driver**             | `msodbcsql18` for SQL Server connectivity               |
-| **Dependency Installation** | Pip with BuildKit secrets for secure authentication     |
-| **Working Directory**       | `/home/site/wwwroot` (Azure Functions standard)         |
+| Component                   | Details                                                                                              |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Base Image**              | `mcr.microsoft.com/azure-functions/python:4-python3.10`                                              |
+| **ODBC Driver**             | `msodbcsql18` for SQL Server connectivity                                                            |
+| **Dependency Installation** | Pip with BuildKit secrets + pip cache mount; `nltk` removed post-install                             |
+| **Model Preloading**        | `scripts/preload_models.py` runs at image build time to cache sentence-transformers model            |
+| **Startup**                 | Custom `scripts/startup.sh` set as `CMD`; pre-loads models then hands off to Azure Functions host    |
+| **Working Directory**       | `/home/site/wwwroot` (Azure Functions standard)                                                      |
+| **Offline Mode**            | `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` set to prevent network calls to Hugging Face at runtime |
 
 ### **Security Features**
 
@@ -427,14 +476,39 @@ The Dockerfile is optimized for Azure Functions with Python 3.10 runtime:
 - No hardcoded credentials in Dockerfile
 - Environment variables for Azure Functions configuration
 
+### **Pip Install Pattern**
+
+```dockerfile
+RUN --mount=type=secret,id=pip_index_url,required=true \
+    --mount=type=secret,id=uv_index_cap_username,required=true \
+    --mount=type=secret,id=uv_index_cap_password,required=true \
+    --mount=type=cache,target=/vscode/.cache/pip,id=pip-cache \
+    PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)" \
+    UV_INDEX_CAP_USERNAME="$(cat /run/secrets/uv_index_cap_username)" \
+    UV_INDEX_CAP_PASSWORD="$(cat /run/secrets/uv_index_cap_password)" \
+    && pip3 install --upgrade pip setuptools wheel \
+    && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt \
+    && pip3 uninstall -y nltk
+```
+
 ### **Key Dependencies**
 
 - `azure-functions`: Core Azure Functions runtime
 - `azure-functions-durable`: Durable Functions support
-- `llama-index`: LLM orchestration framework
+- `llama-index` / `llama-index-core`: LLM orchestration framework
+- `llama-index-embeddings-azure-openai` / `llama-index-llms-azure-openai`: Azure OpenAI integrations
+- `llama-index-vector-stores-azureaisearch`: Azure AI Search vector store
 - `azure-ai-documentintelligence`: Document processing
 - `azure-communication-email`: Email functionality
-- `pyodbc`: SQL Server database connectivity
+- `azure-search-documents`: Azure AI Search client
+- `azure-storage-blob`: Blob storage access
+- `pyodbc` / `sqlalchemy`: SQL Server database connectivity
+- `sentence-transformers` / `torch`: Local embedding model for re-ranking
+- `arize-phoenix-otel` / `openinference-instrumentation-openai` / `openinference-instrumentation-llama-index`: LLM observability via Phoenix + OpenTelemetry
+- `azure-monitor-opentelemetry-exporter` / `opentelemetry-sdk` / `opentelemetry-exporter-otlp`: Telemetry export
+- `jinja2`: Prompt and email template rendering
+- `pydantic`: Data validation
+- `aiohttp`: Async HTTP client
 
 ---
 
@@ -448,13 +522,19 @@ The Dockerfile is optimized for Azure Functions with Python 3.10 runtime:
 
 ### **Pip Configuration**
 
-The pipeline uses BuildKit secrets to securely pass Azure Artifacts credentials:
+The pipeline uses BuildKit secrets and a pip cache mount to securely pass Azure Artifacts credentials and speed up repeated builds:
 
 ```dockerfile
 RUN --mount=type=secret,id=pip_index_url,required=true \
     --mount=type=secret,id=uv_index_cap_username,required=true \
     --mount=type=secret,id=uv_index_cap_password,required=true \
-    pip3 install --index-url "$PIP_INDEX_URL" -r requirements.txt
+    --mount=type=cache,target=/vscode/.cache/pip,id=pip-cache \
+    PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)" \
+    UV_INDEX_CAP_USERNAME="$(cat /run/secrets/uv_index_cap_username)" \
+    UV_INDEX_CAP_PASSWORD="$(cat /run/secrets/uv_index_cap_password)" \
+    && pip3 install --upgrade pip setuptools wheel \
+    && pip3 install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt \
+    && pip3 uninstall -y nltk
 ```
 
 ---
@@ -466,20 +546,24 @@ RUN --mount=type=secret,id=pip_index_url,required=true \
 - **Target**: Azure Functions staging slot
 - **Slot Name**: `staging`
 - **Process**:
-  1. Update container image configuration
-  2. Restart staging slot
+  1. Update container image configuration via `az functionapp config container set --slot staging`
+  2. Restart staging slot (`az functionapp restart --slot staging`)
   3. Wait 30 seconds for container initialization
-  4. Verify deployment
+  4. Verify deployed image tag via `az webapp config container show --slot staging`
+  5. Deploy Phoenix sidecar via ARM REST API (`PUT sitecontainers/phoenix-sidecar`)
+  6. Restart staging slot to bind sidecar
 
 ### **Production Deployment**
 
 - **Target**: Azure Functions production slot
-- **Approval Gate**: Manual approval required (environment protection)
+- **Approval Gate**: Manual approval required (environment protection, `isProduction: true`)
 - **Process**:
-  1. Update container image configuration
-  2. Restart production function app
+  1. Update container image configuration via `az functionapp config container set`
+  2. Restart production function app (`az functionapp restart`)
   3. Wait 30 seconds for container initialization
-  4. Verify deployment
+  4. Verify deployed image tag via `az webapp config container show`
+  5. Deploy Phoenix sidecar via ARM REST API (`PUT sitecontainers/phoenix-sidecar`)
+  6. Restart production slot to bind sidecar
 
 ### **Rollback Strategy**
 
@@ -523,34 +607,39 @@ Image: <registry>/<image>:<tag>
 
 | Issue                           | Solution                                                         |
 | ------------------------------- | ---------------------------------------------------------------- |
-| **Pip authentication failure**  | Verify Azure Artifacts feed permissions and PipAuthenticate task |
-| **Docker build secrets error**  | Ensure BuildKit is enabled and secrets are passed correctly      |
-| **Container pull failure**      | Check ACR credentials and Azure Functions system identity        |
-| **Deployment slot not found**   | Verify staging slot exists on Azure Functions app                |
-| **Function app not restarting** | Check Azure CLI credentials and resource group permissions       |
-| **CodeQL timeout**              | Adjust scan timeout or exclude large dependencies                |
-| **ODBC driver install failure** | Verify base image version and apt-get sources                    |
+| **Pip authentication failure**        | Verify Azure Artifacts feed permissions and PipAuthenticate task                              |
+| **Docker build secrets error**        | Ensure BuildKit is enabled and secrets are passed correctly                                   |
+| **Container pull failure**            | Check ACR credentials and Azure Functions system identity                                     |
+| **Deployment slot not found**         | Verify staging slot exists on Azure Functions app                                             |
+| **Function app not restarting**       | Check Azure CLI credentials and resource group permissions                                    |
+| **CodeQL timeout**                    | Adjust scan timeout or exclude large dependencies                                             |
+| **ODBC driver install failure**       | Verify base image version and apt-get sources                                                 |
+| **Phoenix sidecar not binding**       | Verify Azure Functions system identity has pull access to ACR; check ARM API response for errors |
+| **Model preload failure at build**    | Ensure `scripts/preload_models.py` runs successfully; check `HF_HUB_OFFLINE` setting          |
+| **Component detection timeout**       | `ComponentDetection.Timeout` is set to 900s; increase further if builds still fail             |
 
 ---
 
 ## Best Practices Implemented
 
-✅ **Secure Secrets Management**: BuildKit secrets prevent credential exposure  
+✅ **Secure Secrets Management**: BuildKit secrets and pip cache mounts prevent credential exposure  
 ✅ **Environment Isolation**: Staging and production completely isolated  
-✅ **Security Scanning**: CodeQL and Component Governance on every build  
-✅ **Dependency Management**: Private Azure Artifacts feed for controlled packages  
+✅ **Security Scanning**: CodeQL (including staging branch) and Component Governance on every build  
+✅ **Dependency Management**: Private Azure Artifacts feed for controlled packages; Universal Packages for model artifacts  
 ✅ **Immutable Deployments**: Tagged images ensure reproducible deployments  
-✅ **Traceability**: Build IDs and branch names in image tags  
-✅ **Approval Gates**: Production deployments require manual approval  
-✅ **Health Checks**: 30-second wait for container initialization  
-✅ **Verification**: Post-deployment image validation
+✅ **Traceability**: Build IDs and branch names in all image tags (`$(Build.SourceBranchName)-v$(Build.BuildId)`)  
+✅ **Approval Gates**: Production deployments require manual approval (`isProduction: true`)  
+✅ **Health Checks**: 30-second wait for container initialization after each restart  
+✅ **Verification**: Post-deployment image validation via `az webapp config container show`  
+✅ **LLM Observability**: Phoenix sidecar deployed alongside main container on both staging and production  
+✅ **Cold-Start Mitigation**: Sentence-transformers model preloaded at image build time via `scripts/preload_models.py`
 
 ---
 
 ## Support & Maintenance
 
 **Pipeline Owner**: Microsoft AMA Team  
-**Last Updated**: November 2025  
+**Last Updated**: June 2026  
 **Pipeline File**: `azure-pipelines.yml`  
 **Documentation File**: `backendCICD.md`
 
