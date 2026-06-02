@@ -1832,27 +1832,31 @@ def run_marketingMessagesRAGSimple(audience_row_key: str, query: str, conversati
 
     # Fix hallucinated character counts in LLM output with actual counts
     from utils.utils_char_count import fix_char_counts_in_response, extract_char_limits, validate_char_limits, build_char_limit_retry_prompt, merge_retry_response
-    reply_with_citations = fix_char_counts_in_response(reply_with_citations)
+    enable_char_count_validation = os.environ.get("ENABLE_CHAR_COUNT_VALIDATION", "Yes").strip().lower() == "yes"
+    if enable_char_count_validation:
+        reply_with_citations = fix_char_counts_in_response(reply_with_citations)
 
-    # Validate character limits and retry if needed (max 1 retry to control latency)
-    char_limits = extract_char_limits(query)
-    if char_limits:
-        failures = validate_char_limits(reply_with_citations, char_limits)
-        if failures:
-            logging.info(f"Character limit validation failed for {len(failures)} item(s). Retrying with feedback...")
-            retry_prompt = build_char_limit_retry_prompt(query, failures, reply_with_citations)
-            try:
-                llm_retry, _, _ = get_llm_chat_instance(task=task)
-                retry_response = llm_retry.complete(retry_prompt)
-                retry_text = str(retry_response).strip()
-                if retry_text and not retry_text.startswith("Error"):
-                    retry_text = fix_char_counts_in_response(retry_text)
-                    # Merge: replace only the failing dimensions in the original response
-                    reply_with_citations = merge_retry_response(reply_with_citations, retry_text, failures)
-                    reply_with_citations = fix_char_counts_in_response(reply_with_citations)
-                    logging.info("Character limit retry completed successfully.")
-            except Exception as e:
-                logging.warning(f"Character limit retry failed (non-critical): {e}")
+        # Validate character limits and retry if needed (max 1 retry to control latency)
+        char_limits = extract_char_limits(query)
+        if char_limits:
+            failures = validate_char_limits(reply_with_citations, char_limits)
+            if failures:
+                logging.info(f"Character limit validation failed for {len(failures)} item(s). Retrying with feedback...")
+                retry_prompt = build_char_limit_retry_prompt(query, failures, reply_with_citations)
+                try:
+                    llm_retry, _, _ = get_llm_chat_instance(task=task)
+                    retry_response = llm_retry.complete(retry_prompt)
+                    retry_text = str(retry_response).strip()
+                    if retry_text and not retry_text.startswith("Error"):
+                        retry_text = fix_char_counts_in_response(retry_text)
+                        # Merge: replace only the failing dimensions in the original response
+                        reply_with_citations = merge_retry_response(reply_with_citations, retry_text, failures)
+                        reply_with_citations = fix_char_counts_in_response(reply_with_citations)
+                        logging.info("Character limit retry completed successfully.")
+                except Exception as e:
+                    logging.warning(f"Character limit retry failed (non-critical): {e}")
+    else:
+        logging.info("!!Skipping character count validation (ENABLE_CHAR_COUNT_VALIDATION=No)!!")
 
     # Fix unquoted data-* attributes on blockquote tags for frontend tooltip
     from utils.utils_app import fix_blockquote_attributes
@@ -2986,25 +2990,29 @@ async def generate_unified_message(
         
         # Fix hallucinated character counts in LLM output with actual counts
         from utils.utils_char_count import fix_char_counts_in_response, extract_char_limits, validate_char_limits, build_char_limit_retry_prompt, merge_retry_response
-        unified_text = fix_char_counts_in_response(unified_text)
+        enable_char_count_validation = os.environ.get("ENABLE_CHAR_COUNT_VALIDATION", "Yes").strip().lower() == "yes"
+        if enable_char_count_validation:
+            unified_text = fix_char_counts_in_response(unified_text)
 
-        # Validate character limits and retry if needed
-        char_limits = extract_char_limits(query)
-        if char_limits:
-            failures = validate_char_limits(unified_text, char_limits)
-            if failures:
-                logging.info(f"Unified message: char limit validation failed for {len(failures)} item(s). Retrying...")
-                retry_prompt = build_char_limit_retry_prompt(query, failures, unified_text)
-                try:
-                    retry_response = llm.complete(retry_prompt)
-                    retry_text = str(retry_response).strip()
-                    if retry_text and not retry_text.startswith("Error"):
-                        retry_text = fix_char_counts_in_response(retry_text)
-                        unified_text = merge_retry_response(unified_text, retry_text, failures)
-                        unified_text = fix_char_counts_in_response(unified_text)
-                        logging.info("Unified message char limit retry completed.")
-                except Exception as e:
-                    logging.warning(f"Unified message char limit retry failed (non-critical): {e}")
+            # Validate character limits and retry if needed
+            char_limits = extract_char_limits(query)
+            if char_limits:
+                failures = validate_char_limits(unified_text, char_limits)
+                if failures:
+                    logging.info(f"Unified message: char limit validation failed for {len(failures)} item(s). Retrying...")
+                    retry_prompt = build_char_limit_retry_prompt(query, failures, unified_text)
+                    try:
+                        retry_response = llm.complete(retry_prompt)
+                        retry_text = str(retry_response).strip()
+                        if retry_text and not retry_text.startswith("Error"):
+                            retry_text = fix_char_counts_in_response(retry_text)
+                            unified_text = merge_retry_response(unified_text, retry_text, failures)
+                            unified_text = fix_char_counts_in_response(unified_text)
+                            logging.info("Unified message char limit retry completed.")
+                    except Exception as e:
+                        logging.warning(f"Unified message char limit retry failed (non-critical): {e}")
+        else:
+            logging.info("!!Skipping character count validation for unified message (ENABLE_CHAR_COUNT_VALIDATION=No)!!")
         
         # Calculate metrics
         end_time = time.time()
