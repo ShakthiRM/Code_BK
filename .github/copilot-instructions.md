@@ -61,6 +61,89 @@ Prefer latency-safe architecture patterns:
 - Do NOT execute independent I/O tasks sequentially when safe parallelization is available.
 - Do NOT add new endpoints directly to `function_app.py` when blueprint modules are appropriate.
 - Do NOT manually add `azure-functions-worker` to `requirements.txt`.
+- Do NOT introduce repeated authentication flows — reuse cached credentials.
+- Do NOT make redundant database calls within a single request lifecycle.
+- Do NOT add unnecessary network round trips when previously fetched data can be reused.
+
+## Engineering Principles
+
+These principles are **non-negotiable constraints** for all code generation and review in this project.
+Full details: `.github/instructions/Instructions and Rules.instructions.md`
+
+### 1. Latency Optimization is a Primary Goal
+- Prefer low-latency implementations with parallel execution for independent tasks.
+- Preferred patterns: connection pooling, caching, async I/O, parallel execution, request batching.
+- Avoid: repeated authentication, redundant DB calls, unnecessary network round trips, sequential execution of independent tasks.
+
+### 2. Output Quality Must Never Be Degraded
+- Optimizations must not compromise prompt structure, context completeness, or model output relevance.
+- Changes to LLM prompts, retrieval pipelines, context generation, persona logic, or marketing content generation require careful review.
+- If an optimization risks reducing output quality, **reject that change**.
+
+### 3. Prefer Architectural Optimizations Over Algorithmic Shortcuts
+- Reduce latency via caching, parallel execution, resource reuse, connection pooling, request batching, and pipeline simplification.
+- Do not reduce computation at the cost of quality or correctness.
+
+### 4. Avoid Repeated Initialization of Expensive Resources
+- Database connections, Azure credentials, vector stores, embedding models, and LLM clients must be cached, pooled, initialized once, and reused.
+- Flag any code that initializes these resources per request.
+
+### 5. Minimize External Network Calls
+- Eliminate redundant API calls; reuse previously fetched data.
+- Cache stable metadata; batch requests where possible.
+
+### 6. Parallelize Independent Operations
+- Tasks that do not depend on each other and perform I/O must use `async` execution, `ThreadPoolExecutor`, or fan-out/fan-in orchestration.
+
+### 7. Measure Performance Impact
+- When proposing changes, evaluate: expected latency impact, network call reduction, CPU and memory impact.
+- Include before/after latency expectations where possible.
+
+### 8. Keep Documentation Up To Date
+- Update relevant files under `docs/` when changing architecture, endpoints, or integration behavior.
+- Add or update function docstrings when modifying or adding functions in `utils/` and `blueprints/`.
+
+## Azure Functions Specific Guidelines
+
+This system uses Azure Functions (Python), Azure OpenAI, Azure SQL, Azure AI Search, and Blob Storage.
+
+- Account for cold start behavior when designing initialization logic.
+- Respect concurrency limits and scaling characteristics.
+- Reuse connections across invocations — avoid designs that increase cold start time or repeated initialization overhead.
+
+## Code Review Expectations
+
+When reviewing code, check for:
+
+1. Redundant DB calls within a single request.
+2. Repeated credential or client creation per request.
+3. Unnecessary sequential execution of independent I/O tasks.
+4. Avoidable LLM calls (e.g. full RAG pipeline where a direct LLM call suffices).
+5. Inefficient data retrieval (over-fetching, missing filters).
+6. Missing caching opportunities for stable metadata.
+7. Connection reuse opportunities (SQL, HTTP clients, Azure clients).
+
+## Acceptable Performance Optimizations
+
+The following are explicitly acceptable and encouraged:
+
+- Connection pooling (SQLAlchemy `QueuePool` via `utils/utils_connections.py`)
+- Credential singleton usage (`DefaultAzureCredential` initialized once)
+- Metadata caching (persona details, prompt table entries)
+- Parallel database reads (`ThreadPoolExecutor`)
+- Direct LLM calls for follow-up questions (bypassing RAG pipeline)
+- Eliminating redundant embeddings or search calls
+- Request batching where supported
+
+## Changes That Require Caution
+
+Carefully evaluate any changes involving:
+
+- Prompt templates (`templates/*.jinja`) — changes must preserve semantic correctness and context completeness.
+- Context generation logic — must not reduce information available to the LLM.
+- Retrieval pipeline stages — Query Fusion Retriever, JTBD summarization, and reranking steps must not be removed without explicit justification.
+- Brand guideline processing — must remain intact.
+- Persona generation logic — tone and audience-specific behavior must be preserved.
 
 ## Testing Guidelines
 
@@ -77,6 +160,7 @@ Prefer latency-safe architecture patterns:
 - `makefile`
 - `conftest.py`
 - `.github/instructions/Instructions and Rules.instructions.md`
+- `.github/copilot-review-instructions.md`
 - `docs/BlueprintPattern.md`
 - `docs/Functions.md`
 - `docs/Performance-Optimization.md`
