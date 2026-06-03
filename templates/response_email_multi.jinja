@@ -12,6 +12,16 @@
                 Multi-Audience Responses
             </h2>
 
+            {% if combined_audience %}
+            <div style="margin-bottom: 24px; background: #f8f9fa; border: 1px solid #e1e4e8; border-left: 4px solid #0078d4; border-radius: 6px; padding: 20px;">
+                <div style="background: #e3f2fd; border-radius: 4px; padding: 12px 16px; margin: -20px -20px 16px -20px;">
+                    <span style="color: #666; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Combined View</span>
+                    <div style="color: #0078d4; font-weight: 600; font-size: 16px; margin-top: 2px;">COMBINED AUDIENCE RESPONSE</div>
+                </div>
+                <div>{{ combined_audience }}</div>
+            </div>
+            {% endif %}
+
             {% if similarities_differences %}
             <div style="background: #e3f2fd; border: 1px solid #90caf9; border-radius: 6px; padding: 20px; margin-bottom: 24px;">
                 <h3 style="color: #0078d4; font-size: 16px; font-weight: 600; margin: 0 0 12px 0;">Response Comparison</h3>

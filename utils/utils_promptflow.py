@@ -18,7 +18,7 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, update_reply_columns, get_previous_rag_type
 from utils.utils_email import send_email
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
@@ -56,16 +56,16 @@ def _run_db_thread(target_func, args, label, timeout=30):
     return result
 
 def _format_status_response(output: dict) -> dict:
-    """Extract the frontend-facing response fields from durable function output."""
-    combined = output.get("combined_audience") or output.get("combined_section", "")
+    """Extract the frontend-facing response fields from durable function output.
+
+    The combined-audience view (multi-audience only) is already embedded as the
+    first entry of ``responses`` (audience_row_key == "combined").
+    """
     return {
         "row_key": output.get("row_key", ""),
         "chat_session_id": output.get("chat_session_id", ""),
         "responses": output.get("responses", []),
         "similarities_differences": output.get("similarities_differences", ""),
-        "combined_audience": combined,
-        # Kept for frontend backward-compatibility; mirrors combined_audience.
-        "combined_section": combined,
         "followup_questions": output.get("followup_questions", [])
     }
 
@@ -847,6 +847,7 @@ def promptflow_local(test_num:int, req):
         similarities_differences = ""
         similarities_differences_metrics = {}
         combined_audience_html = ""
+        combined_audience_unformatted = ""
         combined_audience_metrics = {}
         if is_multi_audience:
             async def _run_post_response_tasks():
@@ -874,9 +875,9 @@ def promptflow_local(test_num:int, req):
 
             if isinstance(combined_res, Exception):
                 logging.error(f"Combined-audience branch failed: {combined_res}")
-                combined_audience_html, _, combined_audience_metrics = "", "", {"combined_audience_error": str(combined_res)}
+                combined_audience_html, combined_audience_unformatted, combined_audience_metrics = "", "", {"combined_audience_error": str(combined_res)}
             else:
-                combined_audience_html, _, combined_audience_metrics = combined_res
+                combined_audience_html, combined_audience_unformatted, combined_audience_metrics = combined_res
 
             comprehensive_llm_logs["similarities_differences"] = similarities_differences_metrics
             comprehensive_llm_logs["combined_audience"] = combined_audience_metrics
@@ -888,6 +889,37 @@ def promptflow_local(test_num:int, req):
             results['llm_logs'] = json.dumps(comprehensive_llm_logs)
             results['response_comparison'] = similarities_differences
             results['rag_type'] = execution_rag_type
+
+            # Embed the combined-audience view inside the multi-audience reply
+            # dicts under a reserved "combined" key, so it persists in
+            # reply_formatted / reply_unformatted and survives reloads.
+            # Inserted LAST so zip-based consumers (e.g. email) that pair keys
+            # with audience names truncate it off. Guarded on len > 1 so we only
+            # mutate when the reply is already a JSON dict (multi-audience).
+            # NOTE: build_chat_history strips this "combined" key before building
+            # follow-up context, so it never bloats follow-up LLM calls.
+            if combined_audience_html and len(formatted_responses) > 1:
+                reply_formatted_dict = {
+                    r['audience_row_key']: r['reply'] for r in formatted_responses
+                }
+                reply_unformatted_dict = {
+                    r['audience_row_key']: r['reply_unformatted'] for r in formatted_responses
+                }
+                reply_formatted_dict['combined'] = combined_audience_html
+                reply_unformatted_dict['combined'] = combined_audience_unformatted
+                results['reply_formatted'] = json.dumps(reply_formatted_dict)
+                results['reply_unformatted'] = json.dumps(reply_unformatted_dict)
+
+                # Durably persist the combined-bearing reply columns NOW, in a
+                # focused two-column UPDATE. The heavier final save below also
+                # writes them, but persisting here guarantees combined survives
+                # even if that final save is interrupted by a timeout.
+                _run_db_thread(
+                    update_reply_columns,
+                    (params['row_key'], results['reply_unformatted'], results['reply_formatted']),
+                    label="combined_reply_save",
+                    timeout=15
+                )
 
         # FINAL DB UPDATE: Add follow-ups, similarities, and comprehensive logs
         # The main response was already persisted in the early save above,
@@ -908,6 +940,7 @@ def promptflow_local(test_num:int, req):
             chat_session_id=params['chat_session_id'],
             similarities_differences=similarities_differences,
             combined_audience=combined_audience_html,
+            combined_audience_unformatted=combined_audience_unformatted,
             is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
         )
         
@@ -929,7 +962,7 @@ def promptflow_local(test_num:int, req):
                 target=send_email,
                 args=(params['user_email'], params['user_name'], params['query'], audience_names,
                     starttime, endtime, db_reply_formatted, params['no_of_iterations'], 
-                    similarities_differences)
+                    similarities_differences, combined_audience_html)
             )
             email_thread.start()
         elif not test_flag:
