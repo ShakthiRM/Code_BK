@@ -340,9 +340,10 @@ def impacttracker_mail_trigger(impact_mail_timer: func.TimerRequest) -> None:
 
     unique_users = get_unique_ama_users()  
 
+    utc_timestamp = datetime.now(timezone.utc).isoformat()
+
     if(int(trigger_impact_intercept)==1):  
         success, response_data = process_impact_tracker_emails(unique_users)
-        utc_timestamp = datetime.now(timezone.utc).isoformat()
     
         logging.info('Impact Tracker email trigger function ran at %s', utc_timestamp)
         logging.info('Email sending results: %s', json.dumps(response_data))

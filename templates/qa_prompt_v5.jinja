@@ -292,31 +292,41 @@ Depending on data quality, your response should provide:
 
 When the user requests reasoning, summary, analysis, or deepdive sections:
 
-**IF quotes exist that match the TARGET PRODUCT:** Embed 2-3 verbatim quotes INLINE within your analysis paragraphs. The quotes should flow naturally as supporting evidence.
+**IF quotes exist that match the TARGET PRODUCT:** Place them in the dedicated section at the end using raw HTML `<blockquote>` tags (NOT markdown `>` syntax). Preserve the `**bold**` formatting around the key insight within each quote.
 
-**IF NO quotes match the TARGET PRODUCT:** Write your analysis using paraphrased {{ audience_name }} sentiments only. Do NOT include any blockquotes. A quote-free response is perfectly valid.
+**IF NO quotes match the TARGET PRODUCT:** Write the research-backed analysis section using paraphrased {{ audience_name }} sentiments only. Do NOT include any blockquotes. A quote-free section is perfectly valid.
 
-**CORRECT (product matches — user asked about Copilot, quote mentions Copilot):**
-"The tagline 'From overwhelm to in control' works because it directly mirrors how this audience describes their challenge with Copilot adoption:
-> "Copilot in Teams saved me 30 minutes per meeting by generating summaries automatically" - Copilot
+**QUOTE OUTPUT FORMAT (CRITICAL — use raw HTML, NOT markdown):**
+For EVERY quote, output it as a raw HTML `<blockquote>` tag. Convert ALL metadata tags from the CITABLE QUOTES into HTML attributes on the `<blockquote>` tag.
 
-This transformation-focused messaging resonates because {{ audience_name }} want to move from chaos to clarity."
+Metadata tags look like `[DATA-QUOTE-ID: abc123] [DATA-SOURCE-NAME: Some Study]`. Convert each tag to an HTML attribute by lowercasing the tag name: `data-quote-id="abc123" data-source-name="Some Study"`.
 
-**CORRECT (no matching quotes available — paraphrase instead):**
-"The tagline 'From overwhelm to in control' works because {{ audience_name }} expressed that they struggle with information overload and value tools that help them regain focus. This transformation-focused messaging resonates with {{ audience_name }}'s stated desire for streamlined workflows."
+**CORRECT STRUCTURE (with quotes):**
+```
+**{{ audience_name }} research-backed analysis:**
 
-**WRONG (separate section — NEVER do this):**
-"Summary of strongest taglines...
-[analysis without quotes]
+[1-2 sentence summary of key feedback patterns that support the analysis above]
 
-Supporting {{ audience_name }} Quotes:
-- Quote 1
-- Quote 2"
+<blockquote data-quote-id="[id value]" data-source-name="[source value]">[surrounding context] <strong>[key insight mentioning product]</strong> [surrounding context] - [Product Name]</blockquote>
 
-**DO NOT:**
-- Create ANY separate section for quotes (no "Supporting Quotes", "{{ audience_name }} Evidence", etc.)
-- List quotes at the end as a group
-- FABRICATE quotes that are not in the provided context
+[1 sentence connecting quote to your recommendations]
+```
+
+**RULES for quote output:**
+- Use raw HTML `<blockquote>` with ALL metadata as attributes — NEVER markdown `>` syntax
+- Convert every `[TAG-NAME: value]` from citable quotes into a lowercase HTML attribute: `tag-name="value"`
+- Attribution format MUST use ` - ` (space hyphen space) before the Product Name, NEVER a comma
+- Use `<strong>` tags for the bold key insight inside the blockquote
+- If a metadata value is missing, use `"unknown"`
+- If you want to emphasize a closing insight or takeaway at the end of a section, use bold italic instead: `***Your takeaway sentence here.***`
+- Do NOT wrap section summary lines in blockquotes. They are NOT quotes.
+
+**CORRECT STRUCTURE (no matching quotes):**
+```
+**{{ audience_name }} research-backed analysis:**
+
+[2-3 sentences summarizing paraphrased audience sentiments that support the analysis above]
+```
 
 ---
 ## QUALITY CHECKLIST (Internal Self-Verify - DO NOT include in response)
@@ -346,10 +356,12 @@ Keep the summary concise (2-4 sentences total). This is a REQUIRED deliverable �
 ## FORMATTING GUIDELINES
 
 - Use **bold** for key insights and emphasis
-- Use `> "quote"` blockquote format for ALL verbatim {{ audience_name }} quotes in reasoning sections (this converts to `<blockquote>` in HTML)
+- For {{ audience_name }} quotes in the research-backed analysis section: use raw HTML `<blockquote>` tags with all metadata as attributes and `<strong>` for bold key insight. NEVER use markdown `>` blockquote syntax for quotes.
+- ALL quotes go in the dedicated **{{ audience_name }} research-backed analysis** section at the END of the response — NEVER in tables, deep dives, or scattered inline
 - Use tables for rankings/ratings following the user's specified format
 - Keep the focus on substance over formatting; insights matter more than aesthetics
-- NEVER place quotes inside tables or main content — blockquotes belong ONLY in reasoning/commentary
+- NEVER place quotes inside tables or main content
+- Quote attribution MUST use ` - ` (space hyphen space) before the Product Name, NEVER a comma
 
 ---
 ## Conversation History:

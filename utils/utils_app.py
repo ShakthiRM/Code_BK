@@ -116,3 +116,26 @@ def sanitize_content_for_llm(text: str) -> str:
         logger.warning(f"Profanity filter failed, continuing without: {e}")
     
     return sanitized.strip()
+
+
+def fix_blockquote_attributes(html: str) -> str:
+    """
+    Ensure all data-* attributes on <blockquote> tags have properly quoted values.
+    LLMs often output unquoted attributes like data-source-name=Education AI Study
+    which browsers parse incorrectly (only first word taken as value).
+    """
+    if not html or "<blockquote" not in html:
+        return html
+
+    def _quote_attrs(match):
+        tag = match.group(0)
+        # Fix unquoted data-* attributes: data-xxx=value without quotes
+        # Matches data-attr=value up to the next data- attr or > or />
+        tag = re.sub(
+            r'(data-[a-z-]+)=(?!["\'])([^"\'>]+?)(?=\s+data-[a-z-]+=|\s*>|\s*/>)',
+            lambda m: f'{m.group(1)}="{m.group(2).strip()}"',
+            tag,
+        )
+        return tag
+
+    return re.sub(r'<blockquote\s[^>]*>', _quote_attrs, html, flags=re.IGNORECASE)
