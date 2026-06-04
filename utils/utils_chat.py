@@ -2129,7 +2129,9 @@ def prepare_query(query, task_type, params):
     Returns:
         str: Enhanced query with appended content and instructions.
     """
-    task_critical_instructions = get_task_critical_instructions(task_type)
+    tile_name = params.get('tasks')
+    prompt_id = params.get('prompt_id')
+    task_critical_instructions = get_task_critical_instructions(tile_name, prompt_id)
     if task_critical_instructions:
         task_critical_instructions_markdown = convert_html_to_markdown(task_critical_instructions)
         query = (

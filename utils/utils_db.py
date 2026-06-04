@@ -1577,17 +1577,18 @@ def get_share_session_history(share_session_id, audience_row_key):
 
 
 
-def get_task_critical_instructions(task_type):
+def get_task_critical_instructions(tile_name, id):
     """
-    Get critical instructions for a specific task type.
+    Get critical instructions for a specific prompt tile.
 
     Args:
-        task_type (str): Type of task to get instructions for.
+        tile_name (str): Name of the prompt tile.
+        id (str): ID/prompt_id for the prompt tile.
 
     Returns:
         str: Critical instructions text, or empty string if not found.
     """
-    logging.info(f"Fetching task_critical_instructions for task_type: {task_type}")
+    logging.info(f"Fetching task_critical_instructions for tile_name: {tile_name}, id: {id}")
 
     try:
         conn = get_sql_connection()  
@@ -1596,16 +1597,16 @@ def get_task_critical_instructions(task_type):
         sql_query = f"""
             SELECT TOP 1 Task_Critical_Instructions
             FROM {PromptTable}
-            WHERE Task = ?
+            WHERE TileName = ? AND ID = ?
         """
-        cursor.execute(sql_query, (task_type,))
+        cursor.execute(sql_query, (tile_name, id))
         row = cursor.fetchone()
 
         if row and row[0]:
-            logging.info(f"Fetched task_critical_instructions for task_type: {task_type}")
+            logging.info(f"Fetched task_critical_instructions for tile_name: {tile_name}, id: {id}")
             return row[0]
         else:
-            logging.info(f"No task_critical_instructions found for task_type: {task_type}")
+            logging.info(f"No task_critical_instructions found for tile_name: {tile_name}, id: {id}")
             return ""
     except Exception as e:
         logging.error(f"Error fetching task_critical_instructions: {e}")
