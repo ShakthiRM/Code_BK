@@ -397,6 +397,7 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
 
     prompt_id = params.get('prompt_id')
     form_values = _normalize_json_value(params.get('form_values'))
+    brief_html = params.get('brief_html')
 
     if prompt_id is not None:
         base_fields.append("prompt_id")
@@ -405,6 +406,10 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
     if form_values is not None:
         base_fields.append("form_values")
         base_values.append(form_values)
+
+    if brief_html is not None:
+        base_fields.append("brief_html")
+        base_values.append(brief_html)
 
     if task_type == "Blog Review & Refine" and params.get('blog_id'):
         base_fields.append("blog_id")
@@ -446,7 +451,7 @@ def insert_initial_response(task_type, params, trimmed_conversation, instance_id
     cursor.close()
     conn.close()
 
-def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query, prompt_id=None, form_values=None):
+def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_type, query, prompt_id=None, form_values=None, brief_html=None):
     """
     Insert a minimal ACCEPTED row when a submit request is received.
     Creates the row before the durable orchestration runs so the status
@@ -459,6 +464,7 @@ def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_ty
         instance_id (str): Durable Functions orchestration instance ID.
         task_type (str): Type of task.
         query (str): User's query text.
+        brief_html (str, optional): Brief HTML from frontend payload.
     """
     conn = get_sql_connection()
     cursor = conn.cursor()
@@ -480,6 +486,10 @@ def insert_submit_row(row_key, chat_session_id, user_email, instance_id, task_ty
         if form_values is not None:
             insert_fields.append("form_values")
             insert_values.append(form_values)
+
+        if brief_html is not None:
+            insert_fields.append("brief_html")
+            insert_values.append(brief_html)
 
         placeholders = ', '.join(['?' for _ in insert_values])
         fields_str = ', '.join(insert_fields)
@@ -1229,7 +1239,8 @@ def get_prompt_history(user_email, chat_session_id):
             "combined_audience",
             "Feedback",
             "prompt_id",
-            "form_values"
+            "form_values",
+            "brief_html"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1367,6 +1378,7 @@ def get_prompt_history(user_email, chat_session_id):
             if row_dict.get("form_values"):
                 try:
                     chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                    chat_entry["brief_html"] = row_dict.get("brief_html")
                     # If form_values has data, remove query field entirely
                     del chat_entry["query"]
                 except json.JSONDecodeError:
@@ -1421,7 +1433,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
-            "response_comparison", "combined_audience", "Feedback", "prompt_id", "form_values"
+            "response_comparison", "combined_audience", "Feedback", "prompt_id", "form_values", "brief_html"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1561,6 +1573,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             if row_dict.get("form_values"):
                 try:
                     chat_entry["form_values"] = json.loads(row_dict["form_values"])
+                    chat_entry["brief_html"] = row_dict.get("brief_html")
                     del chat_entry["query"]
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")

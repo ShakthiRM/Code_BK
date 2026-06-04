@@ -129,7 +129,7 @@ def process_impact_tracker_emails(unique_users=None):
     success = len(email_results["failed"]) == 0
     return success, response_data
 
-def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations, similarities_differences="", combined_audience=""):
+def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations, similarities_differences="", combined_audience="", brief_html=None):
     """
     Send email with AI assistant response.
     Supports both single and multi-audience responses.
@@ -137,7 +137,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
     Args:
         user_email: Recipient email address
         user_name: Recipient name
-        query: User's question
+        query: User's question (used when brief_html is not provided)
         audience_selected: Selected audience (can be semicolon-separated for multi-audience)
         start_time: Request start time
         end_time: Request end time
@@ -145,6 +145,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
         no_of_iterations: Number of iterations
         similarities_differences: HTML content for similarities/differences comparison (multi-audience only)
         combined_audience: HTML content for combined audience view (multi-audience only)
+        brief_html: Brief HTML from frontend (used in place of query when form_values is present)
 
     Returns:
         dict: Status of email send operation
@@ -188,6 +189,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
             template_context = {
                 'user_name': user_name,
                 'query': query,
+                'brief_html': brief_html,
                 'audience_selected': audience_selected,
                 'multi_audience_responses': [(audience_formatted_name, id_responsehtml[0], id_responsehtml[1]) for audience_formatted_name, id_responsehtml in zip(audience_selected.split(";"), multi_audience_responses.items())],
                 'similarities_differences': similarities_differences,
@@ -206,6 +208,7 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
             template_context = {
                 'user_name': user_name,
                 'query': query,
+                'brief_html': brief_html,
                 'audience_selected': audience_selected,
                 'reply_formatted': reply_formatted,
                 'timestamp': now_pacific_str,
