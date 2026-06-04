@@ -516,8 +516,7 @@ def promptflow_local(test_num:int, req):
                         target=send_email,
                         args=(params['user_email'], params['user_name'], params['query'], 
                             unified_audience_selected,
-                            starttime, endtime, formatted_unified, 1, ""),
-                        kwargs={"brief_html": params.get('brief_html')}
+                            starttime, endtime, formatted_unified, 1, "")
                     )
                     email_thread.start()
                 elif not test_flag:
@@ -929,8 +928,7 @@ def promptflow_local(test_num:int, req):
                 target=send_email,
                 args=(params['user_email'], params['user_name'], params['query'], audience_names,
                     starttime, endtime, db_reply_formatted, params['no_of_iterations'], 
-                    similarities_differences, combined_audience_html),
-                kwargs={"brief_html": params.get('brief_html')}
+                    similarities_differences, combined_audience_html)
             )
             email_thread.start()
         elif not test_flag:
