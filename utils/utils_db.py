@@ -544,7 +544,7 @@ def get_completed_job_response(chat_session_id, row_key):
         cursor.execute(
             f"""SELECT reply_formatted, reply_unformatted,
                        audience_row_key, audience_selected, audience_id,
-                       response_comparison,
+                       response_comparison, combined_audience,
                        Followup_Title1, Followup_Question1,
                        Followup_Title2, Followup_Question2,
                        Followup_Title3, Followup_Question3,
@@ -559,7 +559,7 @@ def get_completed_job_response(chat_session_id, row_key):
 
         (reply_formatted, reply_unformatted,
          audience_row_key_str, audience_selected_str, audience_id_str,
-         response_comparison,
+         response_comparison, combined_audience_raw,
          ft1, fq1, ft2, fq2, ft3, fq3,
          feedback_value) = row
 
@@ -574,14 +574,11 @@ def get_completed_job_response(chat_session_id, row_key):
 
         # --- Build responses list (mirrors get_prompt_history logic) ---
         responses = []
-        combined_audience = ""
         try:
             if reply_formatted.strip().startswith("{"):
                 reply_dict = json.loads(reply_formatted)
                 reply_unf_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                 feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
-                combined_audience = reply_dict.get("combined", "")
-                combined_audience_unformatted = reply_unf_dict.get("combined", "")
                 for ak in aud_keys:
                     responses.append({
                         "audience_row_key": ak,
@@ -605,18 +602,10 @@ def get_completed_job_response(chat_session_id, row_key):
                 "feedback": feedback_value if isinstance(feedback_value, str) else ""
             })
 
-        # Prepend combined-audience view as first response (multi-audience only)
-        if combined_audience:
-            responses.insert(0, {
-                "audience_row_key": "combined",
-                "reply": combined_audience,
-                "reply_unformatted": combined_audience_unformatted,
-                "feedback": ""
-            })
-
         # Add Responsible AI disclaimer (same as _build_new_response_output)
         frontend_responses = [add_responsible_ai_disclaimer(r) for r in responses]
         frontend_sim_diff = add_disclaimer_to_similarities_differences(response_comparison)
+        frontend_combined = add_disclaimer_to_similarities_differences(combined_audience_raw or "")
 
         # Build followup_questions list
         followup_questions = []
@@ -626,8 +615,9 @@ def get_completed_job_response(chat_session_id, row_key):
         return {
             "row_key": row_key,
             "chat_session_id": chat_session_id,
-            "responses": frontend_responses,
             "similarities_differences": frontend_sim_diff,
+            "combined_audience": frontend_combined,
+            "responses": frontend_responses,
             "followup_questions": followup_questions
         }
     finally:
@@ -706,6 +696,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
             response_comparison = ?,
+            combined_audience = ?,
             JTBD_Summary = ?
         WHERE RowKey = ?
     """
@@ -734,6 +725,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
+        results.get('combined_audience',""),
         results.get('jtbd_summary',""),
         row_key
     ))
@@ -743,40 +735,6 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
 
     cursor.close()
     conn.close()
-
-def update_reply_columns(row_key, reply_unformatted, reply_formatted):
-    """
-    Persist ONLY the reply columns for a response row.
-
-    Used to durably save the combined-audience view (embedded under the
-    reserved "combined" key) immediately after it is generated, decoupled from
-    the heavier final save (which also validates logs and upserts titles). This
-    is a fast, two-column UPDATE so combined survives even if the subsequent
-    final save is interrupted by a timeout.
-
-    Args:
-        row_key (str): Database row key identifier.
-        reply_unformatted (str): Plain-text reply JSON (with combined embedded).
-        reply_formatted (str): HTML reply JSON (with combined embedded).
-
-    Returns:
-        None
-    """
-    conn = get_sql_connection()
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            f"""
-                UPDATE {GAI_Responses}
-                SET reply_unformatted = ?, reply_formatted = ?
-                WHERE RowKey = ?
-            """,
-            (reply_unformatted, reply_formatted, row_key)
-        )
-        conn.commit()
-    finally:
-        cursor.close()
-        conn.close()
 
 def update_followup_error(row_key, error_message, followup_llm_logs=None):
     """
@@ -1202,40 +1160,33 @@ def _build_new_response_output(
     chat_session_id: str,
     similarities_differences: str = "",
     combined_audience: str = "",
-    combined_audience_unformatted: str = "",
     is_followup: bool = False
 ) -> dict:
     """
     Build the response output for frontend.
     Adds Responsible AI disclaimer to responses for frontend display only.
     Skips disclaimer for follow_up task responses.
-    The combined-audience view (multi-audience only) is prepended as the first
-    entry in the responses list with audience_row_key == "combined".
+    The combined-audience view (multi-audience only) is returned as a sibling
+    field alongside similarities_differences.
     """
-    # Prepend the combined-audience view as the first response (multi-audience only)
-    responses_with_combined = list(responses)
-    if combined_audience:
-        responses_with_combined.insert(0, {
-            "audience_row_key": "combined",
-            "reply": combined_audience,
-            "reply_unformatted": combined_audience_unformatted,
-        })
-
     # Skip disclaimer for follow-up tasks
     if is_followup:
-        frontend_responses = responses_with_combined
+        frontend_responses = responses
         frontend_similarities_differences = similarities_differences
+        frontend_combined_audience = combined_audience
     else:
         # Add disclaimer to responses for frontend display only
-        frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses_with_combined]
-        # Add disclaimer to similarities/differences for frontend display only
+        frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
+        # Add disclaimer to similarities/differences and combined audience for frontend display only
         frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+        frontend_combined_audience = add_disclaimer_to_similarities_differences(combined_audience)
 
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
-        "responses": frontend_responses,
         "similarities_differences": frontend_similarities_differences,
+        "combined_audience": frontend_combined_audience,
+        "responses": frontend_responses,
         "followup_questions": followup_questions
     }
 
@@ -1275,6 +1226,7 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
+            "combined_audience",
             "Feedback",
             "prompt_id",
             "form_values"
@@ -1341,8 +1293,6 @@ def get_prompt_history(user_email, chat_session_id):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
-            combined_audience = ""
-
             responses = []
             is_multi_audience = False
 
@@ -1353,8 +1303,6 @@ def get_prompt_history(user_email, chat_session_id):
                     reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                     feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
                     is_multi_audience = True
-                    combined_audience = reply_dict.get("combined", "")
-                    combined_audience_unformatted = reply_unformatted_dict.get("combined", "")
 
                     # Create one response per audience
                     for audience in audiences:
@@ -1400,27 +1348,20 @@ def get_prompt_history(user_email, chat_session_id):
                     "feedback": feedback_val
                 })
 
-            # Prepend combined-audience view as first response (multi-audience only)
-            if combined_audience and is_multi_audience and len(audiences) > 1:
-                responses.insert(0, {
-                    "audience_row_key": "combined",
-                    "reply": combined_audience,
-                    "reply_unformatted": combined_audience_unformatted,
-                    "feedback": ""
-                })
-
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
             
-            # Add disclaimer to similarities/differences for frontend display only
+            # Add disclaimer to similarities/differences and combined audience for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+            frontend_combined_audience = add_disclaimer_to_similarities_differences(row_dict.get("combined_audience") or "")
 
             chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
+                "combined_audience": frontend_combined_audience if (is_multi_audience and len(audiences) > 1) else None,
+                "responses": frontend_responses,
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1480,7 +1421,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
-            "response_comparison", "Feedback", "prompt_id", "form_values"
+            "response_comparison", "combined_audience", "Feedback", "prompt_id", "form_values"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1549,7 +1490,6 @@ def get_share_session_history(share_session_id, audience_row_key):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
-            combined_audience = ""
 
             responses = []
             is_multi_audience = False
@@ -1561,8 +1501,6 @@ def get_share_session_history(share_session_id, audience_row_key):
                     reply_unformatted_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                     feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
                     is_multi_audience = True
-                    combined_audience = reply_dict.get("combined", "")
-                    combined_audience_unformatted = reply_unformatted_dict.get("combined", "")
 
                     for audience in audiences:
                         aud_row_key = audience["audience_row_key"]
@@ -1603,28 +1541,21 @@ def get_share_session_history(share_session_id, audience_row_key):
                     "feedback": feedback_val
                 })
 
-            # Prepend combined-audience view as first response (multi-audience only)
-            if combined_audience and is_multi_audience and len(audiences) > 1:
-                responses.insert(0, {
-                    "audience_row_key": "combined",
-                    "reply": combined_audience,
-                    "reply_unformatted": combined_audience_unformatted,
-                    "feedback": ""
-                })
-
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
             
-            # Add disclaimer to similarities/differences for frontend display only
+            # Add disclaimer to similarities/differences and combined audience for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
+            frontend_combined_audience = add_disclaimer_to_similarities_differences(row_dict.get("combined_audience") or "")
 
             chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "responses": frontend_responses,
                 "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
+                "combined_audience": frontend_combined_audience if (is_multi_audience and len(audiences) > 1) else None,
+                "responses": frontend_responses,
                 "form_values": None
             }
             if row_dict.get("form_values"):

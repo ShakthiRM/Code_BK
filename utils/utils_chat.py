@@ -201,27 +201,6 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
 
     chat_history = []
 
-    def _strip_combined_from_reply(reply_unformatted):
-        """
-        Remove the reserved "combined" key from a multi-audience reply JSON
-        before it enters follow-up conversation context.
-
-        The combined-audience view is a curated subset of the per-audience
-        replies (which are already present in this dict), so keeping it would
-        only duplicate content and inflate follow-up token usage. For
-        single-audience plain-string replies this is a no-op.
-        """
-        if not reply_unformatted or not reply_unformatted.strip().startswith("{"):
-            return reply_unformatted
-        try:
-            reply_dict = json.loads(reply_unformatted)
-        except (json.JSONDecodeError, TypeError):
-            return reply_unformatted
-        if isinstance(reply_dict, dict) and "combined" in reply_dict:
-            reply_dict.pop("combined", None)
-            return json.dumps(reply_dict)
-        return reply_unformatted
-
     # Fetch all queries and replies for this session
     # Exclude rows without a reply (e.g. ACCEPTED/WIP rows created by insert_submit_row)
     # so they don't falsely inflate conversation history and set is_followup=True.
@@ -255,7 +234,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
             first_query = append_blog_content_to_query(first_query_markdown, blog_id)
             chat_history.append({"inputs": {"query": first_query}})
         if first_row.reply_unformatted:
-            chat_history.append({"outputs": {"reply": _strip_combined_from_reply(first_row.reply_unformatted)}})
+            chat_history.append({"outputs": {"reply": first_row.reply_unformatted}})
         if len(rows) > 1:
         # Last 2 rows (excluding first if overlap)
             last_rows = rows[-2:]
@@ -265,7 +244,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
                     query_markdown = convert_html_to_markdown(row.query)
                     chat_history.append({"inputs": {"query": query_markdown}})
                 if row.reply_unformatted:
-                    chat_history.append({"outputs": {"reply": _strip_combined_from_reply(row.reply_unformatted)}})
+                    chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     if task_type == "Image" and image_id:
         for idx, row in enumerate(rows):
@@ -278,7 +257,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
                     query_text = query_markdown
                 chat_history.append({"inputs": {"query": query_text}})
             if row.reply_unformatted:
-                chat_history.append({"outputs": {"reply": _strip_combined_from_reply(row.reply_unformatted)}})
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
     else:
         # Non-Blog flow → normal query/reply pairs
         # for row in rows:
@@ -293,7 +272,7 @@ def build_chat_history(chat_session_id, user_email, task_type, blog_id=None, ima
                 query_markdown = convert_html_to_markdown(row.query)
                 chat_history.append({"inputs": {"query": query_markdown}})
             if row.reply_unformatted:
-                chat_history.append({"outputs": {"reply": _strip_combined_from_reply(row.reply_unformatted)}})
+                chat_history.append({"outputs": {"reply": row.reply_unformatted}})
 
     cursor.close()
     connection.close()
