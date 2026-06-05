@@ -544,7 +544,7 @@ def get_completed_job_response(chat_session_id, row_key):
         cursor.execute(
             f"""SELECT reply_formatted, reply_unformatted,
                        audience_row_key, audience_selected, audience_id,
-                       response_comparison, combined_audience,
+                       response_comparison,
                        Followup_Title1, Followup_Question1,
                        Followup_Title2, Followup_Question2,
                        Followup_Title3, Followup_Question3,
@@ -559,7 +559,7 @@ def get_completed_job_response(chat_session_id, row_key):
 
         (reply_formatted, reply_unformatted,
          audience_row_key_str, audience_selected_str, audience_id_str,
-         response_comparison, combined_audience_raw,
+         response_comparison,
          ft1, fq1, ft2, fq2, ft3, fq3,
          feedback_value) = row
 
@@ -605,7 +605,6 @@ def get_completed_job_response(chat_session_id, row_key):
         # Add Responsible AI disclaimer (same as _build_new_response_output)
         frontend_responses = [add_responsible_ai_disclaimer(r) for r in responses]
         frontend_sim_diff = add_disclaimer_to_similarities_differences(response_comparison)
-        frontend_combined = add_disclaimer_to_similarities_differences(combined_audience_raw or "")
 
         # Build followup_questions list
         followup_questions = []
@@ -615,9 +614,8 @@ def get_completed_job_response(chat_session_id, row_key):
         return {
             "row_key": row_key,
             "chat_session_id": chat_session_id,
-            "similarities_differences": frontend_sim_diff,
-            "combined_audience": frontend_combined,
             "responses": frontend_responses,
+            "similarities_differences": frontend_sim_diff,
             "followup_questions": followup_questions
         }
     finally:
@@ -696,7 +694,6 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
             response_comparison = ?,
-            combined_audience = ?,
             JTBD_Summary = ?
         WHERE RowKey = ?
     """
@@ -725,7 +722,6 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
-        results.get('combined_audience',""),
         results.get('jtbd_summary',""),
         row_key
     ))
@@ -1159,34 +1155,28 @@ def _build_new_response_output(
     row_key: str,
     chat_session_id: str,
     similarities_differences: str = "",
-    combined_audience: str = "",
     is_followup: bool = False
 ) -> dict:
     """
     Build the response output for frontend.
     Adds Responsible AI disclaimer to responses for frontend display only.
     Skips disclaimer for follow_up task responses.
-    The combined-audience view (multi-audience only) is returned as a sibling
-    field alongside similarities_differences.
     """
     # Skip disclaimer for follow-up tasks
     if is_followup:
         frontend_responses = responses
         frontend_similarities_differences = similarities_differences
-        frontend_combined_audience = combined_audience
     else:
         # Add disclaimer to responses for frontend display only
         frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
-        # Add disclaimer to similarities/differences and combined audience for frontend display only
+        # Add disclaimer to similarities/differences for frontend display only
         frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-        frontend_combined_audience = add_disclaimer_to_similarities_differences(combined_audience)
-
+   
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
-        "similarities_differences": frontend_similarities_differences,
-        "combined_audience": frontend_combined_audience,
         "responses": frontend_responses,
+        "similarities_differences": frontend_similarities_differences,
         "followup_questions": followup_questions
     }
 
@@ -1226,7 +1216,6 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
-            "combined_audience",
             "Feedback",
             "prompt_id",
             "form_values"
@@ -1293,6 +1282,7 @@ def get_prompt_history(user_email, chat_session_id):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
+
             responses = []
             is_multi_audience = False
 
@@ -1351,17 +1341,15 @@ def get_prompt_history(user_email, chat_session_id):
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
             
-            # Add disclaimer to similarities/differences and combined audience for frontend display only
+            # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-            frontend_combined_audience = add_disclaimer_to_similarities_differences(row_dict.get("combined_audience") or "")
 
             chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
-                "combined_audience": frontend_combined_audience if (is_multi_audience and len(audiences) > 1) else None,
                 "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1421,7 +1409,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
-            "response_comparison", "combined_audience", "Feedback", "prompt_id", "form_values"
+            "response_comparison", "Feedback", "prompt_id", "form_values"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1544,18 +1532,16 @@ def get_share_session_history(share_session_id, audience_row_key):
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
             
-            # Add disclaimer to similarities/differences and combined audience for frontend display only
+            # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-            frontend_combined_audience = add_disclaimer_to_similarities_differences(row_dict.get("combined_audience") or "")
 
             chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
-                "combined_audience": frontend_combined_audience if (is_multi_audience and len(audiences) > 1) else None,
                 "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "form_values": None
             }
             if row_dict.get("form_values"):

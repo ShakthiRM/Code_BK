@@ -129,7 +129,7 @@ def process_impact_tracker_emails(unique_users=None):
     success = len(email_results["failed"]) == 0
     return success, response_data
 
-def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations, similarities_differences="", combined_audience=""):
+def send_email(user_email, user_name, query, audience_selected, start_time, end_time, reply_formatted, no_of_iterations, similarities_differences=""):
     """
     Send email with AI assistant response.
     Supports both single and multi-audience responses.
@@ -144,7 +144,6 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
         reply_formatted: Formatted AI response (string for single, JSON object string for multi-audience)
         no_of_iterations: Number of iterations
         similarities_differences: HTML content for similarities/differences comparison (multi-audience only)
-        combined_audience: HTML content for combined audience view (multi-audience only)
 
     Returns:
         dict: Status of email send operation
@@ -191,7 +190,6 @@ def send_email(user_email, user_name, query, audience_selected, start_time, end_
                 'audience_selected': audience_selected,
                 'multi_audience_responses': [(audience_formatted_name, id_responsehtml[0], id_responsehtml[1]) for audience_formatted_name, id_responsehtml in zip(audience_selected.split(";"), multi_audience_responses.items())],
                 'similarities_differences': similarities_differences,
-                'combined_audience': combined_audience,
                 'timestamp': now_pacific_str,
                 'responsible_ai_disclaimer_html': RESPONSIBLE_AI_DISCLAIMER_BODY_HTML,
             }
