@@ -38,7 +38,7 @@
                 {% if brief_html %}
                 <div style="margin: 0; color: #333;">{{ brief_html|safe }}</div>
                 {% else %}
-                <p style="margin: 0; color: #333; font-style: italic;">{{ query|striptags }}</p>
+                <div style="margin: 0; color: #333;">{{ query|safe }}</div>
                 {% endif %}
             </div>
         </details>
