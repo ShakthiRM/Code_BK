@@ -18,8 +18,9 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_render_configs, build_slide_payload
 from utils.utils_email import send_email
+from utils.utils_slide_render import build_slide_renders
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
 
@@ -57,13 +58,19 @@ def _run_db_thread(target_func, args, label, timeout=30):
 
 def _format_status_response(output: dict) -> dict:
     """Extract the frontend-facing response fields from durable function output."""
-    return {
+    formatted = {
         "row_key": output.get("row_key", ""),
         "chat_session_id": output.get("chat_session_id", ""),
         "responses": output.get("responses", []),
         "similarities_differences": output.get("similarities_differences", ""),
         "followup_questions": output.get("followup_questions", [])
     }
+    # Pass slide_renders through only when present (slide tasks); other tasks
+    # omit the key so the frontend falls back to the normal reply.
+    slide_renders = output.get("slide_renders")
+    if slide_renders:
+        formatted["slide_renders"] = slide_renders
+    return formatted
 
 
 """
@@ -271,7 +278,9 @@ def promptflow_local(test_num:int, req):
         'generated_title': '',
         'response_comparison': '',
         'llm_error_message': '',
-        'execution_rag_type': ''
+        'execution_rag_type': '',
+        'response_json_landscape': None,
+        'response_json_portrait': None
     }
 
     test_flag = test_num is not None
@@ -778,6 +787,22 @@ def promptflow_local(test_num:int, req):
         results['aoai_endpoint'] = combined_llm_url
         results['rag_type'] = execution_rag_type
 
+        # ────────────────────────────────────────────────────────────────────
+        # Slide rendering (white-paper style cards). Only runs when the task has
+        # a RenderConfig in PromptTable; otherwise both columns stay None and the
+        # normal reply is used. Parsing/rendering are in-process (no LLM/network)
+        # so this adds no external round trip. Single-audience replies only - a
+        # multi-audience reply is a JSON dict and has no single slide table.
+        if isinstance(db_reply_formatted, str) and not db_reply_formatted.strip().startswith("{"):
+            try:
+                render_configs = get_render_configs(params.get('task_type', ''))
+                slide_renders = build_slide_renders(db_reply_formatted, render_configs)
+                results['response_json_landscape'] = slide_renders.get('landscape')
+                results['response_json_portrait'] = slide_renders.get('portrait')
+            except Exception as e:
+                # Never let slide rendering break the main generation flow.
+                logging.warning(f"Slide rendering skipped due to error: {e}")
+
         # Extract JTBD summary from first successful audience result
         for response_data in processed_results:
             jtbd = response_data.get("result", {}).get("jtbd_summary", "")
@@ -875,7 +900,11 @@ def promptflow_local(test_num:int, req):
             row_key=params['row_key'],
             chat_session_id=params['chat_session_id'],
             similarities_differences=similarities_differences,
-            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
+            is_followup=bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0,
+            slide_renders=build_slide_payload(
+                results.get('response_json_landscape'),
+                results.get('response_json_portrait')
+            )
         )
         
         # Get audience names for email
