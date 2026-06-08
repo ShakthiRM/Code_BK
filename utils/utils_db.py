@@ -554,11 +554,12 @@ def get_completed_job_response(chat_session_id, row_key):
         cursor.execute(
             f"""SELECT reply_formatted, reply_unformatted,
                        audience_row_key, audience_selected, audience_id,
-                       response_comparison, combined_audience,
+                       response_comparison,
                        Followup_Title1, Followup_Question1,
                        Followup_Title2, Followup_Question2,
                        Followup_Title3, Followup_Question3,
-                       Feedback
+                       Feedback,
+                       response_json_landscape, response_json_portrait
                 FROM {GAI_Responses}
                 WHERE ChatSessionID = ? AND RowKey = ?""",
             (chat_session_id, row_key)
@@ -569,9 +570,10 @@ def get_completed_job_response(chat_session_id, row_key):
 
         (reply_formatted, reply_unformatted,
          audience_row_key_str, audience_selected_str, audience_id_str,
-         response_comparison, combined_audience_raw,
+         response_comparison,
          ft1, fq1, ft2, fq2, ft3, fq3,
-         feedback_value) = row
+         feedback_value,
+         response_json_landscape, response_json_portrait) = row
 
         # No reply yet — the DB write hasn't committed the response columns
         if not reply_formatted:
@@ -615,21 +617,23 @@ def get_completed_job_response(chat_session_id, row_key):
         # Add Responsible AI disclaimer (same as _build_new_response_output)
         frontend_responses = [add_responsible_ai_disclaimer(r) for r in responses]
         frontend_sim_diff = add_disclaimer_to_similarities_differences(response_comparison)
-        frontend_combined = add_disclaimer_to_similarities_differences(combined_audience_raw or "")
 
         # Build followup_questions list
         followup_questions = []
         for title, question in [(ft1, fq1), (ft2, fq2), (ft3, fq3)]:
             followup_questions.append({"title": title or "", "Question": question or ""})
 
-        return {
+        result = {
             "row_key": row_key,
             "chat_session_id": chat_session_id,
-            "similarities_differences": frontend_sim_diff,
-            "combined_audience": frontend_combined,
             "responses": frontend_responses,
+            "similarities_differences": frontend_sim_diff,
             "followup_questions": followup_questions
         }
+        slide_renders = build_slide_payload(response_json_landscape, response_json_portrait)
+        if slide_renders:
+            result["slide_renders"] = slide_renders
+        return result
     finally:
         cursor.close()
         conn.close()
@@ -706,8 +710,9 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             Followup_Title2 = ?, Followup_Question2 = ?,
             Followup_Title3 = ?, Followup_Question3 = ?,
             response_comparison = ?,
-            combined_audience = ?,
-            JTBD_Summary = ?
+            JTBD_Summary = ?,
+            response_json_landscape = ?,
+            response_json_portrait = ?
         WHERE RowKey = ?
     """
 
@@ -735,8 +740,9 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         followup_questions[2].get("title",""),
         followup_questions[2].get("Question",""),
         results.get('response_comparison',""),
-        results.get('combined_audience',""),
         results.get('jtbd_summary',""),
+        results.get('response_json_landscape'),
+        results.get('response_json_portrait'),
         row_key
     ))
     conn.commit()
@@ -1169,36 +1175,35 @@ def _build_new_response_output(
     row_key: str,
     chat_session_id: str,
     similarities_differences: str = "",
-    combined_audience: str = "",
-    is_followup: bool = False
+    is_followup: bool = False,
+    slide_renders: dict = None
 ) -> dict:
     """
     Build the response output for frontend.
     Adds Responsible AI disclaimer to responses for frontend display only.
     Skips disclaimer for follow_up task responses.
-    The combined-audience view (multi-audience only) is returned as a sibling
-    field alongside similarities_differences.
     """
     # Skip disclaimer for follow-up tasks
     if is_followup:
         frontend_responses = responses
         frontend_similarities_differences = similarities_differences
-        frontend_combined_audience = combined_audience
     else:
         # Add disclaimer to responses for frontend display only
         frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
-        # Add disclaimer to similarities/differences and combined audience for frontend display only
+        # Add disclaimer to similarities/differences for frontend display only
         frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-        frontend_combined_audience = add_disclaimer_to_similarities_differences(combined_audience)
-
+   
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
-        "similarities_differences": frontend_similarities_differences,
-        "combined_audience": frontend_combined_audience,
         "responses": frontend_responses,
+        "similarities_differences": frontend_similarities_differences,
         "followup_questions": followup_questions
     }
+
+    # Only include slide_renders when at least one orientation was rendered.
+    if slide_renders:
+        output["slide_renders"] = slide_renders
 
     return output
 
@@ -1236,11 +1241,12 @@ def get_prompt_history(user_email, chat_session_id):
             "blog_id",
             "image_id",
             "response_comparison",
-            "combined_audience",
             "Feedback",
             "prompt_id",
             "form_values",
-            "brief_html"
+            "brief_html",
+            "response_json_landscape",
+            "response_json_portrait"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1304,6 +1310,7 @@ def get_prompt_history(user_email, chat_session_id):
             reply_unformatted = row_dict["reply_unformatted"]
             feedback_value = row_dict.get("Feedback")
             similarities_differences = row_dict.get("response_comparison")
+
             responses = []
             is_multi_audience = False
 
@@ -1362,17 +1369,15 @@ def get_prompt_history(user_email, chat_session_id):
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
             
-            # Add disclaimer to similarities/differences and combined audience for frontend display only
+            # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-            frontend_combined_audience = add_disclaimer_to_similarities_differences(row_dict.get("combined_audience") or "")
 
             chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
-                "combined_audience": frontend_combined_audience if (is_multi_audience and len(audiences) > 1) else None,
                 "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1383,6 +1388,12 @@ def get_prompt_history(user_email, chat_session_id):
                     del chat_entry["query"]
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+            slide_renders = build_slide_payload(
+                row_dict.get("response_json_landscape"),
+                row_dict.get("response_json_portrait")
+            )
+            if slide_renders:
+                chat_entry["slide_renders"] = slide_renders
             chat_history.append(chat_entry)
 
         # Final structured output
@@ -1433,7 +1444,8 @@ def get_share_session_history(share_session_id, audience_row_key):
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
-            "response_comparison", "combined_audience", "Feedback", "prompt_id", "form_values", "brief_html"
+            "response_comparison", "combined_audience", "Feedback", "prompt_id", "form_values", "brief_html",
+            "response_json_landscape", "response_json_portrait"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1556,18 +1568,16 @@ def get_share_session_history(share_session_id, audience_row_key):
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
             
-            # Add disclaimer to similarities/differences and combined audience for frontend display only
+            # Add disclaimer to similarities/differences for frontend display only
             frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
-            frontend_combined_audience = add_disclaimer_to_similarities_differences(row_dict.get("combined_audience") or "")
 
             chat_entry = {
                 "row_key": row_dict["RowKey"],
                 "chat_session_id": row_dict.get("ChatSessionID"),
                 "start_time": row_dict["start_time"],
                 "query": row_dict["query"],
-                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
-                "combined_audience": frontend_combined_audience if (is_multi_audience and len(audiences) > 1) else None,
                 "responses": frontend_responses,
+                "similarities_differences": frontend_similarities_differences if (is_multi_audience and len(audiences) > 1) else None,
                 "form_values": None
             }
             if row_dict.get("form_values"):
@@ -1577,6 +1587,12 @@ def get_share_session_history(share_session_id, audience_row_key):
                     del chat_entry["query"]
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+            slide_renders = build_slide_payload(
+                row_dict.get("response_json_landscape"),
+                row_dict.get("response_json_portrait")
+            )
+            if slide_renders:
+                chat_entry["slide_renders"] = slide_renders
             chat_history.append(chat_entry)
 
         # ✅ Final structured output
@@ -1641,6 +1657,84 @@ def get_task_critical_instructions(tile_name, id):
     finally:
         cursor.close()
         conn.close()
+
+
+def get_render_configs(task_type, tile_name=""):
+    """
+    Fetch the slide RenderConfig templates and ResponsePreamble for a card.
+
+    A non-empty RenderConfig is the on/off switch for that orientation. When
+    ``tile_name`` is given it is paired with ``task_type`` (case-insensitive) to
+    select the exact PromptTable row, so Create/Optimize tiles of the same Task
+    don't collide; empty falls back to Task-only. ``ResponsePreamble`` (read in
+    the same query) is optional intro copy callers prepend to the response.
+
+    Args:
+        task_type (str): Task name (PromptTable.Task).
+        tile_name (str): Tile / variant (PromptTable.TileName), optional.
+
+    Returns:
+        dict: ``{"landscape": ..., "portrait": ..., "preamble": ...}`` with
+              ``None`` for any absent value.
+    """
+    configs = {"landscape": None, "portrait": None, "preamble": None}
+    conn = None
+    cursor = None
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        if tile_name:
+            sql_query = f"""
+                SELECT TOP 1 RenderConfig_landscape, RenderConfig_portrait, ResponsePreamble
+                FROM {PromptTable}
+                WHERE Task = ? AND LOWER(TileName) = LOWER(?)
+            """
+            sql_args = (task_type, tile_name)
+        else:
+            sql_query = f"""
+                SELECT TOP 1 RenderConfig_landscape, RenderConfig_portrait, ResponsePreamble
+                FROM {PromptTable}
+                WHERE Task = ?
+            """
+            sql_args = (task_type,)
+        cursor.execute(sql_query, sql_args)
+        row = cursor.fetchone()
+        if row:
+            configs["landscape"] = row[0] if row[0] and str(row[0]).strip() else None
+            configs["portrait"] = row[1] if row[1] and str(row[1]).strip() else None
+            configs["preamble"] = row[2] if row[2] and str(row[2]).strip() else None
+    except Exception as e:
+        # Non-fatal: missing columns / row simply means no slide rendering.
+        logging.warning(
+            f"Could not fetch RenderConfig for task_type='{task_type}', "
+            f"tile_name='{tile_name}': {e}"
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+    return configs
+
+
+def build_slide_payload(response_json_landscape, response_json_portrait):
+    """
+    Build the ``slide_renders`` payload, including only orientations present.
+
+    Args:
+        response_json_landscape (str | None): Stored landscape render HTML.
+        response_json_portrait (str | None): Stored portrait render HTML.
+
+    Returns:
+        dict: e.g. ``{"landscape": "<html>"}`` - empty when neither exists, in
+        which case the frontend shows only the normal ``reply_formatted``.
+    """
+    payload = {}
+    if response_json_landscape:
+        payload["landscape"] = response_json_landscape
+    if response_json_portrait:
+        payload["portrait"] = response_json_portrait
+    return payload
 
 
 # ============================================================================
