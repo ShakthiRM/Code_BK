@@ -795,12 +795,33 @@ def promptflow_local(test_num:int, req):
         # multi-audience reply is a JSON dict and has no single slide table.
         if isinstance(db_reply_formatted, str) and not db_reply_formatted.strip().startswith("{"):
             try:
-                render_configs = get_render_configs(params.get('task_type', ''))
+                render_configs = get_render_configs(
+                    params.get('task_type', ''), params.get('tasks', '')
+                )
+                # Diagnostic: pinpoint config-match vs reply-content issues.
+                logging.info(
+                    "[slide_render] config lookup task_type=%r tasks=%r -> "
+                    "landscape=%s portrait=%s preamble=%s",
+                    params.get('task_type', ''), params.get('tasks', ''),
+                    bool(render_configs.get('landscape')),
+                    bool(render_configs.get('portrait')),
+                    bool(render_configs.get('preamble')),
+                )
+                # Slide parsing must see the clean reply, so render first.
                 slide_renders = build_slide_renders(db_reply_formatted, render_configs)
                 results['response_json_landscape'] = slide_renders.get('landscape')
                 results['response_json_portrait'] = slide_renders.get('portrait')
+
+                # Optional static intro copy, config-driven from PromptTable.
+                # ResponsePreamble. When set for this Task/TileName, prepend it to
+                # the start of the displayed response (edit text per card with no
+                # code change). Done after slide parsing so the parser is unaffected.
+                preamble = render_configs.get('preamble')
+                if preamble:
+                    db_reply_formatted = preamble + db_reply_formatted
+                    results['reply_formatted'] = db_reply_formatted
             except Exception as e:
-                # Never let slide rendering break the main generation flow.
+                # Never let slide rendering / preamble break the main flow.
                 logging.warning(f"Slide rendering skipped due to error: {e}")
 
         # Extract JTBD summary from first successful audience result

@@ -1646,42 +1646,56 @@ def get_task_critical_instructions(tile_name, id):
         conn.close()
 
 
-def get_render_configs(task_type):
+def get_render_configs(task_type, tile_name=""):
     """
-    Fetch the per-orientation slide RenderConfig templates for a task.
+    Fetch the slide RenderConfig templates and ResponsePreamble for a card.
 
-    The presence of a non-empty value is the on/off switch for that orientation:
-    only orientations that have a RenderConfig are generated, stored, and
-    returned to the frontend. Everything (HTML + CSS) lives in these columns, so
-    new cards / orientations are added by editing PromptTable rows - no redeploy.
+    A non-empty RenderConfig is the on/off switch for that orientation. When
+    ``tile_name`` is given it is paired with ``task_type`` (case-insensitive) to
+    select the exact PromptTable row, so Create/Optimize tiles of the same Task
+    don't collide; empty falls back to Task-only. ``ResponsePreamble`` (read in
+    the same query) is optional intro copy callers prepend to the response.
 
     Args:
-        task_type (str): Task name (matches PromptTable.Task and task_type).
+        task_type (str): Task name (PromptTable.Task).
+        tile_name (str): Tile / variant (PromptTable.TileName), optional.
 
     Returns:
-        dict: ``{"landscape": <cfg or None>, "portrait": <cfg or None>}``.
-              Always returns the dict shape; values are ``None`` when absent so
-              the generation path never breaks for non-slide tasks.
+        dict: ``{"landscape": ..., "portrait": ..., "preamble": ...}`` with
+              ``None`` for any absent value.
     """
-    configs = {"landscape": None, "portrait": None}
+    configs = {"landscape": None, "portrait": None, "preamble": None}
     conn = None
     cursor = None
     try:
         conn = get_sql_connection()
         cursor = conn.cursor()
-        sql_query = f"""
-            SELECT TOP 1 RenderConfig_landscape, RenderConfig_portrait
-            FROM {PromptTable}
-            WHERE Task = ?
-        """
-        cursor.execute(sql_query, (task_type,))
+        if tile_name:
+            sql_query = f"""
+                SELECT TOP 1 RenderConfig_landscape, RenderConfig_portrait, ResponsePreamble
+                FROM {PromptTable}
+                WHERE Task = ? AND LOWER(TileName) = LOWER(?)
+            """
+            sql_args = (task_type, tile_name)
+        else:
+            sql_query = f"""
+                SELECT TOP 1 RenderConfig_landscape, RenderConfig_portrait, ResponsePreamble
+                FROM {PromptTable}
+                WHERE Task = ?
+            """
+            sql_args = (task_type,)
+        cursor.execute(sql_query, sql_args)
         row = cursor.fetchone()
         if row:
             configs["landscape"] = row[0] if row[0] and str(row[0]).strip() else None
             configs["portrait"] = row[1] if row[1] and str(row[1]).strip() else None
+            configs["preamble"] = row[2] if row[2] and str(row[2]).strip() else None
     except Exception as e:
         # Non-fatal: missing columns / row simply means no slide rendering.
-        logging.warning(f"Could not fetch RenderConfig for task_type='{task_type}': {e}")
+        logging.warning(
+            f"Could not fetch RenderConfig for task_type='{task_type}', "
+            f"tile_name='{tile_name}': {e}"
+        )
     finally:
         if cursor:
             cursor.close()
