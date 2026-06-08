@@ -17,7 +17,7 @@ RUN --mount=type=secret,id=pip_index_url,required=false \
         export PIP_INDEX_URL="$(cat /run/secrets/pip_index_url)"; \
     fi && \
     pip install --upgrade pip && \
-    pip install "arize-phoenix>=7.0.0,<8.0.0"
+    pip install "arize-phoenix>=5.0.0"
 
 EXPOSE 6006
 
