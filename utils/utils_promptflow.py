@@ -820,6 +820,10 @@ def promptflow_local(test_num:int, req):
                 if preamble:
                     db_reply_formatted = preamble + db_reply_formatted
                     results['reply_formatted'] = db_reply_formatted
+                    # Keep API response consistent with DB/email by updating the
+                    # single-audience formatted response used to build output.
+                    if len(formatted_responses) == 1 and isinstance(formatted_responses[0], dict):
+                        formatted_responses[0]['reply'] = db_reply_formatted
             except Exception as e:
                 # Never let slide rendering / preamble break the main flow.
                 logging.warning(f"Slide rendering skipped due to error: {e}")
