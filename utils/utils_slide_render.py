@@ -160,7 +160,13 @@ def build_slide_renders(reply_html, render_configs):
         return result
 
     # Only do the (cheap) parse once, and only if at least one orientation is on.
-    active = {k: v for k, v in render_configs.items() if v and str(v).strip()}
+    # Restrict to real orientation keys so unrelated config (e.g. "preamble")
+    # never gets treated as a render target.
+    active = {
+        k: render_configs.get(k)
+        for k in result
+        if render_configs.get(k) and str(render_configs.get(k)).strip()
+    }
     if not active:
         return result
 
