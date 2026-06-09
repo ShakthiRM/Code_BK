@@ -18,8 +18,6 @@ variables:
     value: 'commercialdmsacr.azurecr.io'
   - name: imageName
     value: 'gai-audience-assistant-azfunc'
-  - name: phoenixImageName
-    value: 'phoenix-sidecar'
   - name: imageTag
     value: "$(Build.SourceBranchName)-v$(Build.BuildId)"
   
@@ -156,50 +154,6 @@ extends:
                   echo "Image: $(acrLoginServer)/$(imageName):$(imageTag)"
                 displayName: 'Display Image Information'
 
-          - job: build_phoenix_sidecar
-            displayName: "Build and push Phoenix sidecar image"
-            templateContext:
-              outputs:
-                - output: containerImage
-                  image: $(acrLoginServer)/$(phoenixImageName):$(imageTag)
-            steps:
-              - checkout: self
-                clean: true
-
-              - task: PipAuthenticate@1
-                displayName: 'Authenticate with Azure Artifacts (Phoenix)'
-                inputs:
-                  artifactFeeds: 'AI Apps and Data Science/AMA_PublicPackage'
-                  onlyAddExtraIndex: false
-
-              - task: AzureCLI@2
-                displayName: 'Build and Push $(phoenixImageName):$(imageTag) (BuildKit secrets)'
-                inputs:
-                  azureSubscription: $(azureServiceConnection)
-                  scriptType: bash
-                  scriptLocation: inlineScript
-                  inlineScript: |
-                    set -euo pipefail
-                    az acr login --name $(acrName)
-                    export DOCKER_BUILDKIT=1
-                    export PIP_INDEX_URL="${PIP_INDEX_URL:-}"
-                    export UV_INDEX_CAP_USERNAME="${UV_INDEX_CAP_USERNAME:-}"
-                    export UV_INDEX_CAP_PASSWORD="${UV_INDEX_CAP_PASSWORD:-}"
-                    docker build \
-                      --progress=plain \
-                      --secret id=pip_index_url,env=PIP_INDEX_URL \
-                      --secret id=uv_index_cap_username,env=UV_INDEX_CAP_USERNAME \
-                      --secret id=uv_index_cap_password,env=UV_INDEX_CAP_PASSWORD \
-                      -f $(Build.SourcesDirectory)/Dockerfile.phoenix \
-                      -t $(acrLoginServer)/$(phoenixImageName):$(imageTag) \
-                      $(Build.SourcesDirectory)
-                    docker push $(acrLoginServer)/$(phoenixImageName):$(imageTag)
-
-              - script: |
-                  echo "✅ Phoenix sidecar image pushed successfully!"
-                  echo "Image: $(acrLoginServer)/$(phoenixImageName):$(imageTag)"
-                displayName: 'Display Phoenix Image Information'
-
       - stage: deploy_azure_functions_staging
         displayName: "Deploy to Azure Functions Staging Slot"
         dependsOn: build_and_push # Ensure this stage only runs after the build stage is successful
@@ -275,40 +229,6 @@ extends:
                           echo ""
                           echo "Expected: DOCKER|$(acrLoginServer)/$(imageName):$(imageTag)"
 
-                    - task: AzureCLI@2
-                      displayName: 'Deploy Phoenix Sidecar to Staging Slot'
-                      inputs:
-                        azureSubscription: $(azureServiceConnection)
-                        scriptType: bash
-                        scriptLocation: inlineScript
-                        inlineScript: |
-                          set -euo pipefail
-                          SUB_ID=$(az account show --query id -o tsv)
-                          PHOENIX_IMAGE="$(acrLoginServer)/$(phoenixImageName):$(imageTag)"
-                          URI="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/$(RESOURCE_GROUP)/providers/Microsoft.Web/sites/$(FUNCTION_APP_NAME)/slots/staging/sitecontainers/phoenix-sidecar?api-version=2024-04-01"
-                          BODY=$(cat <<EOF
-                          {
-                            "properties": {
-                              "image": "${PHOENIX_IMAGE}",
-                              "targetPort": "6006",
-                              "isMain": false,
-                              "authType": "SystemIdentity",
-                              "environmentVariables": [
-                                { "name": "PHOENIX_HOST", "value": "0.0.0.0" },
-                                { "name": "PHOENIX_PORT", "value": "6006" },
-                                { "name": "PHOENIX_WORKING_DIR", "value": "/var/phoenix" },
-                                { "name": "PHOENIX_HOST_ROOT_PATH", "value": "/phoenix" }
-                              ]
-                            }
-                          }
-                          EOF
-                          )
-                          echo "Deploying Phoenix sidecar: ${PHOENIX_IMAGE}"
-                          az rest --method PUT --uri "$URI" --body "$BODY"
-                          echo "Restarting staging slot to bind sidecar..."
-                          az functionapp restart --name "$(FUNCTION_APP_NAME)" --slot staging --resource-group "$(RESOURCE_GROUP)"
-                          echo "✅ Phoenix sidecar deployed to staging."
-
 
       - stage: deploy_azure_functions_production
         displayName: "Deploy to Azure Functions Production Slot"
@@ -379,38 +299,3 @@ extends:
                             --resource-group "$RESOURCE_GROUP"
                           echo ""
                           echo "Expected: DOCKER|$(acrLoginServer)/$(imageName):$(imageTag)"
-
-                    - task: AzureCLI@2
-                      displayName: 'Deploy Phoenix Sidecar to Production Slot'
-                      inputs:
-                        azureSubscription: $(azureServiceConnection)
-                        scriptType: bash
-                        scriptLocation: inlineScript
-                        inlineScript: |
-                          set -euo pipefail
-                          SUB_ID=$(az account show --query id -o tsv)
-                          PHOENIX_IMAGE="$(acrLoginServer)/$(phoenixImageName):$(imageTag)"
-                          URI="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/$(RESOURCE_GROUP)/providers/Microsoft.Web/sites/$(FUNCTION_APP_NAME)/sitecontainers/phoenix-sidecar?api-version=2024-04-01"
-                          BODY=$(cat <<EOF
-                          {
-                            "properties": {
-                              "image": "${PHOENIX_IMAGE}",
-                              "targetPort": "6006",
-                              "isMain": false,
-                              "authType": "SystemIdentity",
-                              "environmentVariables": [
-                                { "name": "PHOENIX_HOST", "value": "0.0.0.0" },
-                                { "name": "PHOENIX_PORT", "value": "6006" },
-                                { "name": "PHOENIX_WORKING_DIR", "value": "/var/phoenix" },
-                                { "name": "PHOENIX_HOST_ROOT_PATH", "value": "/phoenix" }
-                              ]
-                            }
-                          }
-                          EOF
-                          )
-                          echo "Deploying Phoenix sidecar: ${PHOENIX_IMAGE}"
-                          az rest --method PUT --uri "$URI" --body "$BODY"
-                          echo "Restarting production slot to bind sidecar..."
-                          az functionapp restart --name "$(FUNCTION_APP_NAME)" --resource-group "$(RESOURCE_GROUP)"
-                          echo "✅ Phoenix sidecar deployed to production."
-

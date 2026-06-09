@@ -6,6 +6,7 @@ Includes document management, upload/download/delete operations
 import os
 import io
 import logging
+import re
 from pydantic import Field,BaseModel,create_model
 import requests
 import time
@@ -611,8 +612,120 @@ def get_fields_by_section_id(sections, section_id, sub_key=None):
             return {f["id"]: f for f in section.get("fields", [])}
     return {}
 
-def validate_and_extract_content(file_content: bytes, file_name: str, schema_config: dict, template_path: str = "templates", max_pages: int = 10) -> Dict:
+def validate_and_extract_content(
+    file_content: bytes,
+    file_name: str,
+    schema_config: dict,
+    template_path: str = "templates",
+    max_pages: int = 10,
+    task_name: Optional[str] = None,
+) -> Dict:
     try:
+        def _normalize_extracted_text(raw_text: str) -> str:
+            """
+            Normalize OCR text before prompt extraction.
+
+            Fixes known encoding artifacts and converts tab-separated row blocks
+            into markdown tables so the downstream parser can understand them.
+            """
+            if not raw_text:
+                return raw_text
+
+            text = raw_text
+
+            text = text.replace("\\t6", "—")
+            text = text.replace("\t6", "—")
+            text = text.replace("\u00096", "—")
+            text = text.replace("\x19", "'")
+            text = text.replace("\u0019", "'")
+            text = text.replace("\u2019", "'")
+            text = text.replace("\u2018", "'")
+            text = text.replace("\u2014", "—")
+            text = text.replace("\u2013", "-")
+            text = text.replace("\t6", "—")
+            text = text.replace("\u00096", "—")
+            text = text.replace("\u00147", "“")
+            text = text.replace("\u00148", "”")
+            text = text.replace("7", "“")
+            text = text.replace("8", "”")
+            text = text.replace("\u2019", "'")
+            text = text.replace("\u2018", "'")
+            text = text.replace("\u2014", "—")
+            text = text.replace("\u2013", "-")
+            text = re.sub(r"(?<![A-Za-z0-9])A9(?![A-Za-z0-9])", "©", text)
+            text = re.sub(r"(?<![A-Za-z0-9])A9(?![A-Za-z0-9])", "©", text)
+
+            def _convert_tab_block_to_markdown_table(lines: List[str]) -> List[str]:
+                rows: List[List[str]] = []
+                for line in lines:
+                    cols = [col.strip() for col in line.split("\t")]
+                    while cols and cols[-1] == "":
+                        cols.pop()
+                    if len(cols) < 2:
+                        return lines
+                    rows.append(cols)
+
+                if not rows:
+                    return lines
+
+                width = max(len(r) for r in rows)
+                normalized_rows = [r + [""] * (width - len(r)) for r in rows]
+                header = normalized_rows[0]
+                separator = ["---"] * width
+
+                table_lines = [
+                    "| " + " | ".join(header) + " |",
+                    "| " + " | ".join(separator) + " |",
+                ]
+                for row in normalized_rows[1:]:
+                    table_lines.append("| " + " | ".join(row) + " |")
+
+                return table_lines
+
+            output_lines: List[str] = []
+            pending_tab_block: List[str] = []
+
+            for line in text.splitlines():
+                if "\t" in line and len([c for c in line.split("\t") if c.strip() != ""]) >= 2:
+                    pending_tab_block.append(line)
+                    continue
+
+                if pending_tab_block:
+                    output_lines.extend(_convert_tab_block_to_markdown_table(pending_tab_block))
+                    pending_tab_block = []
+
+                output_lines.append(line)
+
+            if pending_tab_block:
+                output_lines.extend(_convert_tab_block_to_markdown_table(pending_tab_block))
+
+            normalized_text = "\n".join(output_lines)
+
+            normalized_text = re.sub(r"\\t\s*6", "—", normalized_text)
+            normalized_text = re.sub(r"\t\s*6", "—", normalized_text)
+            normalized_text = normalized_text.replace("\u0019", "'")
+            normalized_text = re.sub(r"\\t\s*6", "—", normalized_text)
+            normalized_text = re.sub(r"\t\s*6", "—", normalized_text)
+            normalized_text = normalized_text.replace("\u0019", "'")
+            
+            normalized_text = normalized_text.replace("\u00147", "“")
+            normalized_text = normalized_text.replace("\u00148", "”")
+            
+            normalized_text = re.sub(r"(?<![A-Za-z0-9])A9(?![A-Za-z0-9])", "©", normalized_text)
+            normalized_text = re.sub(r"(?<![A-Za-z0-9])A9(?![A-Za-z0-9])", "©", normalized_text)
+
+            return normalized_text
+
+        def _sanitize_value_payload(value):
+            """Recursively normalize string artifacts in final extracted output."""
+            if isinstance(value, str):
+                return _normalize_extracted_text(value)
+            if isinstance(value, list):
+                return [_sanitize_value_payload(item) for item in value]
+            if isinstance(value, dict):
+                return {k: _sanitize_value_payload(v) for k, v in value.items()}
+            return value
+
         # 1. File Size Validation
         if len(file_content) > 30 * 1024 * 1024:
             return {"success": False, "error": "File size exceeds 30MB limit."}
@@ -625,65 +738,167 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
         # --- DYNAMIC SCHEMA BUILDING ---
         config_dict = schema_config[0] if isinstance(schema_config, list) else schema_config
         sections_list = config_dict.get("sections", [])
-        
-        base_field_map = {}
-        pillar_field_map = {}
 
-        for section in sections_list:
+        def _is_mpf_schema() -> bool:
+            normalized_task = (task_name or "").strip().lower()
+            if normalized_task:
+                normalized_compact = "".join(ch for ch in normalized_task if ch.isalnum())
+
+                known_mpf_tasks = {
+                    "messagingpositioningframeworkmpfrefinement",
+                }
+                if normalized_compact in known_mpf_tasks:
+                    return True
+
+                if any(x in normalized_task for x in ["whitepaper", "white paper", "white card", "whitecard"]):
+                    return False
+
+                if "mpf" in normalized_task or "messaging" in normalized_task:
+                    return True
+
+            section_ids = {section.get("id", "") for section in sections_list}
+            if "pillars" in section_ids:
+                return True
+
+            field_ids = set()
+            for section in sections_list:
+                for field in section.get("fields", []):
+                    if field.get("id"):
+                        field_ids.add(str(field.get("id", "")).upper())
+
+            # Legacy MPF contracts expect this full set and custom flattening behavior.
+            required_mpf_ids = {"MPF001", "MPF002", "MPF003", "MPF004", "MPF005", "MPF006"}
+            return required_mpf_ids.issubset(field_ids)
+
+        is_mpf_schema = _is_mpf_schema()
+
+        def _field_spec(field: Dict):
+            field_type = field.get("type")
+            description = field.get("placeholder", "")
+            if field_type == "competitor_table":
+                return (List[CompetitorEntry], Field(default_factory=list, description=description))
+            if field_type == "bullet_list":
+                return (List[str], Field(default_factory=list, description=description))
+            return (str, Field(default="", description=description))
+
+        base_field_map = {}
+        ordered_field_ids = []
+        pillar_field_map = {}
+        repeatable_section_specs = {}
+        repeatable_section_ids = []
+
+        for index, section in enumerate(sections_list):
             if section.get("id") == "pillars":
                 pillar_field_map = {f["id"]: f for f in section.get("repeatableGroup", {}).get("fields", [])}
-            else:
-                for f in section.get("fields", []):
-                    field_id = f["id"]
-                    if f.get("type") == "competitor_table":
-                        base_field_map[field_id] = (List[CompetitorEntry], Field(default_factory=list))
-                    else:
-                        base_field_map[field_id] = (str, Field(default=""))
+                continue
 
-        # Create Dynamic Pillar Model
-        # bullet_list fields must be List[str] so the LLM returns an array, not a flat string
-        pillar_fields_spec = {}
-        for k, v in pillar_field_map.items():
-            if v.get("type") == "bullet_list":
-                pillar_fields_spec[k] = (List[str], Field(default_factory=list, description=v.get("placeholder", "")))
-            else:
-                pillar_fields_spec[k] = (str, Field(default="", description=v.get("placeholder", "")))
-        MessagingPillar = create_model("MessagingPillar", **pillar_fields_spec)
+            for field in section.get("fields", []):
+                field_id = field.get("id")
+                if not field_id:
+                    continue
+                ordered_field_ids.append(field_id)
+                base_field_map[field_id] = _field_spec(field)
 
-        # Create Dynamic Main Schema Class
-        class MPFExtractionSchema(create_model("BaseMPF", **base_field_map)): # type: ignore
-            messaging_pillars: List[MessagingPillar] = Field(default_factory=list) # type: ignore
+            # Generic repeatable sections (used by non-MPF tasks)
+            if not is_mpf_schema:
+                repeatable_fields = section.get("repeatableGroup", {}).get("fields", [])
+                if repeatable_fields:
+                    section_key = section.get("id") or f"repeatable_{index}"
+                    repeatable_model_fields = {
+                        f["id"]: _field_spec(f)
+                        for f in repeatable_fields
+                        if f.get("id")
+                    }
+                    RepeatableModel = create_model(f"{section_key.title()}Entry", **repeatable_model_fields)
+                    repeatable_section_specs[section_key] = (List[RepeatableModel], Field(default_factory=list))
+                    repeatable_section_ids.append(section_key)
 
-            def to_flattened_dict(self) -> Dict:
-                ordered_result = {}
-                data = self.model_dump(mode='json')
-
-                # 1. Add UVP Fields first (MPF001 - MPF004)
-                for k in ["MPF001", "MPF002", "MPF003", "MPF004"]:
-                    ordered_result[k] = data.get(k, "")
-
-                # 2. Add Flattened Pillars in the middle
-                for i, pillar in enumerate(self.messaging_pillars):
-                    p_dict = pillar.model_dump()
-                    for key, val in p_dict.items():
-                        # Preserve list values (e.g. bullet_list fields) as-is
-                        if isinstance(val, list):
-                            ordered_result[f"pillar_{i}_{key}"] = val
-                        else:
-                            ordered_result[f"pillar_{i}_{key}"] = val or ""
-
-                # 3. Add Competitors (MPF005)
-                competitors = data.get("MPF005", [])
-                if not competitors or len(competitors) == 0:
-                    # Returns list with one empty object instead of just []
-                    ordered_result["MPF005"] = [{"company": "", "positioning": "", "ms_wins": ""}]
+        if is_mpf_schema:
+            pillar_fields_spec = {}
+            for k, v in pillar_field_map.items():
+                if v.get("type") == "bullet_list":
+                    pillar_fields_spec[k] = (List[str], Field(default_factory=list, description=v.get("placeholder", "")))
                 else:
-                    ordered_result["MPF005"] = competitors
+                    pillar_fields_spec[k] = (str, Field(default="", description=v.get("placeholder", "")))
+            MessagingPillar = create_model("MessagingPillar", **pillar_fields_spec)
 
-                # 4. Add Additional Context (MPF006)
-                ordered_result["MPF006"] = data.get("MPF006", "")
+            class ExtractionSchema(create_model("BaseMPF", **base_field_map)):  # type: ignore
+                messaging_pillars: List[MessagingPillar] = Field(default_factory=list)  # type: ignore
 
-                return ordered_result
+                def to_flattened_dict(self) -> Dict:
+                    ordered_result = {}
+                    data = self.model_dump(mode='json')
+
+                    # 1. Add UVP Fields first (MPF001 - MPF004)
+                    for k in ["MPF001", "MPF002", "MPF003", "MPF004"]:
+                        ordered_result[k] = data.get(k, "")
+
+                    # 2. Add Flattened Pillars in the middle
+                    for i, pillar in enumerate(self.messaging_pillars):
+                        p_dict = pillar.model_dump()
+                        for key, val in p_dict.items():
+                            if isinstance(val, list):
+                                ordered_result[f"pillar_{i}_{key}"] = val
+                            else:
+                                ordered_result[f"pillar_{i}_{key}"] = val or ""
+
+                    # 3. Add Competitors (MPF005)
+                    competitors = data.get("MPF005", [])
+                    if not competitors:
+                        ordered_result["MPF005"] = [{"company": "", "positioning": "", "ms_wins": ""}]
+                    else:
+                        ordered_result["MPF005"] = competitors
+
+                    # 4. Add Additional Context (MPF006)
+                    ordered_result["MPF006"] = data.get("MPF006", "")
+
+                    return ordered_result
+
+            template_name = config_dict.get("extractionTemplate", "mpf_extraction.jinja")
+            system_message = "You are a strategic analyst specializing in industry frameworks."
+        else:
+            GenericBase = create_model("BaseDocumentExtraction", **base_field_map, **repeatable_section_specs)
+
+            class ExtractionSchema(GenericBase):  # type: ignore
+                def to_flattened_dict(self) -> Dict:
+                    data = self.model_dump(mode='json')
+                    ordered_result = {}
+
+                    for field_id in ordered_field_ids:
+                        ordered_result[field_id] = data.get(field_id, "")
+
+                    for section_id in repeatable_section_ids:
+                        ordered_result[section_id] = data.get(section_id, [])
+
+                    for key, value in data.items():
+                        if key not in ordered_result:
+                            ordered_result[key] = value
+
+                    return ordered_result
+
+            def _looks_like_html(text: str) -> bool:
+                t = (text or "").strip().lower()
+                html_markers = ("<p", "<h1", "<h2", "<h3", "<ul", "<ol", "<li", "<table", "<div", "<br")
+                return any(marker in t for marker in html_markers)
+
+            def _to_html_value(value):
+                if isinstance(value, str):
+                    cleaned = value.strip()
+                    if not cleaned or _looks_like_html(cleaned):
+                        return value
+                    return markdown.markdown(cleaned, extensions=['tables', 'fenced_code', 'nl2br'])
+                if isinstance(value, list):
+                    return [_to_html_value(item) for item in value]
+                if isinstance(value, dict):
+                    return {k: _to_html_value(v) for k, v in value.items()}
+                return value
+
+            template_name = config_dict.get("extractionTemplate", "whitepaper_extraction.jinja")
+            system_message = (
+                "You are a strict verbatim extraction assistant. "
+                # "For whitepaper extraction, return all text fields as clean HTML (headings, paragraphs, lists, tables where applicable). "
+                "Do not add commentary outside structured output."
+            )
 
         # 3. Azure OCR Extraction
         credential = get_secure_credential()
@@ -704,6 +919,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
 
         page_count = len(getattr(result, 'pages', None) or [])
         markdown_text = (getattr(result, 'content', "") or "").strip()
+        markdown_text = _normalize_extracted_text(markdown_text)
         
         # Debug logging
         logger.info(f"[VALIDATE_EXTRACT] DI result - pages: {page_count}, content length: {len(markdown_text)}, max_pages: {max_pages}")
@@ -721,7 +937,7 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
         # Load the template from a file
         template_loader = FileSystemLoader(searchpath=template_path)
         template_env = Environment(loader=template_loader)
-        template = template_env.get_template("mpf_extraction.jinja")
+        template = template_env.get_template(template_name)
         
         # Pass the extracted markdown into the template
         final_prompt = template.render(markdown_content=markdown_text)
@@ -738,20 +954,35 @@ def validate_and_extract_content(file_content: bytes, file_name: str, schema_con
             temperature=0,
             top_p=1,
             messages=[
-                {"role": "system", "content": "You are a strategic analyst specializing in industry frameworks."},
+                {"role": "system", "content": system_message},
                 {"role": "user", "content": final_prompt}
             ],
-            response_format=MPFExtractionSchema,
+            response_format=ExtractionSchema,
         )
         
         parsed_data = completion.choices[0].message.parsed
 
+        if is_mpf_schema:
+            instance_counts = {
+                "pillar": len(getattr(parsed_data, "messaging_pillars", []))
+            }
+        else:
+            parsed_json = parsed_data.model_dump(mode='json')
+            instance_counts = {
+                key: len(parsed_json.get(key, []))
+                for key in repeatable_section_ids
+                if isinstance(parsed_json.get(key, []), list)
+            }
+
+        final_values = parsed_data.to_flattened_dict()
+        final_values = _sanitize_value_payload(final_values)
+        # if not is_mpf_schema:
+        #     final_values = _to_html_value(final_values)
+
         return {
             "success": True,
-            "values": parsed_data.to_flattened_dict(),
-            "instanceCounts": {
-                "pillar": len(parsed_data.messaging_pillars)
-            }
+            "values": final_values,
+            "instanceCounts": instance_counts
         }
 
     except Exception as e:
