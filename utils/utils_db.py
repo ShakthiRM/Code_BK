@@ -1704,6 +1704,64 @@ def get_render_configs(task_type, tile_name=""):
     return configs
 
 
+def is_email_notification_enabled(task_type, tile_name=""):
+    """
+    Check whether email notification is enabled for a PromptTable card.
+
+    The lookup is card-specific when ``tile_name`` is provided (Task + TileName,
+    case-insensitive). If ``tile_name`` is empty, it falls back to Task-only.
+    Any lookup/column error defaults to True so existing behavior is preserved.
+
+    Args:
+        task_type (str): Task name (PromptTable.Task).
+        tile_name (str): Tile / variant (PromptTable.TileName), optional.
+
+    Returns:
+        bool: True when email notification should be sent, otherwise False.
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+
+        if tile_name:
+            sql_query = f"""
+                SELECT TOP 1 EmailNotificationEnabled
+                FROM {PromptTable}
+                WHERE Task = ? AND LOWER(TileName) = LOWER(?)
+            """
+            sql_args = (task_type, tile_name)
+        else:
+            sql_query = f"""
+                SELECT TOP 1 EmailNotificationEnabled
+                FROM {PromptTable}
+                WHERE Task = ?
+            """
+            sql_args = (task_type,)
+
+        cursor.execute(sql_query, sql_args)
+        row = cursor.fetchone()
+
+        if not row or row[0] is None:
+            return True
+
+        return bool(row[0])
+    except Exception as e:
+        # Non-fatal: preserve current behavior if column is not deployed yet
+        # or row lookup fails for any reason.
+        logging.warning(
+            f"Could not fetch EmailNotificationEnabled for task_type='{task_type}', "
+            f"tile_name='{tile_name}': {e}. Defaulting to enabled."
+        )
+        return True
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+
+
 def build_slide_payload(response_json_landscape, response_json_portrait):
     """
     Build the ``slide_renders`` payload, including only orientations present.

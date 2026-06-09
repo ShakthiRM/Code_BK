@@ -18,7 +18,7 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_render_configs, build_slide_payload
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_render_configs, build_slide_payload, is_email_notification_enabled
 from utils.utils_email import send_email
 from utils.utils_slide_render import build_slide_renders
 
@@ -518,8 +518,12 @@ def promptflow_local(test_num:int, req):
                 # Check if raw LLM response is valid (unified_response is the direct LLM output)
                 is_valid_response = unified_response and unified_response not in [None, "None", "Empty Response"] and len(str(unified_response)) > min_reply_length
                 
-                if not test_flag and is_valid_response:
-                    # Send email only if raw LLM response is valid
+                email_enabled_for_card = is_email_notification_enabled(
+                    params.get('task_type', ''),
+                    params.get('tasks', '')
+                )
+                if not test_flag and is_valid_response and email_enabled_for_card:
+                    # Send email only if raw LLM response is valid and card allows notifications.
                     email_thread = threading.Thread(
                         target=send_email,
                         args=(params['user_email'], params['user_name'], params['query'], 
@@ -527,6 +531,11 @@ def promptflow_local(test_num:int, req):
                             starttime, endtime, formatted_unified, 1, "")
                     )
                     email_thread.start()
+                elif not test_flag and not email_enabled_for_card:
+                    logging.info(
+                        f"[EMAIL SKIPPED] EmailNotificationEnabled=0 for "
+                        f"task_type='{params.get('task_type', '')}', tasks='{params.get('tasks', '')}'."
+                    )
                 elif not test_flag:
                     logging.warning(f"[EMAIL SKIPPED] Unified response_text is None or invalid (raw: '{str(unified_response)[:100] if unified_response else 'None'}'), not sending email to {params['user_email']}")
                 
@@ -944,8 +953,13 @@ def promptflow_local(test_num:int, req):
 
         logging.info(f"Status : {output['status']}; Percentage : {output['status_percentage']}; Latency: {output['latency']}")
 
-        if not test_flag and has_valid_response(formatted_responses):
-            # Send email only if at least one raw LLM response_text is valid
+        email_enabled_for_card = is_email_notification_enabled(
+            params.get('task_type', ''),
+            params.get('tasks', '')
+        )
+        
+        if not test_flag and has_valid_response(formatted_responses) and email_enabled_for_card:
+            # Send email only if at least one raw LLM response_text is valid and card allows notifications.
             email_thread = threading.Thread(
                 target=send_email,
                 args=(params['user_email'], params['user_name'], params['query'], audience_names,
@@ -953,6 +967,11 @@ def promptflow_local(test_num:int, req):
                     similarities_differences)
             )
             email_thread.start()
+        elif not test_flag and not email_enabled_for_card:
+            logging.info(
+                f"[EMAIL SKIPPED] EmailNotificationEnabled=0 for "
+                f"task_type='{params.get('task_type', '')}', tasks='{params.get('tasks', '')}'."
+            )
         elif not test_flag:
             invalid_responses = [r.get('reply_unformatted', 'None')[:50] for r in formatted_responses]
             logging.warning(f"[EMAIL SKIPPED] All response_text values are None or invalid (raw samples: {invalid_responses}), not sending email to {params['user_email']}")
