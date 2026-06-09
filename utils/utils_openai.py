@@ -160,6 +160,16 @@ def get_llm_embed_instance(selected_instance=None):
     model_name = curr_AzOAI_embed_details['model']
     deployment_name = curr_AzOAI_embed_details['deployment']
 
+    # LlamaIndex AzureOpenAIEmbedding sets self.api_key = token when use_azure_ad +
+    # azure_ad_token_provider are both set, so the openai SDK sends both `api-key`
+    # and `Authorization: Bearer` (the AAD JWT is ~11 KB — duplicating it pushes
+    # request headers past the gateway buffer → HTTP 431 "Request Header Fields
+    # Too Large"). Strip the duplicate header at the httpx transport layer.
+    def _strip_duplicate_api_key(request: httpx.Request) -> None:
+        request.headers.pop("api-key", None)
+
+    embed_http_client = httpx.Client(event_hooks={"request": [_strip_duplicate_api_key]})
+
     embed_model = AzureOpenAIEmbedding(
         model=model_name,
         deployment_name=deployment_name,
@@ -167,7 +177,7 @@ def get_llm_embed_instance(selected_instance=None):
         azure_ad_token_provider=token_provider,
         azure_endpoint=aoai_embed_endpoint,
         api_version=aoai_embed_api_version,
-        default_headers  ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
+        http_client=embed_http_client,
     )
 
     return embed_model, aoai_embed_endpoint, deployment_name
