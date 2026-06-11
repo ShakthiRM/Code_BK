@@ -195,9 +195,11 @@ def _default_tabs(reply_present, form_values):
     """Fallback tab strip when no TabConfig matched: Insights (+ Brief)."""
     tabs = []
     if reply_present:
-        tabs.append({"id": "insights", "label": "Insights", "kind": "reply"})
+        tabs.append({"id": "insights", "label": "Insights", "kind": "reply",
+                     "order": 1, "is_visible": True})
     if form_values:
-        tabs.append({"id": "brief", "label": "Brief", "kind": "form", "formValues": form_values})
+        tabs.append({"id": "brief", "label": "Brief", "kind": "form",
+                     "formValues": form_values, "order": 2, "is_visible": True})
     return tabs
 
 
@@ -206,13 +208,14 @@ def build_tabs(tab_config, section_items=None, slide_renders=None,
     """
     Assemble the per-response, contract-shaped ``tabs[]`` array.
 
-    Ordered by TabConfig array position. Each emitted item carries only the
-    fields the API contract defines for its ``kind``:
+    Ordered by each spec's ``order`` (falling back to config position). Every
+    emitted item carries ``order`` and ``is_visible`` plus the fields the API
+    contract defines for its ``kind``:
 
-      - ``reply``    -> {id, label, kind}                       (body = sibling reply)
-      - ``html``     -> {id, label, kind, content}
-      - ``template`` -> {id, label, kind, content, orientation, showDownloadPdf}
-      - ``form``     -> {id, label, kind, formValues}
+      - ``reply``    -> {id, label, kind, order, is_visible}        (body = sibling reply)
+      - ``html``     -> {id, label, kind, content, order, is_visible}
+      - ``template`` -> {id, label, kind, content, orientation, showDownloadPdf, order, is_visible}
+      - ``form``     -> {id, label, kind, formValues, order, is_visible}
 
     Content-driven & fail-safe: a configured tab is skipped when its content is
     absent. If the config yields no tabs at all, a default Insights (+ Brief)
@@ -227,7 +230,7 @@ def build_tabs(tab_config, section_items=None, slide_renders=None,
         reply_present (bool): Whether a sibling reply exists (for the reply tab).
 
     Returns:
-        list[dict]: Ordered tabs[] (at least one item whenever ``reply_present``).
+        list[dict]: tabs[] ordered by ``order`` (at least one item when ``reply_present``).
     """
     cfg = _parse_config(tab_config)
     contents = _section_contents_map(section_items)
@@ -235,7 +238,7 @@ def build_tabs(tab_config, section_items=None, slide_renders=None,
 
     tabs = []
     if cfg:
-        for spec in cfg:
+        for idx, spec in enumerate(cfg):
             if not isinstance(spec, dict):
                 continue
             tab_id = spec.get("id") or spec.get("key")
@@ -248,31 +251,38 @@ def build_tabs(tab_config, section_items=None, slide_renders=None,
                 content = contents.get(tab_id)
                 if not content:
                     continue
-                tabs.append({"id": tab_id, "label": label, "kind": "html", "content": content})
+                item = {"id": tab_id, "label": label, "kind": "html", "content": content}
             elif kind == "template":
                 orientation = spec.get("orientation")
                 content = sr.get(orientation) if orientation else None
                 if not content:
                     continue
-                tabs.append({
+                item = {
                     "id": tab_id,
                     "label": label,
                     "kind": "template",
                     "content": content,
                     "orientation": orientation,
-                    "showDownloadPdf": bool(spec.get("showDownloadPdf", True)),
-                })
+                    "showDownloadPdf": bool(spec.get("showDownloadPdf", False)),
+                }
             elif kind == "form":
                 if not form_values:
                     continue
-                tabs.append({"id": tab_id, "label": label, "kind": "form", "formValues": form_values})
+                item = {"id": tab_id, "label": label, "kind": "form", "formValues": form_values}
             elif kind == "reply":
                 if not reply_present:
                     continue
-                tabs.append({"id": tab_id, "label": label, "kind": "reply"})
-            # unknown kind -> skip
+                item = {"id": tab_id, "label": label, "kind": "reply"}
+            else:
+                # unknown kind -> skip
+                continue
+
+            item["order"] = spec.get("order", idx + 1)
+            item["is_visible"] = spec.get("is_visible", True)
+            tabs.append(item)
 
     if not tabs:
         tabs = _default_tabs(reply_present, form_values)
 
+    tabs.sort(key=lambda t: t.get("order", 0))
     return tabs
