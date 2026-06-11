@@ -18,9 +18,10 @@ from utils.utils_chat import (
         DEFAULT_RETRIEVER, convert_html_to_markdown, flush_logs
     )
 from utils.utils_testing import make_payload
-from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_render_configs, build_slide_payload, is_email_notification_enabled
+from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_render_configs, get_section_config, build_slide_payload, is_email_notification_enabled
 from utils.utils_email import send_email
 from utils.utils_slide_render import build_slide_renders
+from utils.utils_sections import build_sections
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
 
@@ -57,20 +58,19 @@ def _run_db_thread(target_func, args, label, timeout=30):
     return result
 
 def _format_status_response(output: dict) -> dict:
-    """Extract the frontend-facing response fields from durable function output."""
-    formatted = {
+    """Extract the frontend-facing response fields from durable function output.
+
+    Per the API contract, each item in ``responses`` carries its own ``tabs[]``
+    (Insights / Brief / html / template), so no separate top-level
+    ``slide_renders`` is emitted - the template tabs hold the rendered previews.
+    """
+    return {
         "row_key": output.get("row_key", ""),
         "chat_session_id": output.get("chat_session_id", ""),
         "responses": output.get("responses", []),
         "similarities_differences": output.get("similarities_differences", ""),
         "followup_questions": output.get("followup_questions", [])
     }
-    # Pass slide_renders through only when present (slide tasks); other tasks
-    # omit the key so the frontend falls back to the normal reply.
-    slide_renders = output.get("slide_renders")
-    if slide_renders:
-        formatted["slide_renders"] = slide_renders
-    return formatted
 
 
 """
@@ -802,6 +802,12 @@ def promptflow_local(test_num:int, req):
         # normal reply is used. Parsing/rendering are in-process (no LLM/network)
         # so this adds no external round trip. Single-audience replies only - a
         # multi-audience reply is a JSON dict and has no single slide table.
+        # Tab config + extracted section content. Hoisted so they are always
+        # defined when the output is built, even if the block below is skipped
+        # (multi-audience reply) or raises before assigning them.
+        section_config = None
+        section_list = None
+
         if isinstance(db_reply_formatted, str) and not db_reply_formatted.strip().startswith("{"):
             try:
                 render_configs = get_render_configs(
@@ -820,6 +826,22 @@ def promptflow_local(test_num:int, req):
                 slide_renders = build_slide_renders(db_reply_formatted, render_configs)
                 results['response_json_landscape'] = slide_renders.get('landscape')
                 results['response_json_portrait'] = slide_renders.get('portrait')
+
+                # Section splitting (named tabs) - config-driven via SectionConfig.
+                # Fetched separately so a missing column never affects slide renders.
+                # Parse the clean reply (before any preamble prepend), same as slides.
+                # Content-driven: only sections whose anchors are found are emitted;
+                # nothing matched -> frontend falls back to the normal reply.
+                section_config = get_section_config(
+                    params.get('task_type', ''), params.get('tasks', '')
+                )
+                section_list = build_sections(db_reply_formatted, section_config)
+                if section_list:
+                    results['response_section'] = json.dumps(section_list)
+                    logging.info(
+                        "[sections] extracted %d section(s): %s",
+                        len(section_list), [s.get('key') for s in section_list],
+                    )
 
                 # Optional static intro copy, config-driven from PromptTable.
                 # ResponsePreamble. When set for this Task/TileName, prepend it to
@@ -938,7 +960,10 @@ def promptflow_local(test_num:int, req):
             slide_renders=build_slide_payload(
                 results.get('response_json_landscape'),
                 results.get('response_json_portrait')
-            )
+            ),
+            tab_config=section_config,
+            section_items=section_list,
+            form_values=params.get('form_values')
         )
         
         # Get audience names for email
