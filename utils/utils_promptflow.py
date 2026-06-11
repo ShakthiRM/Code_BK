@@ -20,6 +20,7 @@ from utils.utils_chat import (
 from utils.utils_testing import make_payload
 from utils.utils_db import _build_new_response_output, insert_initial_response, update_ama_response, get_previous_rag_type, get_render_configs, get_section_config, build_slide_payload, is_email_notification_enabled
 from utils.utils_email import send_email
+from utils.utils_response_audience_title import extract_response_title, join_semicolon_values, build_audience_title, should_store_audience_title as _should_store_audience_title
 from utils.utils_slide_render import build_slide_renders
 from utils.utils_sections import build_sections
 
@@ -280,7 +281,8 @@ def promptflow_local(test_num:int, req):
         'llm_error_message': '',
         'execution_rag_type': '',
         'response_json_landscape': None,
-        'response_json_portrait': None
+        'response_json_portrait': None,
+        'audience_title': None
     }
 
     test_flag = test_num is not None
@@ -319,6 +321,7 @@ def promptflow_local(test_num:int, req):
         audiences_list = params['audiences_list']
         is_multi_audience = is_multi_audience_request(params)
         is_unified_message = params.get('is_unified_message', 0)  # Default 0 (not unified)
+        should_store_audience_title = _should_store_audience_title(params.get('task_type', ''))
         logging.info(f"Multi-audience request: {is_multi_audience}, audiences count: {len(audiences_list)}")
         logging.info(f"Unified message mode: {is_unified_message}")
 
@@ -458,6 +461,15 @@ def promptflow_local(test_num:int, req):
                     "llm_url": unified_metrics.get("unified_message_llm_used", ""),
                     "llm_error_message": unified_metrics.get("unified_message_error", "")
                 }]
+
+                if should_store_audience_title:
+                    unified_title = extract_response_title(unified_response)
+                    # Build audience_title for both audiences with the same title
+                    unified_audience_title_1 = build_audience_title(unified_title, audience_1_name)
+                    unified_audience_title_2 = build_audience_title(unified_title, audience_2_name)
+                    results['audience_title'] = join_semicolon_values([unified_audience_title_1, unified_audience_title_2])
+                else:
+                    results['audience_title'] = None
                 
                 logging.info(f"Unified response created successfully")
                 logging.info(f"Unified audience_row_key: {unified_audience_row_key}")
@@ -631,8 +643,21 @@ def promptflow_local(test_num:int, req):
         # Format responses for new structure
         formatted_responses = format_multi_audience_responses(
             processed_results=processed_results,
-            is_multi_audience=is_multi_audience
+            is_multi_audience=is_multi_audience,
+            should_store_audience_title=should_store_audience_title
         )
+
+        if should_store_audience_title:
+            per_audience_titles = [
+                build_audience_title(
+                    extract_response_title(resp.get('reply_unformatted', '')),
+                    resp.get('audience_selected', '')
+                )
+                for resp in formatted_responses
+            ]
+            results['audience_title'] = join_semicolon_values(per_audience_titles)
+        else:
+            results['audience_title'] = None
 
         # Extract detailed metrics from each audience's response
         # NOTE: Azure ML endpoint errors appear in individual_metrics array with:
