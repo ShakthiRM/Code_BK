@@ -7,6 +7,7 @@ from typing import List, Dict, Optional
 from utils.utils_openai import get_task_config
 import json
 from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
+from utils.utils_sections import build_tabs
 
 """
 Utils Database Module
@@ -549,7 +550,8 @@ def get_completed_job_response(chat_session_id, row_key):
                        Followup_Title2, Followup_Question2,
                        Followup_Title3, Followup_Question3,
                        Feedback,
-                       response_json_landscape, response_json_portrait
+                       response_json_landscape, response_json_portrait, response_Section,
+                       tasks, task_type, form_values
                 FROM {GAI_Responses}
                 WHERE ChatSessionID = ? AND RowKey = ?""",
             (chat_session_id, row_key)
@@ -563,7 +565,8 @@ def get_completed_job_response(chat_session_id, row_key):
          response_comparison,
          ft1, fq1, ft2, fq2, ft3, fq3,
          feedback_value,
-         response_json_landscape, response_json_portrait) = row
+         response_json_landscape, response_json_portrait, response_section_value,
+         tasks_value, task_type_value, form_values_value) = row
 
         # No reply yet — the DB write hasn't committed the response columns
         if not reply_formatted:
@@ -620,9 +623,18 @@ def get_completed_job_response(chat_session_id, row_key):
             "similarities_differences": frontend_sim_diff,
             "followup_questions": followup_questions
         }
+        # Slide renders feed the template tabs only (no longer emitted at root).
         slide_renders = build_slide_payload(response_json_landscape, response_json_portrait)
-        if slide_renders:
-            result["slide_renders"] = slide_renders
+        # Per-response tabs[] (config-driven). Mutates frontend_responses in place,
+        # which is the same list referenced by result["responses"].
+        tab_config = get_section_config(task_type_value, tasks_value or "")
+        _attach_tabs(
+            frontend_responses,
+            tab_config=tab_config,
+            section_items=response_section_value,
+            slide_renders=slide_renders,
+            form_values=_coerce_form_values(form_values_value),
+        )
         return result
     finally:
         cursor.close()
@@ -702,7 +714,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             response_comparison = ?,
             JTBD_Summary = ?,
             response_json_landscape = ?,
-            response_json_portrait = ?
+            response_json_portrait = ?,
+            response_Section = ?
         WHERE RowKey = ?
     """
 
@@ -733,6 +746,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         results.get('jtbd_summary',""),
         results.get('response_json_landscape'),
         results.get('response_json_portrait'),
+        results.get('response_section'),
         row_key
     ))
     conn.commit()
@@ -1166,7 +1180,10 @@ def _build_new_response_output(
     chat_session_id: str,
     similarities_differences: str = "",
     is_followup: bool = False,
-    slide_renders: dict = None
+    slide_renders: dict = None,
+    tab_config=None,
+    section_items=None,
+    form_values: dict = None
 ) -> dict:
     """
     Build the response output for frontend.
@@ -1183,6 +1200,15 @@ def _build_new_response_output(
         # Add disclaimer to similarities/differences for frontend display only
         frontend_similarities_differences = add_disclaimer_to_similarities_differences(similarities_differences)
    
+    # Attach the per-response, contract-shaped tabs[] strip (per audience).
+    _attach_tabs(
+        frontend_responses,
+        tab_config=tab_config,
+        section_items=section_items,
+        slide_renders=slide_renders,
+        form_values=form_values,
+    )
+
     output = {
         "row_key": row_key,
         "chat_session_id": chat_session_id,
@@ -1190,10 +1216,6 @@ def _build_new_response_output(
         "similarities_differences": frontend_similarities_differences,
         "followup_questions": followup_questions
     }
-
-    # Only include slide_renders when at least one orientation was rendered.
-    if slide_renders:
-        output["slide_renders"] = slide_renders
 
     return output
 
@@ -1235,7 +1257,8 @@ def get_prompt_history(user_email, chat_session_id):
             "prompt_id",
             "form_values",
             "response_json_landscape",
-            "response_json_portrait"
+            "response_json_portrait",
+            "response_Section"
         ]
         columns_str = ", ".join(columns_to_fetch)
         sql_query = f"SELECT {columns_str} FROM {GAI_Responses} WHERE user_email = ? AND ChatSessionID = ? ORDER BY start_time ASC"
@@ -1253,6 +1276,7 @@ def get_prompt_history(user_email, chat_session_id):
         status = first_row_dict["status"]
         audience_row_keys = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
+        section_config = get_section_config(task_type, first_row_dict.get("tasks", "") or "")
         audience_selected_names = first_row_dict["audience_selected"]
         audience_ids = first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
@@ -1376,12 +1400,18 @@ def get_prompt_history(user_email, chat_session_id):
                     del chat_entry["query"]
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+            # Slide renders feed the template tabs only (no longer emitted at chat-entry level).
             slide_renders = build_slide_payload(
                 row_dict.get("response_json_landscape"),
                 row_dict.get("response_json_portrait")
             )
-            if slide_renders:
-                chat_entry["slide_renders"] = slide_renders
+            _attach_tabs(
+                frontend_responses,
+                tab_config=section_config,
+                section_items=row_dict.get("response_Section"),
+                slide_renders=slide_renders,
+                form_values=_coerce_form_values(row_dict.get("form_values")),
+            )
             chat_history.append(chat_entry)
 
         # Final structured output
@@ -1433,7 +1463,7 @@ def get_share_session_history(share_session_id, audience_row_key):
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
             "response_comparison", "Feedback", "prompt_id", "form_values",
-            "response_json_landscape", "response_json_portrait"
+            "response_json_landscape", "response_json_portrait", "response_Section"
         ]
         columns_str = ", ".join(columns_to_fetch)
 
@@ -1493,6 +1523,7 @@ def get_share_session_history(share_session_id, audience_row_key):
 
         # ✅ Convert audience dict → list
         audiences = list(all_audiences.values())
+        section_config = get_section_config(task_type, (tasks or ""))
 
         # ✅ Build full chat history for all rows
         chat_history = []
@@ -1574,12 +1605,18 @@ def get_share_session_history(share_session_id, audience_row_key):
                     del chat_entry["query"]
                 except json.JSONDecodeError:
                     logging.warning(f"Malformed JSON in form_values for RowKey={row_dict['RowKey']}")
+            # Slide renders feed the template tabs only (no longer emitted at chat-entry level).
             slide_renders = build_slide_payload(
                 row_dict.get("response_json_landscape"),
                 row_dict.get("response_json_portrait")
             )
-            if slide_renders:
-                chat_entry["slide_renders"] = slide_renders
+            _attach_tabs(
+                frontend_responses,
+                tab_config=section_config,
+                section_items=row_dict.get("response_Section"),
+                slide_renders=slide_renders,
+                form_values=_coerce_form_values(row_dict.get("form_values")),
+            )
             chat_history.append(chat_entry)
 
         # ✅ Final structured output
@@ -1704,6 +1741,51 @@ def get_render_configs(task_type, tile_name=""):
     return configs
 
 
+def get_section_config(task_type, tile_name=""):
+    """
+    Fetch the SectionConfig JSON for a card from PromptTable.
+
+    A non-empty SectionConfig is the on/off switch for splitting reply_formatted
+    into named section tabs for that Task. When ``tile_name`` is given it is
+    paired with ``task_type`` (case-insensitive); empty falls back to Task-only.
+
+    Args:
+        task_type (str): Task name (PromptTable.Task).
+        tile_name (str): Tile / variant (PromptTable.TileName), optional.
+
+    Returns:
+        str | None: Raw SectionConfig JSON string, or ``None`` when absent or on
+        any error (kept non-fatal so reads stay safe even before the column
+        exists). Parsing is handled in ``utils_sections``.
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = get_sql_connection()
+        cursor = conn.cursor()
+        if tile_name:
+            sql_query = f"SELECT TOP 1 SectionConfig FROM {PromptTable} WHERE Task = ? AND LOWER(TileName) = LOWER(?)"
+            sql_args = (task_type, tile_name)
+        else:
+            sql_query = f"SELECT TOP 1 SectionConfig FROM {PromptTable} WHERE Task = ?"
+            sql_args = (task_type,)
+        cursor.execute(sql_query, sql_args)
+        row = cursor.fetchone()
+        if row and row[0] and str(row[0]).strip():
+            return row[0]
+    except Exception as e:
+        logging.warning(
+            f"Could not fetch SectionConfig for task_type='{task_type}', "
+            f"tile_name='{tile_name}': {e}"
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
+    return None
+
+
 def is_email_notification_enabled(task_type, tile_name=""):
     """
     Check whether email notification is enabled for a PromptTable card.
@@ -1780,6 +1862,50 @@ def build_slide_payload(response_json_landscape, response_json_portrait):
     if response_json_portrait:
         payload["portrait"] = response_json_portrait
     return payload
+
+
+def _coerce_form_values(value):
+    """Return form_values as a dict (parsing a JSON string), else None."""
+    if not value:
+        return None
+    if isinstance(value, dict):
+        return value or None
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, TypeError):
+            return None
+        return parsed if isinstance(parsed, dict) and parsed else None
+    return None
+
+
+def _attach_tabs(responses, tab_config=None, section_items=None,
+                 slide_renders=None, form_values=None):
+    """
+    Attach a contract-shaped ``tabs[]`` to each response (per audience).
+
+    Config-driven section/template/form tabs only apply to a single-audience
+    response (section content + renders are per-row, not per-audience); a
+    multi-audience entry gets the default Insights (+ Brief) strip per audience.
+    Always emitted by every builder so live, restored and shared views match.
+    """
+    if not responses:
+        return responses
+    multi = len(responses) > 1
+    for resp in responses:
+        reply_present = bool(resp.get("reply"))
+        if multi:
+            resp["tabs"] = build_tabs(
+                None, slide_renders=None, form_values=form_values,
+                reply_present=reply_present,
+            )
+        else:
+            resp["tabs"] = build_tabs(
+                tab_config, section_items=section_items,
+                slide_renders=slide_renders, form_values=form_values,
+                reply_present=reply_present,
+            )
+    return responses
 
 
 # ============================================================================
