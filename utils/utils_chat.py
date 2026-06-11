@@ -33,6 +33,7 @@ from utils.utils_db import get_task_critical_instructions
 from utils.utils_retrievers import get_retriever, get_retriever_type_from_string
 from utils.utils_tracing import save_trace_to_json
 from utils.utils_promptflow_aihub import call_azure_ml_endpoint
+from utils.utils_response_audience_title import extract_response_title, build_audience_title
 from utils.utils_form_values_to_html import ensure_query_from_form_values
 from utils.utils_app import MIN_REPLY_LENGTH, validate_llm_response, EmptyResponseError
 from utils.utils_secure_azure_credential import get_secure_credential
@@ -2861,7 +2862,8 @@ def safe_parse_llm_logs(llm_logs_data) -> dict:
 
 def format_multi_audience_responses(
     processed_results: List[dict],
-    is_multi_audience: bool
+    is_multi_audience: bool,
+    should_store_audience_title: bool = False
 ) -> List[dict]:
     """
     Format responses for the new response structure.
@@ -2869,6 +2871,8 @@ def format_multi_audience_responses(
     Args:
         processed_results: List of query results from run_multi_audience_queries
         is_multi_audience: Whether this is a multi-audience request
+        should_store_audience_title: When True, build and store the formatted
+            audience_title; otherwise keep it as None.
     
     Returns:
         List of formatted response objects
@@ -2893,6 +2897,11 @@ def format_multi_audience_responses(
                 logging.debug(f"Raw logs preview: {llm_logs['raw_preview']}")
 
         status = result_data.get("success", "failure")
+        audience_selected = result_data.get("audience_selected", "")
+        audience_title = None
+        if should_store_audience_title and status == "success":
+            response_title = extract_response_title(unformatted)
+            audience_title = build_audience_title(response_title, audience_selected)
         
         # Extract error message if any
         llm_error_message = ""
@@ -2904,16 +2913,20 @@ def format_multi_audience_responses(
             # Add JSON parsing error to the error message
             llm_error_message = f"Log parsing error: {llm_logs.get('error', 'Unknown parsing issue')}"
         
-        formatted_responses.append({
+        formatted_response = {
             "audience_row_key": result_data.get("audience_row_key", ""),
             "audience_id": result_data.get("audience_id", ""),
-            "audience_selected": result_data.get("audience_selected", ""),
+            "audience_selected": audience_selected,
             "reply": formatted,
             "reply_unformatted": unformatted,
             "llm_url": result.get("aoai_endpoint", ""),
             "llm_error_message": llm_error_message,
             "status": status
-        })
+        }
+        # Only include audience_title when it was actually built (e.g. Whitepaper task)
+        if audience_title is not None:
+            formatted_response["audience_title"] = audience_title
+        formatted_responses.append(formatted_response)
     
 
     return formatted_responses

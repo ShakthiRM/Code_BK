@@ -8,6 +8,7 @@ from utils.utils_openai import get_task_config
 import json
 from utils.utils_disclaimer import add_responsible_ai_disclaimer, add_disclaimer_to_similarities_differences
 from utils.utils_sections import build_tabs
+from utils.utils_response_audience_title import split_semicolon_values, build_audience_title, should_store_audience_title
 
 """
 Utils Database Module
@@ -545,6 +546,7 @@ def get_completed_job_response(chat_session_id, row_key):
         cursor.execute(
             f"""SELECT reply_formatted, reply_unformatted,
                        audience_row_key, audience_selected, audience_id,
+                       audience_title,
                        response_comparison,
                        Followup_Title1, Followup_Question1,
                        Followup_Title2, Followup_Question2,
@@ -562,6 +564,7 @@ def get_completed_job_response(chat_session_id, row_key):
 
         (reply_formatted, reply_unformatted,
          audience_row_key_str, audience_selected_str, audience_id_str,
+         audience_title_str,
          response_comparison,
          ft1, fq1, ft2, fq2, ft3, fq3,
          feedback_value,
@@ -576,6 +579,7 @@ def get_completed_job_response(chat_session_id, row_key):
         aud_keys = [k.strip() for k in (audience_row_key_str or "").split(";") if k.strip()]
         aud_names = [n.strip() for n in (audience_selected_str or "").split(";") if n.strip()]
         aud_ids = [i.strip() for i in (audience_id_str or "").split(";") if i.strip()]
+        aud_titles = split_semicolon_values(audience_title_str or "")
 
         # --- Build responses list (mirrors get_prompt_history logic) ---
         responses = []
@@ -584,24 +588,36 @@ def get_completed_job_response(chat_session_id, row_key):
                 reply_dict = json.loads(reply_formatted)
                 reply_unf_dict = json.loads(reply_unformatted) if reply_unformatted else {}
                 feedback_dict = json.loads(feedback_value) if feedback_value and feedback_value.strip().startswith("{") else {}
-                for ak in aud_keys:
+                for idx, ak in enumerate(aud_keys):
+                    audience_name = aud_names[idx] if idx < len(aud_names) else ""
+                    derived_title = aud_titles[idx] if idx < len(aud_titles) else build_audience_title("", audience_name)
                     responses.append({
                         "audience_row_key": ak,
+                        "audience_selected": audience_name,
+                        "audience_title": derived_title,
                         "reply": reply_dict.get(ak, ""),
                         "reply_unformatted": reply_unf_dict.get(ak, ""),
                         "feedback": feedback_dict.get(ak, "") if feedback_dict else ""
                     })
             else:
+                audience_name = ";".join(aud_names) if len(aud_names) > 1 else (aud_names[0] if aud_names else "")
+                derived_title = audience_title_str or build_audience_title("", audience_name)
                 responses.append({
                     "audience_row_key": ";".join(aud_keys) if len(aud_keys) > 1 else (aud_keys[0] if aud_keys else ""),
+                    "audience_selected": audience_name,
+                    "audience_title": derived_title,
                     "reply": reply_formatted or "",
                     "reply_unformatted": reply_unformatted or "",
                     "feedback": feedback_value if isinstance(feedback_value, str) else ""
                 })
         except (json.JSONDecodeError, TypeError, AttributeError) as e:
             logging.warning(f"[get_completed_job_response] JSON parse fallback: {e}")
+            audience_name = aud_names[0] if aud_names else ""
+            derived_title = aud_titles[0] if aud_titles else build_audience_title("", audience_name)
             responses.append({
                 "audience_row_key": aud_keys[0] if aud_keys else "",
+                "audience_selected": audience_name,
+                "audience_title": derived_title,
                 "reply": reply_formatted or "",
                 "reply_unformatted": reply_unformatted or "",
                 "feedback": feedback_value if isinstance(feedback_value, str) else ""
@@ -715,7 +731,8 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
             JTBD_Summary = ?,
             response_json_landscape = ?,
             response_json_portrait = ?,
-            response_Section = ?
+            response_Section = ?,
+            audience_title = ?
         WHERE RowKey = ?
     """
 
@@ -747,6 +764,7 @@ def update_ama_response(row_key, chat_session_id, user_email, results, status_fl
         results.get('response_json_landscape'),
         results.get('response_json_portrait'),
         results.get('response_section'),
+        results.get('audience_title', ""),
         row_key
     ))
     conn.commit()
@@ -1242,6 +1260,7 @@ def get_prompt_history(user_email, chat_session_id):
             "RowKey",
             "start_time",
             "audience_selected",
+            "audience_title",
             "query",
             "reply_formatted",
             "reply_unformatted",
@@ -1276,8 +1295,10 @@ def get_prompt_history(user_email, chat_session_id):
         status = first_row_dict["status"]
         audience_row_keys = first_row_dict["audience_row_key"]
         task_type = first_row_dict["task_type"]
+        include_audience_title = should_store_audience_title(task_type)
         section_config = get_section_config(task_type, first_row_dict.get("tasks", "") or "")
         audience_selected_names = first_row_dict["audience_selected"]
+        audience_title_names = first_row_dict.get("audience_title")
         audience_ids = first_row_dict["audience_id"]
         tasks = first_row_dict["tasks"]
         prompt_id = first_row_dict.get("prompt_id")
@@ -1287,24 +1308,37 @@ def get_prompt_history(user_email, chat_session_id):
         # Parse semicolon-separated audience data
         audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
         audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
+        audience_title_list = [n.strip() for n in (audience_title_names or "").split(";") if n.strip()]
         audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
 
         if not audience_row_key_list:
             audience_row_key_list = [audience_row_keys or ""]
         if not audience_selected_list:
             audience_selected_list = [audience_selected_names or ""]
+        if not audience_title_list:
+            audience_title_list = [audience_title_names or ""]
         if not audience_id_list:
             audience_id_list = [audience_ids or ""]
 
         # Build audiences list
         audiences = []
-        max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
+        max_len = max(
+            len(audience_row_key_list),
+            len(audience_selected_list),
+            len(audience_title_list),
+            len(audience_id_list),
+        )
         for idx in range(max_len):
-            audiences.append({
+            audience_selected_value = audience_selected_list[idx] if idx < len(audience_selected_list) else ""
+            audience_title_value = audience_title_list[idx] if idx < len(audience_title_list) else ""
+            audience_entry = {
                 "audience_row_key": audience_row_key_list[idx] if idx < len(audience_row_key_list) else "",
                 "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
-                "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
-            })
+                "audience_selected": audience_selected_value,
+            }
+            if include_audience_title:
+                audience_entry["audience_title"] = audience_title_value or build_audience_title("", audience_selected_value)
+            audiences.append(audience_entry)
 
         # Build chat history
         chat_history = []
@@ -1339,12 +1373,16 @@ def get_prompt_history(user_email, chat_session_id):
                     for audience in audiences:
                         aud_row_key = audience["audience_row_key"]
                         aud_id = audience["audience_id"]
-                        responses.append({
+                        response_entry = {
                             "audience_row_key": aud_row_key,
+                            "audience_selected": audience.get("audience_selected", ""),
                             "reply": reply_dict.get(aud_row_key, ""),
                             "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
                             "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
-                        })
+                        }
+                        if include_audience_title:
+                            response_entry["audience_title"] = audience.get("audience_title", "")
+                        responses.append(response_entry)
 
                 # CASE 1 & 2: Non-JSON replies
                 else:
@@ -1354,30 +1392,46 @@ def get_prompt_history(user_email, chat_session_id):
 
                     # CASE 1: Multi-audience but single reply 
                     if len(aud_keys) > 1:
-                        responses.append({
+                        combined_audience_name = ";".join([a.get("audience_selected", "") for a in audiences if a.get("audience_selected")])
+                        combined_audience_title = ";".join([a.get("audience_title", "") for a in audiences if a.get("audience_title")])
+                        case1_response = {
                             "audience_row_key": ";".join(aud_keys),
+                            "audience_selected": combined_audience_name,
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
                             "feedback": feedback_value if isinstance(feedback_value, str) else ""
-                        })
+                        }
+                        if include_audience_title:
+                            case1_response["audience_title"] = combined_audience_title or build_audience_title("", combined_audience_name)
+                        responses.append(case1_response)
                     # CASE 2: Single audience reply → normal
                     else:
-                        responses.append({
+                        audience_name = audiences[0].get("audience_selected", "") if audiences else ""
+                        audience_title = audiences[0].get("audience_title", "") if audiences else ""
+                        case2_response = {
                             "audience_row_key": aud_keys[0] if aud_keys else "",
+                            "audience_selected": audience_name,
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
                             "feedback": feedback_value if isinstance(feedback_value, str) else ""
-                        })
+                        }
+                        if include_audience_title:
+                            case2_response["audience_title"] = audience_title or build_audience_title("", audience_name)
+                        responses.append(case2_response)
 
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
                 logging.warning(f"Failed to parse reply/feedback JSON, using fallback: {e}")
                 feedback_val = feedback_value if isinstance(feedback_value, str) else ""
-                responses.append({
+                fallback_response = {
                     "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
+                    "audience_selected": audiences[0].get("audience_selected", "") if audiences else "",
                     "reply": reply_formatted or "",
                     "reply_unformatted": reply_unformatted or "",
                     "feedback": feedback_val
-                })
+                }
+                if include_audience_title:
+                    fallback_response["audience_title"] = audiences[0].get("audience_title", "") if audiences else ""
+                responses.append(fallback_response)
 
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
@@ -1460,6 +1514,7 @@ def get_share_session_history(share_session_id, audience_row_key):
     try:
         columns_to_fetch = [
             "RowKey", "ChatSessionID", "start_time", "audience_selected", "query",
+            "audience_title",
             "reply_formatted", "reply_unformatted", "tasks", "task_type",
             "audience_row_key", "audience_id", "blog_id", "image_id",
             "response_comparison", "Feedback", "prompt_id", "form_values",
@@ -1505,24 +1560,38 @@ def get_share_session_history(share_session_id, audience_row_key):
 
             audience_row_keys = row_dict.get("audience_row_key", "")
             audience_selected_names = row_dict.get("audience_selected", "")
+            audience_titles = row_dict.get("audience_title", "")
             audience_ids = row_dict.get("audience_id", "")
 
             audience_row_key_list = [k.strip() for k in (audience_row_keys or "").split(";") if k.strip()]
             audience_selected_list = [n.strip() for n in (audience_selected_names or "").split(";") if n.strip()]
+            audience_title_list = [n.strip() for n in (audience_titles or "").split(";") if n.strip()]
             audience_id_list = [i.strip() for i in (audience_ids or "").split(";") if i.strip()]
 
-            max_len = max(len(audience_row_key_list), len(audience_selected_list), len(audience_id_list))
+            max_len = max(
+                len(audience_row_key_list),
+                len(audience_selected_list),
+                len(audience_title_list),
+                len(audience_id_list),
+            )
             for idx in range(max_len):
                 ark = audience_row_key_list[idx] if idx < len(audience_row_key_list) else ""
                 if ark and ark not in all_audiences:
+                    audience_selected_value = audience_selected_list[idx] if idx < len(audience_selected_list) else ""
+                    audience_title_value = audience_title_list[idx] if idx < len(audience_title_list) else ""
                     all_audiences[ark] = {
                         "audience_row_key": ark,
                         "audience_id": audience_id_list[idx] if idx < len(audience_id_list) else "",
-                        "audience_selected": audience_selected_list[idx] if idx < len(audience_selected_list) else ""
+                        "audience_selected": audience_selected_value,
+                        "audience_title": audience_title_value or build_audience_title("", audience_selected_value)
                     }
 
         # ✅ Convert audience dict → list
         audiences = list(all_audiences.values())
+        include_audience_title = should_store_audience_title(task_type)
+        if not include_audience_title:
+            for audience in audiences:
+                audience.pop("audience_title", None)
         section_config = get_section_config(task_type, (tasks or ""))
 
         # ✅ Build full chat history for all rows
@@ -1547,12 +1616,16 @@ def get_share_session_history(share_session_id, audience_row_key):
 
                     for audience in audiences:
                         aud_row_key = audience["audience_row_key"]
-                        responses.append({
+                        response_entry = {
                             "audience_row_key": aud_row_key,
+                            "audience_selected": audience.get("audience_selected", ""),
                             "reply": reply_dict.get(aud_row_key, ""),
                             "reply_unformatted": reply_unformatted_dict.get(aud_row_key, ""),
                             "feedback": feedback_dict.get(aud_row_key, "") if feedback_dict else ""
-                        })
+                        }
+                        if include_audience_title:
+                            response_entry["audience_title"] = audience.get("audience_title", "")
+                        responses.append(response_entry)
 
                 # CASE 1 & 2: Non-JSON replies
                 else:
@@ -1560,29 +1633,45 @@ def get_share_session_history(share_session_id, audience_row_key):
                     aud_keys = [k.strip() for k in aud_keys_raw.split(";") if k.strip()]
 
                     if len(aud_keys) > 1:
-                        responses.append({
+                        combined_audience_name = ";".join([a.get("audience_selected", "") for a in audiences if a.get("audience_selected")])
+                        combined_audience_title = ";".join([a.get("audience_title", "") for a in audiences if a.get("audience_title")])
+                        case1_response = {
                             "audience_row_key": ";".join(aud_keys),
+                            "audience_selected": combined_audience_name,
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
                             "feedback": feedback_value if isinstance(feedback_value, str) else ""
-                        })
+                        }
+                        if include_audience_title:
+                            case1_response["audience_title"] = combined_audience_title or build_audience_title("", combined_audience_name)
+                        responses.append(case1_response)
                     else:
-                        responses.append({
+                        audience_name = audiences[0].get("audience_selected", "") if audiences else ""
+                        audience_title = audiences[0].get("audience_title", "") if audiences else ""
+                        case2_response = {
                             "audience_row_key": aud_keys[0] if aud_keys else "",
+                            "audience_selected": audience_name,
                             "reply": reply_formatted or "",
                             "reply_unformatted": reply_unformatted or "",
                             "feedback": feedback_value if isinstance(feedback_value, str) else ""
-                        })
+                        }
+                        if include_audience_title:
+                            case2_response["audience_title"] = audience_title or build_audience_title("", audience_name)
+                        responses.append(case2_response)
 
             except (json.JSONDecodeError, TypeError, AttributeError) as e:
                 logging.warning(f"Failed to parse reply/feedback JSON, fallback used: {e}")
                 feedback_val = feedback_value if isinstance(feedback_value, str) else ""
-                responses.append({
+                fallback_response = {
                     "audience_row_key": audiences[0]["audience_row_key"] if audiences else "",
+                    "audience_selected": audiences[0].get("audience_selected", "") if audiences else "",
                     "reply": reply_formatted or "",
                     "reply_unformatted": reply_unformatted or "",
                     "feedback": feedback_val
-                })
+                }
+                if include_audience_title:
+                    fallback_response["audience_title"] = audiences[0].get("audience_title", "") if audiences else ""
+                responses.append(fallback_response)
 
             # Add disclaimer to responses for frontend display only
             frontend_responses = [add_responsible_ai_disclaimer(response) for response in responses]
