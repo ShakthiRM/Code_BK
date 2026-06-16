@@ -22,7 +22,7 @@ from utils.utils_db import _build_new_response_output, insert_initial_response, 
 from utils.utils_email import send_email
 from utils.utils_response_audience_title import extract_response_title, join_semicolon_values, build_audience_title, should_store_audience_title as _should_store_audience_title
 from utils.utils_slide_render import build_slide_renders
-from utils.utils_sections import build_sections
+from utils.utils_sections import build_sections, prepend_preamble_to_first_section
 
 min_reply_length = int(os.getenv("MIN_REPLY_LENGTH", "10"))  # Minimum acceptable length for a valid response
 
@@ -873,13 +873,19 @@ def promptflow_local(test_num:int, req):
                 # the start of the displayed response (edit text per card with no
                 # code change). Done after slide parsing so the parser is unaffected.
                 preamble = render_configs.get('preamble')
-                if preamble:
+                is_followup_turn = bool(trimmed_conversation) and len(trimmed_conversation.strip()) > 0
+                if preamble and not is_followup_turn:
                     db_reply_formatted = preamble + db_reply_formatted
                     results['reply_formatted'] = db_reply_formatted
                     # Keep API response consistent with DB/email by updating the
                     # single-audience formatted response used to build output.
                     if len(formatted_responses) == 1 and isinstance(formatted_responses[0], dict):
                         formatted_responses[0]['reply'] = db_reply_formatted
+                    if section_list:
+                        prepend_preamble_to_first_section(section_list, section_config, preamble)
+                        results['response_section'] = json.dumps(section_list)
+                elif preamble and is_followup_turn:
+                    logging.info("[preamble] skipped on follow-up turn (chat history present)")
             except Exception as e:
                 # Never let slide rendering / preamble break the main flow.
                 logging.warning(f"Slide rendering skipped due to error: {e}")
