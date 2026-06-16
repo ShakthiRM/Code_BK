@@ -171,6 +171,52 @@ def build_sections(reply_html, tab_config):
     return sections
 
 
+def prepend_preamble_to_first_section(section_list, section_config, preamble):
+    """
+    Place one-off intro copy (the ResponsePreamble) at the top of the section
+    shown first.
+
+    Section-config tasks (e.g. *Create White Paper*) display the section strip,
+    not the plain reply, so the preamble must live inside the first displayed
+    section to be visible. The target is the lowest-``order`` section that
+    actually matched (is present in ``section_list``) and is visible - i.e. the
+    one the user sees first (``order`` 1, or the first content tab when an
+    earlier order is a hidden/anchorless tab such as Insights). Missing inputs
+    are handled defensively. ``section_list`` is mutated in place and returned.
+
+    Args:
+        section_list (list[dict]): Output of :func:`build_sections`
+            (``[{"key", "content"}, ...]``).
+        section_config (str | list | None): PromptTable SectionConfig/TabConfig.
+        preamble (str): Intro HTML/text to prepend.
+
+    Returns:
+        list[dict]: The same ``section_list`` (possibly mutated).
+    """
+    if not section_list or not preamble:
+        return section_list
+    cfg = _parse_config(section_config) or []
+    order_by_id, visible_by_id = {}, {}
+    for spec in cfg:
+        if not isinstance(spec, dict):
+            continue
+        sid = spec.get("id") or spec.get("key")
+        if not sid:
+            continue
+        order_by_id[sid] = spec.get("order", float("inf"))
+        visible_by_id[sid] = spec.get("is_visible", True) is not False
+
+    matched = [s for s in section_list if isinstance(s, dict) and s.get("key")]
+    if not matched:
+        return section_list
+    # Prefer visible sections; fall back to all matched if none are visible.
+    pool = [s for s in matched if visible_by_id.get(s["key"], True)] or matched
+    target = min(pool, key=lambda s: order_by_id.get(s["key"], float("inf")))
+    target["content"] = preamble + (target.get("content") or "")
+    logging.info("[sections] preamble prepended to first section %r", target.get("key"))
+    return section_list
+
+
 def _section_contents_map(section_items):
     """Normalise stored/fresh section items to a ``{id: content}`` map."""
     if not section_items:
