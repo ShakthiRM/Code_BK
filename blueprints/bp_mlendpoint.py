@@ -32,7 +32,11 @@ ALLOWED_ML_HOST_SUFFIX = os.getenv(
 )
 
 # Hard upper bound on concurrent fan-out requests to prevent resource exhaustion.
-MAX_PARALLEL_CALLS = int(os.getenv("MAX_PARALLEL_CALLS", "10"))
+# Clamp to at least 1 to avoid ThreadPoolExecutor(max_workers=0/-n) ValueError.
+try:
+    MAX_PARALLEL_CALLS = max(1, int(os.getenv("MAX_PARALLEL_CALLS", "10")))
+except (TypeError, ValueError):
+    MAX_PARALLEL_CALLS = 10
 
 
 def _ml_test_endpoints_enabled() -> bool:
@@ -79,7 +83,11 @@ def _is_allowed_ml_endpoint(url: str) -> bool:
     if not host:
         return False
 
-    return host.endswith(ALLOWED_ML_HOST_SUFFIX)
+    suffix = (ALLOWED_ML_HOST_SUFFIX or "").strip().lower()
+    if not suffix:
+        return False
+
+    return host.endswith(suffix)
 
 
 def _bounded_parallel_calls(value) -> int:
@@ -167,9 +175,17 @@ def invoke_ai_hub_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 
     try:
-        payload = req.get_json()
         if not _ml_test_endpoints_enabled():
             return _disabled_response()
+
+        try:
+            payload = req.get_json()
+        except ValueError:
+            return func.HttpResponse(
+                json.dumps({"status": "error", "message": "Request body must be valid JSON"}),
+                mimetype="application/json",
+                status_code=400
+            )
 
         # Destination is resolved from server configuration ONLY. The caller is
         # not permitted to supply 'endpoint_url' (CONS-01: prevents SSRF / token
@@ -245,9 +261,20 @@ def call_sample_endpoint(req: func.HttpRequest) -> func.HttpResponse:
 def ml_openai_testing(req: func.HttpRequest) -> func.HttpResponse:
 
     try:
-        payload = req.get_json()
         if not _ml_test_endpoints_enabled():
             return _disabled_response()
+
+        try:
+            payload = req.get_json()
+        except ValueError:
+            return func.HttpResponse(
+                json.dumps({
+                    "status": "error",
+                    "message": "Invalid JSON payload."
+                }),
+                mimetype="application/json",
+                status_code=400
+            )
 
         # Destination is resolved from server configuration ONLY (CONS-01).
         endpoint_url = os.getenv("OPENAI_TEST__ENDPOINT_URL")
