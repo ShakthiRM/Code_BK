@@ -197,13 +197,15 @@ def prepend_preamble_to_first_section(section_list, section_config, preamble):
         return section_list
     cfg = _parse_config(section_config) or []
     order_by_id, visible_by_id = {}, {}
-    for spec in cfg:
+    for idx, spec in enumerate(cfg):
         if not isinstance(spec, dict):
             continue
         sid = spec.get("id") or spec.get("key")
         if not sid:
             continue
-        order_by_id[sid] = spec.get("order", float("inf"))
+        # Mirror build_tabs ordering: explicit ``order`` else config position,
+        # so the preamble targets the same section the frontend shows first.
+        order_by_id[sid] = spec.get("order", idx + 1)
         visible_by_id[sid] = spec.get("is_visible", True) is not False
 
     matched = [s for s in section_list if isinstance(s, dict) and s.get("key")]
