@@ -59,7 +59,7 @@ tasks_config = {
     "follow_up": {"model_name": os.getenv("gpt_model_followup", "gpt-4.1"), "timeout": 45},
     "similarity_difference": {"model_name": os.getenv("gpt_model_similarity_difference", "gpt-4.1"), "timeout": 45},
     "structured_llm": {"model_name": os.getenv("gpt_model_structured_llm", "gpt-4.1"), "timeout": 45},
-    "brand_guidelines": {"model_name": os.getenv("gpt_model_brand_guidelines","gpt-4.1"), "timeout": 45},
+    "brand_guidelines": {"model_name": os.getenv("gpt_model_brand_guidelines","gpt-4.1"), "timeout": 120},
 }
 
 topK= int(os.getenv("topK", 5))
