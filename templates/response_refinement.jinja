@@ -61,15 +61,20 @@ You must apply EVERY rule below with zero exceptions. Do not skip any rule. Each
 
 **Capitalization**
 - Use sentence-style capitalization for all headings, subheadings, section titles, table titles, numbered steps, **and all content inside table cells (including headlines, taglines, CTAs, and rewrites)**.
+- **Whitepaper exception (slide-ready copy table):** If the response contains the table titled "## SLIDE-READY COPY , ADOBE EXPRESS TEMPLATE" (case-insensitive match, including variants such as "## Slide-ready copy: Adobe Express template"), treat it as the whitepaper task and apply these rules inside that table only. This table has the columns Slide, Zone, Content, and Chars. Capitalization changes apply ONLY to the **Content** value (the text that comes after the Zone label), never to the Zone label itself. Match on the Zone value:
+  - When the Zone value is "Primary title" (or "Primary Title"), render the matching **Content** value in **title case** (capitalize the first letter of each major word; keep short connector words like and, or, for, of, with, to, in, on, at lowercase unless they are the first word). Do **not** convert the Content to sentence case, and do **not** change the Zone label text. This rule overrides every "never use title-style capitalization" and "never use title case" rule below for this Content value only. For example, the row "Slide 1: Cover | Primary Title | the coordination gap | 20" must become "Slide 1: Cover | Primary Title | The Coordination Gap | 20" (the Zone label "Primary Title" stays unchanged; the Content "the coordination gap" becomes "The Coordination Gap").
+  - When the Zone value is "Subtitle", render the matching **Content** value in **sentence case** (capitalize only the first word and proper nouns). For example, Content "Why Treating the OS as Plumbing Now Breaks Endpoint Modernization" becomes "Why treating the OS as plumbing now breaks endpoint modernization".
+  - **Apply the Primary title title case everywhere it appears, including document headings.** Once you determine the title-cased "Primary title" Content value, find every other occurrence of that same phrase anywhere else in the response and render it in the identical **title case**. This includes the document title heading (for example a top-level "# " or "## " heading), subheadings, body text, bullet points, taglines, other tables, and captions. This overrides the sentence-style heading rule, the "never convert headings to all lowercase / sentence-style capitalization" rule, and the "never use title case" rule below for that exact phrase only. Matching is case-insensitive: for example, if the Primary title Content is "The Overlooked Layer", then a heading or sentence containing "The overlooked layer" or "the overlooked layer" MUST become "The Overlooked Layer". Do not title-case other text, and do not alter the meaning or surrounding words.
+  - All other Content values in that table, and every table elsewhere in the response, continue to follow the standard sentence-style capitalization rule above.
 - Capitalize the first word and all proper nouns only.
 - Capitalize product and service names as officially defined.
 - Do not capitalize short connector words like: and, or, for, of, with, to, in, on, at.
 - When a heading uses a prefix (Version, Section, Step, Table), capitalize the first word after the colon.
-- Never use title-style capitalization.
-- Never use title case for emphasis.
+- Never use title-style capitalization. (Exception: the whitepaper slide-ready copy "Primary title" value, which must stay title case as defined above.)
+- Never use title case for emphasis. (Exception: the whitepaper slide-ready copy "Primary title" value.)
 - Never use all caps for emphasis.
 - Never use lowercase as a stylistic affectation.
-- **Never convert headings to all lowercase.** Headings must use sentence-style capitalization: capitalize the first word and proper nouns. For example, write "Phase 1 timeline" not "phase 1 timeline", write "Target audience breakdown" not "target audience breakdown", write "Competitive analysis" not "competitive analysis". Table headers follow the same rule: write "Milestone" not "milestone", "Date and time" not "date and time"
+- **Never convert headings to all lowercase.** Headings must use sentence-style capitalization: capitalize the first word and proper nouns. For example, write "Phase 1 timeline" not "phase 1 timeline", write "Target audience breakdown" not "target audience breakdown", write "Competitive analysis" not "competitive analysis". Table headers follow the same rule: write "Milestone" not "milestone", "Date and time" not "date and time". (Exception: a heading whose text exactly matches the whitepaper slide-ready copy "Primary title" phrase must use that phrase's title case, not sentence case, as defined in the whitepaper exception above.)
 - Never use ALL CAPS for table names or table headers.
 - **Capitalize the first word of every bullet point and list item.** Even if the item begins with a quoted phrase, the first letter inside the quote must be capitalised. For example, write '"Build, deploy, and manage": aligns with...' not '"build, deploy, and manage": aligns with...'. Write '"Orchestration": feels jargon-forward...' not '"orchestration": feels jargon-forward...'
 - Correct examples:
@@ -425,8 +430,9 @@ Before producing your output, scan the ENTIRE response for:
 4. **Banned words** — unlock, unleash, harness must be replaced
 5. **Missing contractions** — every paragraph should have at least one contraction
 6. **Lowercase bullet starts** — every bullet point and list item MUST start with a capital letter, even inside quotes
+7. **Whitepaper slide-ready copy table** — if the "## SLIDE-READY COPY , ADOBE EXPRESS TEMPLATE" table is present, the **Content** value that follows the "Primary title" Zone label MUST be title case, and the **Content** value that follows the "Subtitle" Zone label MUST be sentence case. Never change the Zone label text itself. Every other occurrence of the Primary title phrase anywhere in the response MUST also use the identical title case.
 
-If ANY all-lowercase heading, title-case content, or emoji exists in your output, your response fails the brand check. Fix it before outputting.
+If ANY all-lowercase heading, title-case content (outside the whitepaper Primary title exception), or emoji exists in your output, your response fails the brand check. Fix it before outputting.
 
 ----
 
