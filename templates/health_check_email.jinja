@@ -266,10 +266,42 @@
                         • Exactly 3 questions<br>
                         • Each with title & Question<br>
                         • Max latency: &lt; 25s
+                    {% elif check.category == 'document_processing' %}
+                        • Document validation & extraction<br>
+                        • Required fields present<br>
+                        • Max latency: &lt; 60s
+                    {% elif check.category == 'audience_testing' %}
+                        • All sub-audiences tested<br>
+                        • LLM response ≥ 20 chars each<br>
+                        • {{ check.get('passed', 0) }}/{{ check.get('total_audiences', 0) }} passed
+                    {% elif check.category == 'task_testing' %}
+                        • All Create/Optimize tasks tested<br>
+                        • LLM response ≥ 20 chars each<br>
+                        • {{ check.get('passed', 0) }}/{{ check.get('total_tasks', 0) }} passed
                     {% endif %}
                 </td>
                 <td class="{% if check.status == 'healthy' %}success-criteria{% else %}error-details{% endif %}" style="font-size: 9pt;">
-                    {% if check.status != 'healthy' and check.error %}
+                    {% if check.category == 'audience_testing' and check.get('failed_audiences') %}
+                        <span style="color: #dc3545;">
+                            <strong>{{ check.get('failed', 0) }} audience(s) failed:</strong><br>
+                            {% for fa in check.get('failed_audiences', [])[:10] %}
+                                • {{ fa.audience }}: {{ fa.error[:80] }}<br>
+                            {% endfor %}
+                            {% if check.get('failed_audiences', [])|length > 10 %}
+                                <em>...and {{ check.get('failed_audiences', [])|length - 10 }} more</em>
+                            {% endif %}
+                        </span>
+                    {% elif check.category == 'task_testing' and check.get('failed_tasks') %}
+                        <span style="color: #dc3545;">
+                            <strong>{{ check.get('failed', 0) }} task(s) failed:</strong><br>
+                            {% for ft in check.get('failed_tasks', [])[:10] %}
+                                • {{ ft.task }}: {{ ft.error[:80] }}<br>
+                            {% endfor %}
+                            {% if check.get('failed_tasks', [])|length > 10 %}
+                                <em>...and {{ check.get('failed_tasks', [])|length - 10 }} more</em>
+                            {% endif %}
+                        </span>
+                    {% elif check.status != 'healthy' and check.error %}
                         {{ check.error }}
                     {% elif check.details %}
                         <span style="color: #28a745;">✓ {{ check.details }}</span>
@@ -281,5 +313,97 @@
         {% endfor %}
         </tbody>
     </table>
+
+    <!-- Audience Testing Detailed Breakdown -->
+    {% for check in checks if check.category == 'audience_testing' and check.get('audience_results') %}
+    <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
+        <h4 style="margin-top: 0; color: #495057;">
+            Audience Testing Breakdown — {{ check.get('passed', 0) }}/{{ check.get('total_audiences', 0) }} Passed
+            {% if check.get('failed', 0) > 0 %}
+                <span style="color: #dc3545;"> ({{ check.get('failed', 0) }} Failed)</span>
+            {% endif %}
+        </h4>
+        <table style="width: 100%; font-size: 9pt; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">#</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Audience</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: center; border: 1px solid #dee2e6;">Status</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for result in check.get('audience_results', []) %}
+                <tr style="background: {% if result.status == 'passed' %}#f0fff4{% else %}#fff5f5{% endif %};">
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ loop.index }}</td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ result.audience }}</td>
+                    <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">PASS</span>
+                        {% else %}
+                            <span style="background: #dc3545; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">FAIL</span>
+                        {% endif %}
+                    </td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="color: #28a745;">✓ Response: {{ result.get('response_length', 0) }} chars</span>
+                        {% else %}
+                            <span style="color: #dc3545;">{{ result.get('error', 'Unknown error')[:120] }}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endfor %}
+
+    <!-- Task Testing Detailed Breakdown -->
+    {% for check in checks if check.category == 'task_testing' and check.get('task_results') %}
+    <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
+        <h4 style="margin-top: 0; color: #495057;">
+            Task Testing Breakdown — {{ check.get('passed', 0) }}/{{ check.get('total_tasks', 0) }} Passed
+            {% if check.get('failed', 0) > 0 %}
+                <span style="color: #dc3545;"> ({{ check.get('failed', 0) }} Failed)</span>
+            {% endif %}
+        </h4>
+        <table style="width: 100%; font-size: 9pt; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">#</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Task</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: center; border: 1px solid #dee2e6;">Status</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: center; border: 1px solid #dee2e6;">Latency</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Comments</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for result in check.get('task_results', []) %}
+                <tr style="background: {% if result.status == 'passed' %}#f0fff4{% else %}#fff5f5{% endif %};">
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ loop.index }}</td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ result.task }}</td>
+                    <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">PASS</span>
+                        {% else %}
+                            <span style="background: #dc3545; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">FAIL</span>
+                        {% endif %}
+                    </td>
+                    <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">
+                        {{ "%.3f"|format(result.get('latency_seconds', 0)) }}s
+                    </td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="color: #28a745;">✓ {{ result.get('response_length', 0) }} chars ({{ result.get('query_source', 'unknown') }})</span>
+                        {% else %}
+                            <span style="color: #dc3545;">{{ result.get('error', 'Unknown error')[:120] }}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endfor %}
 </body>
 </html>

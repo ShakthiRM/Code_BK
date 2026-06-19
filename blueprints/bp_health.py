@@ -77,10 +77,10 @@ def health_check_critical(req: func.HttpRequest) -> func.HttpResponse:
     )
 
 @bp_health.function_name(name="health_check_timer")
-@bp_health.timer_trigger(schedule="0 0 * * * *", arg_name="health_timer", run_on_startup=False)
+@bp_health.timer_trigger(schedule="0 0 */2 * * *", arg_name="health_timer", run_on_startup=False)
 def health_check_timer(health_timer: func.TimerRequest) -> None:
     """
-    Timer trigger that runs every 1 hour to test critical functions.
+    Timer trigger that runs every 2 hours to test critical functions.
 
     """
     # Check if health check is enabled via environment variable (default: 1 = enabled)

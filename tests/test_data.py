@@ -163,7 +163,7 @@ EXPECTED_HEALTH_CHECK_STRUCTURE = {
     "summary_fields": ["total_checks", "passed", "failed", "avg_latency"],
     "check_fields": ["category", "instance", "status", "latency_seconds", "is_slow"],
     "valid_statuses": ["healthy", "unhealthy", "slow"],
-    "valid_categories": ["database", "openai_llm", "openai_embedding", "promptflow_single", "promptflow_multi", "generate_followup", "document_processing"],
+    "valid_categories": ["database", "openai_llm", "openai_embedding", "promptflow_single", "promptflow_multi", "generate_followup", "document_processing", "audience_testing", "task_testing"],
 }
 
 # Document processing health check configuration
@@ -177,3 +177,29 @@ TEST_DOCUMENT_PROCESSING_PARAMS = {
 EXPECTED_DOCUMENT_PROCESSING_CRITERIA = {
     "required_fields": ["success", "values", "instanceCounts"],
 }
+
+# Audience Testing health check configuration
+# Static query used to test each sub-audience during health checks
+AUDIENCE_TEST_QUERY = "What are the top 3 key messaging points for this audience?"
+
+# Latency threshold for individual audience test (lightweight LLM call)
+LATENCY_THRESHOLDS["audience_testing"] = 15.0
+
+# Max parallel workers for audience testing (all audiences tested concurrently, round-robin across regions)
+AUDIENCE_TEST_MAX_WORKERS = 40
+
+# Minimum response length expected from audience test
+AUDIENCE_TEST_MIN_RESPONSE_LENGTH = 20
+
+# Task Testing health check configuration
+# Latency threshold for the entire task testing phase
+LATENCY_THRESHOLDS["task_testing"] = 120.0
+
+# Max parallel workers for task testing (all tasks tested concurrently, round-robin across regions)
+TASK_TEST_MAX_WORKERS = 20
+
+# Minimum response length expected from task test
+TASK_TEST_MIN_RESPONSE_LENGTH = 20
+
+# TileNames to include in task testing (Create and Optimize)
+TASK_TEST_TILE_NAMES = ["create", "Optimize"]

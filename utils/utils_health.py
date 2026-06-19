@@ -770,6 +770,451 @@ def run_all_health_checks(trigger="manual"):
 
     health_results["summary"]["total_checks"] += 1
 
+    # Tests 6 & 7: Audience Testing + Task Testing — run in PARALLEL
+    logger.info("[HEALTH CHECK] Starting Audience Testing and Task Testing in parallel...")
+    parallel_test_start = time.time()
+
+    def _run_audience_testing():
+        """Run all audience tests and return the result dict."""
+        audience_test_start = time.time()
+        try:
+            from tests.test_data import (
+                AUDIENCE_TEST_QUERY,
+                AUDIENCE_TEST_MAX_WORKERS,
+                AUDIENCE_TEST_MIN_RESPONSE_LENGTH,
+            )
+            from utils.utils_chat import get_persona_details as chat_get_persona_details
+            from utils.utils_openai import get_llm_chat_instance, AzOAImodels
+            import pandas as pd
+
+            # Get the number of available LLM instances for round-robin distribution
+            _num_llm_instances = len(AzOAImodels.get("gpt-4.1", []))
+            if _num_llm_instances == 0:
+                _num_llm_instances = 1
+
+            # Fetch audiences from the database and apply the same filtering as get_audience_details
+            _persona_table = os.getenv('PersonaListGet', 'PersonaListGet')
+            _allowed_subaudiences_env = os.getenv("allowed_subaudiences", "{}")
+
+            conn = get_sql_connection()
+            cursor = conn.cursor()
+            cursor.execute(f"SELECT RowKey, AudienceType, CustomerType, SubAudience, Audience_Description, audienceOrder, audience_id FROM {_persona_table}")
+            rows = cursor.fetchall()
+            column_names = [col[0] for col in cursor.description]
+            all_rows = [dict(zip(column_names, row)) for row in rows]
+            cursor.close()
+            conn.close()
+
+            # Apply the same filtering logic used by get_audience_details
+            df = pd.DataFrame(all_rows)
+            if 'SubAudience' not in df.columns:
+                df['SubAudience'] = ""
+            df = df.dropna(subset=["AudienceType", "CustomerType"])
+
+            try:
+                allowed_combinations = json.loads(_allowed_subaudiences_env)
+            except (json.JSONDecodeError, TypeError):
+                allowed_combinations = {}
+
+            if allowed_combinations:
+                filter_mask = df.apply(
+                    lambda row: (
+                        (
+                            row["AudienceType"] == "SMB"
+                            and row["CustomerType"] in allowed_combinations.get("SMB", [])
+                            and row.get("SubAudience", "") == "Overall"
+                        )
+                        or (
+                            row["AudienceType"] == "BDM"
+                            and row.get("SubAudience", "") == "Overall"
+                        )
+                        or (
+                            row["AudienceType"] in allowed_combinations
+                            and row["CustomerType"] in allowed_combinations[row["AudienceType"]]
+                            and row["AudienceType"] not in ["SMB", "BDM"]
+                        )
+                    ),
+                    axis=1
+                )
+                df = df[filter_mask]
+
+            all_audiences = df.to_dict('records')
+            logger.info(f"[HEALTH CHECK] Found {len(all_audiences)} active sub-audiences to test")
+
+            audience_results = []
+            audience_passed = 0
+            audience_failed = 0
+            failed_audiences = []
+
+            def _test_single_audience(args):
+                """Test a single audience with a lightweight LLM call using its persona."""
+                idx, audience = args
+                row_key = audience.get("RowKey")
+                audience_type = audience.get("AudienceType", "Unknown")
+                customer_type = audience.get("CustomerType", "Unknown")
+                audience_label = f"{audience_type} - {customer_type}"
+
+                try:
+                    (entity, index_name, metadata_col, odata_filter,
+                     audience_name, frontend_desc, backend_desc) = chat_get_persona_details(row_key)
+
+                    system_prompt = (
+                        f"You are a marketing messaging assistant for the audience: {audience_name}. "
+                        f"Audience description: {frontend_desc[:200] if frontend_desc else 'N/A'}"
+                    )
+
+                    llm, _, _ = get_llm_chat_instance(selected_instance=idx % _num_llm_instances, maxTokens=150)
+                    from llama_index.core.llms import ChatMessage, MessageRole
+                    messages = [
+                        ChatMessage(role=MessageRole.SYSTEM, content=system_prompt),
+                        ChatMessage(role=MessageRole.USER, content=AUDIENCE_TEST_QUERY),
+                    ]
+                    response = llm.chat(messages)
+                    reply = str(response.message.content) if response and response.message else ""
+
+                    if len(reply) < AUDIENCE_TEST_MIN_RESPONSE_LENGTH:
+                        return {
+                            "audience": audience_label,
+                            "row_key": row_key,
+                            "status": "failed",
+                            "error": f"Response too short ({len(reply)} chars, min {AUDIENCE_TEST_MIN_RESPONSE_LENGTH})"
+                        }
+
+                    return {
+                        "audience": audience_label,
+                        "row_key": row_key,
+                        "status": "passed",
+                        "response_length": len(reply)
+                    }
+
+                except Exception as e:
+                    return {
+                        "audience": audience_label,
+                        "row_key": row_key,
+                        "status": "failed",
+                        "error": str(e)
+                    }
+
+            # Run audience tests in parallel with limited concurrency
+            with ThreadPoolExecutor(max_workers=AUDIENCE_TEST_MAX_WORKERS) as executor:
+                futures = {executor.submit(_test_single_audience, (i, aud)): aud for i, aud in enumerate(all_audiences)}
+                for future in as_completed(futures, timeout=300):
+                    try:
+                        result = future.result()
+                        audience_results.append(result)
+                        if result["status"] == "passed":
+                            audience_passed += 1
+                        else:
+                            audience_failed += 1
+                            failed_audiences.append(result)
+                    except Exception as e:
+                        audience_failed += 1
+                        aud = futures[future]
+                        failed_audiences.append({
+                            "audience": f"{aud.get('AudienceType', 'Unknown')} - {aud.get('CustomerType', 'Unknown')}",
+                            "row_key": aud.get("RowKey", ""),
+                            "status": "failed",
+                            "error": str(e)
+                        })
+
+            total_audiences = audience_passed + audience_failed
+            audience_latency = time.time() - audience_test_start
+            is_slow = audience_latency > LATENCY_THRESHOLDS["audience_testing"]
+
+            details_parts = [f"{audience_passed}/{total_audiences} passed"]
+            if failed_audiences:
+                failed_names = [f.get("audience", "Unknown") for f in failed_audiences[:5]]
+                details_parts.append(f"Failed: {', '.join(failed_names)}")
+                if len(failed_audiences) > 5:
+                    details_parts.append(f"(+{len(failed_audiences) - 5} more)")
+
+            status = "unhealthy" if audience_failed > 0 else "healthy"
+
+            return {
+                "category": "audience_testing",
+                "instance": "All Sub-Audiences",
+                "status": status,
+                "latency_seconds": audience_latency,
+                "endpoint": "",
+                "details": " | ".join(details_parts),
+                "is_slow": is_slow,
+                "total_audiences": total_audiences,
+                "passed": audience_passed,
+                "failed": audience_failed,
+                "failed_audiences": failed_audiences,
+                "audience_results": sorted(audience_results, key=lambda x: (x["status"] != "failed", x["audience"])),
+            }
+
+        except Exception as e:
+            audience_latency = time.time() - audience_test_start
+            logger.error(f"[HEALTH CHECK] FAIL Audience testing FAILED: {e}")
+            return {
+                "category": "audience_testing",
+                "instance": "All Sub-Audiences",
+                "status": "unhealthy",
+                "latency_seconds": audience_latency,
+                "endpoint": "",
+                "details": "",
+                "error": str(e),
+                "is_slow": False,
+                "total_audiences": 0,
+                "passed": 0,
+                "failed": 0,
+                "failed_audiences": [],
+            }
+
+    def _run_task_testing():
+        """Run all task tests and return the result dict."""
+        task_test_start = time.time()
+        try:
+            from tests.test_data import (
+                TASK_TEST_MAX_WORKERS,
+                TASK_TEST_MIN_RESPONSE_LENGTH,
+                TASK_TEST_TILE_NAMES,
+                TEST_AUDIENCE_ROW_KEY_BDM,
+            )
+            from utils.utils_openai import get_llm_chat_instance, AzOAImodels
+            from utils.utils_form_values_to_html import form_values_to_html
+
+            # Get the number of available LLM instances for round-robin distribution
+            _num_llm_instances_task = len(AzOAImodels.get("gpt-4.1", []))
+            if _num_llm_instances_task == 0:
+                _num_llm_instances_task = 1
+
+            # Fetch all tasks from PromptTable
+            _prompt_table = os.getenv('PromptTable', 'PromptTable')
+            conn = get_sql_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                f"SELECT ID, TileName, Task, Prompt_HTML, PromptSchema, sample_payload "
+                f"FROM [{_prompt_table}] WHERE TileName IN ({','.join(['?'] * len(TASK_TEST_TILE_NAMES))})",
+                TASK_TEST_TILE_NAMES
+            )
+            rows = cursor.fetchall()
+            column_names = [col[0] for col in cursor.description]
+            all_tasks = [dict(zip(column_names, row)) for row in rows]
+            cursor.close()
+            conn.close()
+
+            # Filter out tasks with badge "coming_soon" or empty prompts
+            valid_tasks = []
+            for task in all_tasks:
+                task_name = (task.get("Task") or "").strip()
+                if not task_name:
+                    continue
+                if task_name in ("Image", "Blank Workbook"):
+                    continue
+                valid_tasks.append(task)
+
+            logger.info(f"[HEALTH CHECK] Found {len(valid_tasks)} tasks to test")
+
+            task_results = []
+            task_passed = 0
+            task_failed = 0
+            failed_tasks = []
+
+            def _test_single_task(args):
+                """Test a single task with a lightweight LLM call."""
+                idx, task = args
+                task_start = time.time()
+                prompt_id = task.get("ID")
+                tile_name = (task.get("TileName") or "").strip()
+                task_name = (task.get("Task") or "").strip()
+                task_label = f"{tile_name} - {task_name}"
+                prompt_schema_raw = task.get("PromptSchema")
+                sample_payload_raw = task.get("sample_payload")
+                prompt_html = task.get("Prompt_HTML") or ""
+
+                try:
+                    query = None
+
+                    # Path 1: Has PromptSchema + sample_payload → use form_values_to_html
+                    if prompt_schema_raw and sample_payload_raw:
+                        try:
+                            sample_payload = json.loads(sample_payload_raw) if isinstance(sample_payload_raw, str) else sample_payload_raw
+                            query = form_values_to_html(
+                                prompt_id=prompt_id,
+                                form_values=sample_payload,
+                                task_name=tile_name,
+                            )
+                        except Exception as e:
+                            logger.warning(f"[HEALTH CHECK] Task {task_label}: form_values_to_html failed: {e}, falling back to Prompt_HTML")
+                            query = None
+
+                    # Path 2: No PromptSchema or fallback → use Prompt_HTML
+                    if not query:
+                        if prompt_html and prompt_html.strip() and prompt_html.strip() != "<p>Coming soon</p>":
+                            query = prompt_html
+                        else:
+                            return {
+                                "task": task_label,
+                                "prompt_id": prompt_id,
+                                "tile_name": tile_name,
+                                "task_name": task_name,
+                                "status": "failed",
+                                "latency_seconds": round(time.time() - task_start, 3),
+                                "error": "No valid query available (no PromptSchema/sample_payload and no Prompt_HTML)"
+                            }
+
+                    # Make a lightweight LLM call - round-robin across regions
+                    llm, _, _ = get_llm_chat_instance(selected_instance=idx % _num_llm_instances_task, maxTokens=200)
+                    from llama_index.core.llms import ChatMessage, MessageRole
+
+                    system_prompt = (
+                        f"You are a marketing content assistant. "
+                        f"Generate content for the task: {task_name}. "
+                        f"Respond concisely with the requested output."
+                    )
+                    messages = [
+                        ChatMessage(role=MessageRole.SYSTEM, content=system_prompt),
+                        ChatMessage(role=MessageRole.USER, content=query[:2000]),
+                    ]
+                    response = llm.chat(messages)
+                    reply = str(response.message.content) if response and response.message else ""
+
+                    task_latency = round(time.time() - task_start, 3)
+
+                    if len(reply) < TASK_TEST_MIN_RESPONSE_LENGTH:
+                        return {
+                            "task": task_label,
+                            "prompt_id": prompt_id,
+                            "tile_name": tile_name,
+                            "task_name": task_name,
+                            "status": "failed",
+                            "latency_seconds": task_latency,
+                            "error": f"Response too short ({len(reply)} chars, min {TASK_TEST_MIN_RESPONSE_LENGTH})"
+                        }
+
+                    return {
+                        "task": task_label,
+                        "prompt_id": prompt_id,
+                        "tile_name": tile_name,
+                        "task_name": task_name,
+                        "status": "passed",
+                        "latency_seconds": task_latency,
+                        "response_length": len(reply),
+                        "query_source": "form_values" if (prompt_schema_raw and sample_payload_raw) else "prompt_html"
+                    }
+
+                except Exception as e:
+                    task_latency = round(time.time() - task_start, 3)
+                    return {
+                        "task": task_label,
+                        "prompt_id": prompt_id,
+                        "tile_name": tile_name,
+                        "task_name": task_name,
+                        "status": "failed",
+                        "latency_seconds": task_latency,
+                        "error": str(e)
+                    }
+
+            # Run task tests in parallel with limited concurrency
+            with ThreadPoolExecutor(max_workers=TASK_TEST_MAX_WORKERS) as executor:
+                futures = {executor.submit(_test_single_task, (i, t)): t for i, t in enumerate(valid_tasks)}
+                for future in as_completed(futures, timeout=600):
+                    try:
+                        result = future.result()
+                        task_results.append(result)
+                        if result["status"] == "passed":
+                            task_passed += 1
+                        else:
+                            task_failed += 1
+                            failed_tasks.append(result)
+                    except Exception as e:
+                        task_failed += 1
+                        t = futures[future]
+                        failed_tasks.append({
+                            "task": f"{t.get('TileName', 'Unknown')} - {t.get('Task', 'Unknown')}",
+                            "prompt_id": t.get("ID"),
+                            "tile_name": t.get("TileName", ""),
+                            "task_name": t.get("Task", ""),
+                            "status": "failed",
+                            "latency_seconds": 0,
+                            "error": str(e)
+                        })
+
+            total_tasks = task_passed + task_failed
+            task_test_latency = time.time() - task_test_start
+            is_slow = task_test_latency > LATENCY_THRESHOLDS["task_testing"]
+
+            details_parts = [f"{task_passed}/{total_tasks} passed"]
+            if failed_tasks:
+                failed_names = [f.get("task_name", "Unknown") for f in failed_tasks[:5]]
+                details_parts.append(f"Failed: {', '.join(failed_names)}")
+                if len(failed_tasks) > 5:
+                    details_parts.append(f"(+{len(failed_tasks) - 5} more)")
+
+            status = "unhealthy" if task_failed > 0 else "healthy"
+
+            return {
+                "category": "task_testing",
+                "instance": "All Tasks (Create/Optimize)",
+                "status": status,
+                "latency_seconds": task_test_latency,
+                "endpoint": "",
+                "details": " | ".join(details_parts),
+                "is_slow": is_slow,
+                "total_tasks": total_tasks,
+                "passed": task_passed,
+                "failed": task_failed,
+                "failed_tasks": failed_tasks,
+                "task_results": sorted(task_results, key=lambda x: (x["status"] != "failed", x["task"])),
+            }
+
+        except Exception as e:
+            task_test_latency = time.time() - task_test_start
+            logger.error(f"[HEALTH CHECK] FAIL Task testing FAILED: {e}")
+            return {
+                "category": "task_testing",
+                "instance": "All Tasks (Create/Optimize)",
+                "status": "unhealthy",
+                "latency_seconds": task_test_latency,
+                "endpoint": "",
+                "details": "",
+                "error": str(e),
+                "is_slow": False,
+                "total_tasks": 0,
+                "passed": 0,
+                "failed": 0,
+                "failed_tasks": [],
+                "task_results": [],
+            }
+
+    # Execute both tests in parallel
+    with ThreadPoolExecutor(max_workers=2) as parallel_executor:
+        audience_future = parallel_executor.submit(_run_audience_testing)
+        task_future = parallel_executor.submit(_run_task_testing)
+
+        audience_result = audience_future.result(timeout=600)
+        task_result = task_future.result(timeout=600)
+
+    # Merge audience testing results
+    health_results["checks"].append(audience_result)
+    all_latencies.append(audience_result["latency_seconds"])
+    if audience_result["status"] == "healthy":
+        health_results["summary"]["passed"] += 1
+        logger.info(f"[HEALTH CHECK] OK Audience testing: {audience_result.get('passed', 0)}/{audience_result.get('total_audiences', 0)} passed ({audience_result['latency_seconds']:.3f}s)")
+    else:
+        health_results["summary"]["failed"] += 1
+        health_results["overall_status"] = "unhealthy"
+        logger.error(f"[HEALTH CHECK] FAIL Audience testing: {audience_result.get('failed', 0)}/{audience_result.get('total_audiences', 0)} failed")
+    health_results["summary"]["total_checks"] += 1
+
+    # Merge task testing results
+    health_results["checks"].append(task_result)
+    all_latencies.append(task_result["latency_seconds"])
+    if task_result["status"] == "healthy":
+        health_results["summary"]["passed"] += 1
+        logger.info(f"[HEALTH CHECK] OK Task testing: {task_result.get('passed', 0)}/{task_result.get('total_tasks', 0)} passed ({task_result['latency_seconds']:.3f}s)")
+    else:
+        health_results["summary"]["failed"] += 1
+        health_results["overall_status"] = "unhealthy"
+        logger.error(f"[HEALTH CHECK] FAIL Task testing: {task_result.get('failed', 0)}/{task_result.get('total_tasks', 0)} failed")
+    health_results["summary"]["total_checks"] += 1
+
+    parallel_elapsed = time.time() - parallel_test_start
+    logger.info(f"[HEALTH CHECK] Audience + Task testing completed in parallel: {parallel_elapsed:.3f}s total")
+
     # Calculate average latency
     if all_latencies:
         health_results["summary"]["avg_latency"] = sum(all_latencies) / len(all_latencies)
