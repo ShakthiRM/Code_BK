@@ -1,0 +1,314 @@
+
+
+import json
+
+from sqlalchemy import true
+from utils.utils_creds import token_provider
+import random
+import os
+import httpx
+# Initialize Azure OpenAI Service client with Entra ID authentication
+from llama_index.llms.azure_openai import AzureOpenAI
+from llama_index.embeddings.azure_openai import AzureOpenAIEmbedding
+from openai import AzureOpenAI as NativeAzureOpenAI
+from pydantic import BaseModel
+
+"""
+Azure OpenAI Utilities Module
+==============================
+This module provides utilities for interacting with Azure OpenAI services.
+
+Key functionalities:
+- LLM chat instance creation with LlamaIndex AzureOpenAI
+- Embedding model instance creation for vector operations
+- Structured LLM calls with Pydantic response parsing
+- Task-based model configuration (response, follow-up, similarity, etc.)
+- Load balancing across multiple Azure OpenAI endpoints
+
+Dependencies:
+- Azure OpenAI Service with Entra ID authentication
+- LlamaIndex for LLM and embedding abstractions
+- Pydantic for structured output validation
+"""
+
+max_history_length = 5000
+
+## TODO : Add gpt-4o in env
+AzOAImodels = {
+            "gpt-5-nano": json.loads(os.getenv("AzOAI_model_config_gpt_5_nano", "[]").replace("'",'"')),
+            "gpt-4.1": json.loads(os.getenv("AzOAI_model_config_gpt_4_1", "[]").replace("'",'"')),
+            "gpt-5.2": json.loads(os.getenv("AzOAI_model_config_gpt_5_2", "[]").replace("'",'"')),
+            "gpt-4.1-mini": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_mini", "[]").replace("'",'"')),
+            "gpt-4.1-nano": json.loads(os.getenv("AzOAI_model_config_gpt_4_1_nano", "[]").replace("'",'"')),
+            "gpt-4o": json.loads(os.getenv("AzOAI_model_config_gpt_4o", "[]").replace("'",'"')),
+            "embedding": json.loads(os.getenv("embedding_config", "[]").replace("'",'"')),
+        }
+
+# Token limits per model
+AzOAImodels_maxTokens = {
+            'gpt-5-nano': 32000,
+            'gpt-4.1': 32000,
+            'gpt-5.2': 32000,
+            'gpt-4.1-mini': 32000,
+            "gpt-4.1-nano": 32000,
+            "gpt-4o": 16000,
+        }
+
+tasks_config = {
+    "response": {"model_name": os.getenv("gpt_model_response", "gpt-4.1"), "timeout": 360},
+    "follow_up": {"model_name": os.getenv("gpt_model_followup", "gpt-4.1"), "timeout": 45},
+    "similarity_difference": {"model_name": os.getenv("gpt_model_similarity_difference", "gpt-4.1"), "timeout": 45},
+    "structured_llm": {"model_name": os.getenv("gpt_model_structured_llm", "gpt-4.1"), "timeout": 45},
+    "brand_guidelines": {"model_name": os.getenv("gpt_model_brand_guidelines","gpt-4.1"), "timeout": 120},
+}
+
+topK= int(os.getenv("topK", 5))
+Ocp_Apim_Subscription_Key=os.getenv("Ocp_Apim_Subscription_Key", "")
+
+def get_task_config(task: str = 'response'):
+    """
+    Get model configuration for a specific task type.
+
+    Args:
+        task (str, optional): Task type identifier. Defaults to 'response'.
+            Valid values: 'response', 'follow_up', 'similarity_difference',
+            'structured_llm', 'brand_guidelines'.
+
+    Returns:
+        tuple: (model_name, timeout) - Model name string and timeout in seconds.
+    """
+    task_config = tasks_config[task]
+    return task_config['model_name'], task_config['timeout']
+
+def get_llm_chat_instance(selected_instance=None, maxTokens=None, task="response"):
+    """
+    Create a LlamaIndex AzureOpenAI LLM chat instance.
+
+    Randomly selects an Azure OpenAI endpoint for load balancing,
+    or uses a specific instance if provided.
+
+    Args:
+        selected_instance (int, optional): Specific endpoint index to use.
+            If None, randomly selects from available endpoints.
+        maxTokens (int, optional): Maximum tokens for response.
+            If None, uses model-specific default from AzOAImodels_maxTokens.
+        task (str, optional): Task type for model selection. Defaults to "response".
+
+    Returns:
+        tuple: (llm, aoai_endpoint, deployment_name)
+            - llm: LlamaIndex AzureOpenAI instance
+            - aoai_endpoint: Azure OpenAI endpoint URL
+            - deployment_name: Model deployment name
+    """
+    model_selected, timeout = get_task_config(task=task)
+
+    if maxTokens is None:
+        maxTokens=AzOAImodels_maxTokens[model_selected]
+
+    endpoints = AzOAImodels[model_selected]
+    curr_AzOAI_details = random.choices(endpoints)[0] if selected_instance is None else endpoints[selected_instance % len(endpoints)]
+    
+    curr_AzOAI_model = curr_AzOAI_details['conn']
+    aoai_endpoint = curr_AzOAI_model["api_base"]
+    aoai_api_version = curr_AzOAI_model["api_version"]
+    model_name = curr_AzOAI_details['model']
+    deployment_name = curr_AzOAI_details['deployment']
+
+    # Reduce max_retries for non-response tasks to avoid long retry spirals
+    # (LlamaIndex retry decorator adds its own layer on top of SDK retries)
+    max_retries = 3 if task == "response" else 1
+
+    llm = AzureOpenAI(
+        model=model_name,
+        deployment_name=deployment_name,
+        use_azure_ad=True,
+        azure_ad_token_provider=token_provider,
+        azure_endpoint=aoai_endpoint,
+        api_version=aoai_api_version,
+        temperature=0.4,
+        max_tokens=maxTokens,
+        timeout=float(timeout),
+        max_retries=max_retries,
+        default_headers ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
+    )
+
+    return llm, aoai_endpoint, deployment_name
+
+def get_llm_embed_instance(selected_instance=None):
+    """
+    Create a LlamaIndex AzureOpenAI embedding model instance.
+
+    Randomly selects an Azure OpenAI embedding endpoint for load balancing,
+    or uses a specific instance if provided.
+
+    Args:
+        selected_instance (int, optional): Specific endpoint index to use.
+            If None, randomly selects from available embedding endpoints.
+
+    Returns:
+        tuple: (embed_model, aoai_embed_endpoint, deployment_name)
+            - embed_model: LlamaIndex AzureOpenAIEmbedding instance
+            - aoai_embed_endpoint: Azure OpenAI endpoint URL
+            - deployment_name: Embedding model deployment name
+    """
+    embed_endpoints = AzOAImodels['embedding']
+    curr_AzOAI_embed_details = random.choices(embed_endpoints)[0] if selected_instance is None else embed_endpoints[selected_instance % len(embed_endpoints)]
+
+    curr_AzOAI_embed_model = curr_AzOAI_embed_details['conn']
+    aoai_embed_endpoint = curr_AzOAI_embed_model["api_base"]
+    aoai_embed_api_version = curr_AzOAI_embed_model["api_version"]
+    model_name = curr_AzOAI_embed_details['model']
+    deployment_name = curr_AzOAI_embed_details['deployment']
+
+    # LlamaIndex AzureOpenAIEmbedding sets self.api_key = token when use_azure_ad +
+    # azure_ad_token_provider are both set, so the openai SDK sends both `api-key`
+    # and `Authorization: Bearer` (the AAD JWT is ~11 KB — duplicating it pushes
+    # request headers past the gateway buffer → HTTP 431 "Request Header Fields
+    # Too Large"). Strip the duplicate header at the httpx transport layer.
+    def _strip_duplicate_api_key(request: httpx.Request) -> None:
+        request.headers.pop("api-key", None)
+
+    embed_http_client = httpx.Client(event_hooks={"request": [_strip_duplicate_api_key]})
+
+    embed_model = AzureOpenAIEmbedding(
+        model=model_name,
+        deployment_name=deployment_name,
+        use_azure_ad=True,
+        azure_ad_token_provider=token_provider,
+        azure_endpoint=aoai_embed_endpoint,
+        api_version=aoai_embed_api_version,
+        http_client=embed_http_client,
+    )
+
+    return embed_model, aoai_embed_endpoint, deployment_name
+
+def get_structured_llm_client(selected_instance=None, task='structured_llm'):
+    """
+    Create a native Azure OpenAI client for structured output parsing.
+
+    Uses the native OpenAI SDK with managed identity authentication
+    for structured LLM calls with Pydantic response models.
+
+    Args:
+        selected_instance (int, optional): Specific endpoint index to use.
+            If None, randomly selects from available endpoints.
+        task (str, optional): Task type for model selection. Defaults to 'structured_llm'.
+
+    Returns:
+        tuple: (client, deployment_name, aoai_endpoint)
+            - client: Native AzureOpenAI client instance
+            - deployment_name: Model deployment name
+            - aoai_endpoint: Azure OpenAI endpoint URL
+    """
+    model_selected, timeout = get_task_config(task=task)
+    
+    if selected_instance is None:
+        curr_AzOAI_details = random.choices(AzOAImodels[model_selected])[0]
+    else:
+        curr_AzOAI_details = AzOAImodels[model_selected][selected_instance]
+    
+    curr_AzOAI_model = curr_AzOAI_details['conn']
+    aoai_endpoint = curr_AzOAI_model["api_base"]
+    aoai_api_version = curr_AzOAI_model["api_version"]
+    deployment_name = curr_AzOAI_details['deployment']
+    
+    # Create native Azure OpenAI client with managed identity
+    client = NativeAzureOpenAI(
+        azure_endpoint=aoai_endpoint,
+        api_version=aoai_api_version,
+        azure_ad_token_provider=token_provider,
+        timeout=timeout,
+        default_headers  ={"Ocp-Apim-Subscription-Key": Ocp_Apim_Subscription_Key}
+    )
+    
+    return client, deployment_name, aoai_endpoint
+
+
+def call_structured_llm(
+    prompt: str,
+    response_model: BaseModel,
+    system_message: str = "You are a helpful AI assistant.",
+    temperature: float = 0.1,
+    max_tokens: int = 4000,
+    selected_instance: int = None,
+    task: str = "structured_llm"
+):
+    """
+    Call Azure OpenAI with structured output parsing using Pydantic models.
+
+    Sends a prompt to Azure OpenAI and parses the response into a
+    structured Pydantic model format using beta.chat.completions.parse.
+
+    Args:
+        prompt (str): User prompt to send to the model.
+        response_model (BaseModel): Pydantic model class for response parsing.
+        system_message (str, optional): System message for context.
+            Defaults to "You are a helpful AI assistant.".
+        temperature (float, optional): Sampling temperature. Defaults to 0.1.
+        max_tokens (int, optional): Maximum response tokens. Defaults to 4000.
+        selected_instance (int, optional): Specific endpoint index to use.
+        task (str, optional): Task type for model selection. Defaults to "structured_llm".
+
+    Returns:
+        tuple: (parsed_response, usage_stats)
+            - parsed_response: Pydantic model instance with parsed data
+            - usage_stats: Dict with endpoint, deployment, token counts, success status
+
+    Raises:
+        Exception: If the API call fails, includes error details in message.
+    """
+    import logging
+    
+    try:
+        client, deployment_name, endpoint = get_structured_llm_client(selected_instance, task=task)
+        
+        logging.info(f"Calling structured LLM at {endpoint} with deployment {deployment_name}")
+        
+        completion = client.beta.chat.completions.parse(
+            model=deployment_name,
+            messages=[
+                {"role": "system", "content": system_message},
+                {"role": "user", "content": prompt}
+            ],
+            response_format=response_model,
+            # temperature=temperature,
+            #max_tokens=max_tokens
+        )
+        
+        parsed_response = completion.choices[0].message.parsed
+        
+        usage_stats = {
+            "endpoint": endpoint,
+            "deployment": deployment_name,
+            "prompt_tokens": completion.usage.prompt_tokens if completion.usage else 0,
+            "completion_tokens": completion.usage.completion_tokens if completion.usage else 0,
+            "total_tokens": completion.usage.total_tokens if completion.usage else 0,
+            "success": True,
+            "error": None
+        }
+        
+        logging.info(f"Structured LLM call successful. Tokens used: {usage_stats['total_tokens']}")
+        
+        return parsed_response, usage_stats
+        
+    except Exception as e:
+        error_msg = f"Structured LLM call failed: {str(e)}"
+        logging.error(error_msg)
+        logging.exception(e)
+        
+        # Return error stats with None response
+        error_stats = {
+            "endpoint": endpoint if 'endpoint' in locals() else "unknown",
+            "deployment": deployment_name if 'deployment_name' in locals() else "unknown",
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "success": False,
+            "error": str(e)
+        }
+        
+        # Re-raise the exception so caller can handle it
+        raise Exception(f"Structured LLM API call failed: {str(e)}") from e
+
+
+
