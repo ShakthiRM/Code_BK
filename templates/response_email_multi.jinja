@@ -1,0 +1,80 @@
+<div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 14px; line-height: 1.6; color: #333; max-width: 1000px; margin: 0 auto; background-color: #f9f9f9; padding: 20px;">
+
+    <!-- Main Content Container -->
+    <div style="background: white; padding: 24px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
+        <p style="margin-top: 0;">Hi <strong>{{ user_name }}</strong>,</p>
+        
+        <p style="color: #555;">{{ responsible_ai_disclaimer_html|safe }}</p>
+
+        <!-- Multi-Audience Responses Section -->
+        <div style="margin: 24px 0;">
+            <h2 style="color: #0078d4; font-size: 18px; font-weight: 600; margin: 0 0 12px 0;">
+                Multi-Audience Responses
+            </h2>
+
+            {% if similarities_differences %}
+            <div style="background: #e3f2fd; border: 1px solid #90caf9; border-radius: 6px; padding: 20px; margin-bottom: 24px;">
+                <h3 style="color: #0078d4; font-size: 16px; font-weight: 600; margin: 0 0 12px 0;">Response Comparison</h3>
+                <div>{{ similarities_differences }}</div>
+            </div>
+            {% endif %}
+
+            {% for audience_name, audience_id, response_html in multi_audience_responses %}
+            <div style="margin-bottom: 24px; background: #f8f9fa; border: 1px solid #e1e4e8; border-left: 4px solid #1e8449; border-radius: 6px; padding: 20px;">
+                <div style="background: #e8f5e9; border-radius: 4px; padding: 12px 16px; margin: -20px -20px 16px -20px;">
+                    <span style="color: #666; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Audience</span>
+                    <div style="color: #1e8449; font-weight: 600; font-size: 16px; margin-top: 2px;">{{ audience_name|upper }}</div>
+                </div>
+                <div>{{ response_html }}</div>
+
+            </div>
+            {% endfor %}
+        </div>
+
+        <!-- Question Section -->
+        <details style="margin: 24px 0; border: 1px solid #e1e4e8; border-radius: 6px; overflow: hidden;">
+            <summary style="background: #f6f8fa; padding: 14px 16px; cursor: pointer; font-weight: 600; color: #0078d4; user-select: none; list-style: none; display: flex; align-items: center;">
+                <span>Task</span>
+                <span style="margin-left: auto; font-size: 12px; color: #666;">▼</span>
+            </summary>
+            <div style="padding: 20px; background: white; border-top: 1px solid #e1e4e8;">
+                <p style="margin: 0; color: #333; font-style: italic;">{{ query }}</p>
+            </div>
+        </details>
+
+        <!-- Feedback Section -->
+        <div style="background: #fff8e1; border: 1px solid #ffd54f; border-radius: 6px; padding: 16px; margin: 24px 0;">
+            <p style="margin: 0; font-size: 13px; color: #666;">
+                Kindly contact 
+                <a href="mailto:amahelp@microsoft.com" style="color: #0078d4; text-decoration: none; font-weight: 600;">amahelp@microsoft.com</a>
+             for any queries and feedback.
+            </p>
+        </div>
+
+        <!-- Footer -->
+        <div style="margin-top: 24px; padding-top: 20px; border-top: 2px solid #f0f0f0; color: #666; font-size: 13px;">
+            <p style="margin: 0;">
+                Best regards,<br>
+                <strong style="color: #0078d4;">AI Messaging Assistant Team</strong>
+            </p>
+        </div>
+    </div>
+
+    <!-- Email Footer -->
+    <div style="text-align: center; padding: 20px; font-size: 12px; color: #999;">
+        <p style="margin: 0;">This is an automated message from AI Messaging Assistant</p>
+    </div>
+
+    <!-- CSS for details/summary fallback and styling -->
+    <style>
+        details > summary {
+            list-style: none;
+        }
+        details > summary::-webkit-details-marker {
+            display: none;
+        }
+        details[open] > summary > span:last-child {
+            content: '▲';
+        }
+    </style>
+</div>

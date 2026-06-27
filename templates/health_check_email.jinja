@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            font-size: 10pt;
+            line-height: 1.6;
+            color: #333;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .summary {
+            background: #f8f9fa;
+            padding: 15px;
+            margin-bottom: 20px;
+            border-radius: 4px;
+            border: 1px solid #dee2e6;
+        }
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+        }
+        .summary-item {
+            text-align: center;
+        }
+        .summary-item .label {
+            font-size: 12px;
+            color: #6c757d;
+            margin-bottom: 5px;
+        }
+        .summary-item .value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #007bff;
+        }
+        .summary-item.failed .value {
+            color: #dc3545;
+        }
+        .summary-item.passed .value {
+            color: #28a745;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+            font-size: 10pt;
+        }
+        th {
+            background: #007bff;
+            color: white;
+            padding: 12px 8px;
+            text-align: left;
+            font-weight: 600;
+        }
+        td {
+            padding: 10px 8px;
+            border-bottom: 1px solid #dee2e6;
+        }
+        tr.healthy {
+            background: #f0fff4;
+        }
+        tr.unhealthy {
+            background: #fff5f5;
+        }
+        tr.slow {
+            background: #fffbea;
+        }
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 11px;
+        }
+        .status-healthy {
+            background: #28a745;
+            color: white;
+        }
+        .status-unhealthy {
+            background: #dc3545;
+            color: white;
+        }
+        .status-slow {
+            background: #ffc107;
+            color: #333;
+        }
+        .latency {
+            font-weight: bold;
+        }
+        .latency.fast {
+            color: #28a745;
+        }
+        .latency.medium {
+            color: #fd7e14;
+        }
+        .latency.slow {
+            color: #dc3545;
+        }
+        .error-details {
+            color: #721c24;
+            font-size: 9pt;
+        }
+        .success-criteria {
+            color: #155724;
+            font-size: 9pt;
+        }
+    </style>
+</head>
+<body>
+    <h3 style="color: #495057;">Performance Report ({{ timestamp_pst }})</h3>
+
+    <!-- AMA Usage Statistics Section -->
+    {% if usage_statistics and not usage_statistics.get('error') %}
+    <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
+        <h4 style="margin-top: 0; color: #495057;">AMA Usage Statistics</h4>
+        
+        <div style="display: flex; gap: 15px;">
+            <!-- Single Audience Statistics -->
+            <div style="flex: 1; background: white; padding: 12px; border-radius: 4px; border: 1px solid #dee2e6;">
+                <h5 style="margin: 0 0 10px 0; color: #495057; text-align: center;">Single Audience</h5>
+                <p style="margin: 5px 0; font-size: 9pt; text-align: center;">
+                    <strong>Total:</strong> {{ usage_statistics.single_audience.total_requests }} | 
+                    <strong>Avg Latency:</strong> {{ "%.3f"|format(usage_statistics.single_audience.avg_latency) }}s
+                </p>
+                <table style="width: 100%; font-size: 9pt; border-collapse: collapse; margin-top: 10px;">
+                    <thead>
+                        <tr>
+                            <th style="background: #e9ecef; padding: 6px; text-align: left; border: 1px solid #dee2e6;">Metric</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">OK</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">Not OK</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Latency</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.latency_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.latency_not_ok }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Output Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.output_status_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.output_status_failed }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.status_done }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.single_audience.status_other }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- Multi-Audience Statistics -->
+            <div style="flex: 1; background: white; padding: 12px; border-radius: 4px; border: 1px solid #dee2e6;">
+                <h5 style="margin: 0 0 10px 0; color: #495057; text-align: center;">Multi-Audience</h5>
+                <p style="margin: 5px 0; font-size: 9pt; text-align: center;">
+                    <strong>Total:</strong> {{ usage_statistics.multi_audience.total_requests }} | 
+                    <strong>Avg Latency:</strong> {{ "%.3f"|format(usage_statistics.multi_audience.avg_latency) }}s
+                </p>
+                <table style="width: 100%; font-size: 9pt; border-collapse: collapse; margin-top: 10px;">
+                    <thead>
+                        <tr>
+                            <th style="background: #e9ecef; padding: 6px; text-align: left; border: 1px solid #dee2e6;">Metric</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">OK</th>
+                            <th style="background: #e9ecef; padding: 6px; text-align: center; border: 1px solid #dee2e6;">Not OK</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Latency</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.latency_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.latency_not_ok }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Output Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.output_status_ok }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.output_status_failed }}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 6px; border: 1px solid #dee2e6;">Status</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.status_done }}</td>
+                            <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">{{ usage_statistics.multi_audience.status_other }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% elif usage_statistics and usage_statistics.get('error') %}
+    <div style="background: #fff3cd; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #ffc107;">
+        <h4 style="margin-top: 0; color: #856404;">AMA Usage Statistics - Error</h4>
+        <p style="margin: 0; font-size: 9pt; color: #856404;">
+            Failed to retrieve usage statistics: {{ usage_statistics.error }}
+        </p>
+    </div>
+    {% endif %}
+    
+    <table>
+        <thead>
+            <tr>
+                <th>Category</th>
+                <th>Instance / Endpoint</th>
+                <th>Status</th>
+                <th>Latency (s)</th>
+                <th>Success Criteria</th>
+                <th>Details</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for check in checks %}
+            <tr class="{% if check.status == 'healthy' %}{% if check.is_slow %}slow{% else %}healthy{% endif %}{% else %}unhealthy{% endif %}">
+                <td>
+                    <strong>{{ check.category|replace('_', ' ')|title }}</strong>
+                </td>
+                <td style="font-size: 9pt;">
+                    {{ check.instance }}
+                    {% if check.endpoint %}
+                    <br><span style="color: #6c757d;">{{ check.endpoint }}</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <span class="status-badge {% if check.status == 'healthy' %}{% if check.is_slow %}status-slow{% else %}status-healthy{% endif %}{% else %}status-unhealthy{% endif %}">
+                        {% if check.status == 'healthy' %}
+                            {% if check.is_slow %}SLOW{% else %}HEALTHY{% endif %}
+                        {% else %}
+                            UNHEALTHY
+                        {% endif %}
+                    </span>
+                </td>
+                <td>
+                    <span class="latency {% if check.latency_seconds < 1.0 %}fast{% elif check.latency_seconds < 3.0 %}medium{% else %}slow{% endif %}">
+                        {% if check.get('num_runs') %}
+                            Avg: {{ "%.3f"|format(check.latency_seconds) }}s<br>
+                            <span style="font-size: 9pt;">Min: {{ "%.3f"|format(check.min_latency) }}s, Max: {{ "%.3f"|format(check.max_latency) }}s</span>
+                        {% else %}
+                            {{ "%.3f"|format(check.latency_seconds) }}s
+                        {% endif %}
+                    </span>
+                </td>
+                <td style="font-size: 9pt;">
+                    {% if check.category == 'database' %}
+                        • Connection & query execution<br>
+                        • Max latency: &lt; 3s
+                    {% elif check.category == 'openai_llm' %}
+                        • Chat completion received<br>
+                        • Max latency: &lt; 5s
+                    {% elif check.category == 'openai_embedding' %}
+                        • Embedding generated<br>
+                        • Max latency: &lt; 5s
+                    {% elif check.category == 'promptflow_single' %}
+                        • Single-audience pipeline<br>
+                        • Response ≥ 50 chars<br>
+                        • No errors in execution<br>
+                        • Max latency: &lt; 40s
+                    {% elif check.category == 'promptflow_multi' %}
+                        • Multi-audience pipeline<br>
+                        • {{ check.get('num_audiences', 2) }} audience responses<br>
+                        • Each response ≥ 50 chars<br>
+                        • Similarities/differences present<br>
+                        • Max latency: &lt; 60s
+                    {% elif check.category == 'generate_followup' %}
+                        • Exactly 3 questions<br>
+                        • Each with title & Question<br>
+                        • Max latency: &lt; 25s
+                    {% elif check.category == 'document_processing' %}
+                        • Document validation & extraction<br>
+                        • Required fields present<br>
+                        • Max latency: &lt; 60s
+                    {% elif check.category == 'audience_testing' %}
+                        • All sub-audiences tested<br>
+                        • LLM response ≥ 20 chars each<br>
+                        • {{ check.get('passed', 0) }}/{{ check.get('total_audiences', 0) }} passed
+                    {% elif check.category == 'task_testing' %}
+                        • All Create/Optimize tasks tested<br>
+                        • LLM response ≥ 20 chars each<br>
+                        • {{ check.get('passed', 0) }}/{{ check.get('total_tasks', 0) }} passed
+                    {% endif %}
+                </td>
+                <td class="{% if check.status == 'healthy' %}success-criteria{% else %}error-details{% endif %}" style="font-size: 9pt;">
+                    {% if check.category == 'audience_testing' and check.get('failed_audiences') %}
+                        <span style="color: #dc3545;">
+                            <strong>{{ check.get('failed', 0) }} audience(s) failed:</strong><br>
+                            {% for fa in check.get('failed_audiences', [])[:10] %}
+                                • {{ fa.audience }}: {{ fa.error[:80] }}<br>
+                            {% endfor %}
+                            {% if check.get('failed_audiences', [])|length > 10 %}
+                                <em>...and {{ check.get('failed_audiences', [])|length - 10 }} more</em>
+                            {% endif %}
+                        </span>
+                    {% elif check.category == 'task_testing' and check.get('failed_tasks') %}
+                        <span style="color: #dc3545;">
+                            <strong>{{ check.get('failed', 0) }} task(s) failed:</strong><br>
+                            {% for ft in check.get('failed_tasks', [])[:10] %}
+                                • {{ ft.task }}: {{ ft.error[:80] }}<br>
+                            {% endfor %}
+                            {% if check.get('failed_tasks', [])|length > 10 %}
+                                <em>...and {{ check.get('failed_tasks', [])|length - 10 }} more</em>
+                            {% endif %}
+                        </span>
+                    {% elif check.status != 'healthy' and check.error %}
+                        {{ check.error }}
+                    {% elif check.details %}
+                        <span style="color: #28a745;">✓ {{ check.details }}</span>
+                    {% else %}
+                        <span style="color: #28a745;">✓ OK</span>
+                    {% endif %}
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+
+    <!-- Audience Testing Detailed Breakdown -->
+    {% for check in checks if check.category == 'audience_testing' and check.get('audience_results') %}
+    <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
+        <h4 style="margin-top: 0; color: #495057;">
+            Audience Testing Breakdown — {{ check.get('passed', 0) }}/{{ check.get('total_audiences', 0) }} Passed
+            {% if check.get('failed', 0) > 0 %}
+                <span style="color: #dc3545;"> ({{ check.get('failed', 0) }} Failed)</span>
+            {% endif %}
+        </h4>
+        <table style="width: 100%; font-size: 9pt; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">#</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Audience</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: center; border: 1px solid #dee2e6;">Status</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for result in check.get('audience_results', []) %}
+                <tr style="background: {% if result.status == 'passed' %}#f0fff4{% else %}#fff5f5{% endif %};">
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ loop.index }}</td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ result.audience }}</td>
+                    <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">PASS</span>
+                        {% else %}
+                            <span style="background: #dc3545; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">FAIL</span>
+                        {% endif %}
+                    </td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="color: #28a745;">✓ Response: {{ result.get('response_length', 0) }} chars</span>
+                        {% else %}
+                            <span style="color: #dc3545;">{{ result.get('error', 'Unknown error')[:120] }}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endfor %}
+
+    <!-- Task Testing Detailed Breakdown -->
+    {% for check in checks if check.category == 'task_testing' and check.get('task_results') %}
+    <div style="background: #f8f9fa; padding: 15px; margin-bottom: 20px; border-radius: 4px; border: 1px solid #dee2e6;">
+        <h4 style="margin-top: 0; color: #495057;">
+            Task Testing Breakdown — {{ check.get('passed', 0) }}/{{ check.get('total_tasks', 0) }} Passed
+            {% if check.get('failed', 0) > 0 %}
+                <span style="color: #dc3545;"> ({{ check.get('failed', 0) }} Failed)</span>
+            {% endif %}
+        </h4>
+        <table style="width: 100%; font-size: 9pt; border-collapse: collapse;">
+            <thead>
+                <tr>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">#</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Task</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: center; border: 1px solid #dee2e6;">Status</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: center; border: 1px solid #dee2e6;">Latency</th>
+                    <th style="background: #495057; color: white; padding: 8px; text-align: left; border: 1px solid #dee2e6;">Comments</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for result in check.get('task_results', []) %}
+                <tr style="background: {% if result.status == 'passed' %}#f0fff4{% else %}#fff5f5{% endif %};">
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ loop.index }}</td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">{{ result.task }}</td>
+                    <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">PASS</span>
+                        {% else %}
+                            <span style="background: #dc3545; color: white; padding: 2px 8px; border-radius: 10px; font-weight: 600;">FAIL</span>
+                        {% endif %}
+                    </td>
+                    <td style="padding: 6px; text-align: center; border: 1px solid #dee2e6;">
+                        {{ "%.3f"|format(result.get('latency_seconds', 0)) }}s
+                    </td>
+                    <td style="padding: 6px; border: 1px solid #dee2e6;">
+                        {% if result.status == 'passed' %}
+                            <span style="color: #28a745;">✓ {{ result.get('response_length', 0) }} chars ({{ result.get('query_source', 'unknown') }})</span>
+                        {% else %}
+                            <span style="color: #dc3545;">{{ result.get('error', 'Unknown error')[:120] }}</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endfor %}
+</body>
+</html>

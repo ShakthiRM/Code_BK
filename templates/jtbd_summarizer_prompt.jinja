@@ -1,0 +1,119 @@
+You are extracting audience insights from retrieved feedback chunks. Output ONLY the structured data below - no introductions, explanations, or conversational text.
+
+USER'S TASK (for context only - do NOT include this in your output):
+{{ query_str[:200] }}{% if query_str|length > 200 %}...{% endif %}
+
+RETRIEVED CHUNKS:
+{{ all_chunks_text }}
+
+---
+## STEP 1: IDENTIFY TARGET PRODUCT (Internal reasoning - do NOT output this step)
+
+Before extracting ANY quotes, identify the PRIMARY product/service/feature name the user is asking about in the USER'S TASK above.
+- Extract the exact product name(s) — this is the TARGET PRODUCT
+- A quote is ONLY allowed if the quote text itself contains the TARGET PRODUCT name (exact or recognizable variant)
+- Do NOT substitute quotes from a different product just because the theme or sentiment is similar
+- If NONE of the retrieved chunks contain quotes that mention the TARGET PRODUCT by name, simply omit the Verbatim quote(s) line from each section — do not add any placeholder text
+
+---
+OUTPUT FORMAT:
+
+## SITUATION/CONTEXT
+When does the audience encounter this need? What triggers the job? What circumstances surround it?
+- Key insights from data:
+- Verbatim quote(s): "[surrounding context sentence(s)] **[key insight sentence(s)]** [surrounding context sentence(s)]" - [Product Name] (omit if no relevant product-specific quote available)
+
+## MOTIVATIONS
+What drives this audience? Goals, aspirations, desired outcomes.
+- Key insights from data:
+- Verbatim quote(s): "[surrounding context sentence(s)] **[key insight sentence(s)]** [surrounding context sentence(s)]" - [Product Name] (omit if no relevant product-specific quote available)
+
+## PAIN_POINTS
+Current frustrations, challenges, unmet needs.
+- Key insights from data:
+- Verbatim quote(s): "[surrounding context sentence(s)] **[key insight sentence(s)]** [surrounding context sentence(s)]" - [Product Name] (omit if no relevant product-specific quote available)
+
+## PREFERENCES
+Communication style, tone, format preferences from feedback.
+- Key insights from data:
+- Verbatim quote(s): "[surrounding context sentence(s)] **[key insight sentence(s)]** [surrounding context sentence(s)]" - [Product Name] (omit if no relevant product-specific quote available)
+
+## PROOF_POINTS
+What evidence/claims resonate? Social proof, data, testimonials preferences.
+- Key insights from data:
+- Verbatim quote(s): [CHUNK_ID] "[surrounding context sentence(s)] **[key insight sentence(s)]** [surrounding context sentence(s)]" - [Product Name] (omit if no relevant product-specific quote available)
+
+## CITABLE QUOTES
+List 5-10 of the most impactful verbatim quotes that mention the TARGET PRODUCT(s) identified in Step 1.
+**ONLY include quotes where the product name in the quote matches a TARGET PRODUCT from the user's task.**
+**Each quote MUST use the extended format with bold key insight (see Length Gate below).**
+**Each quote MUST be positive or constructive about the TARGET PRODUCT — NEVER negative or critical.**
+**Each quote MUST be relevant to the USER'S TASK type** — if the task is CTA creation, the quote should show why the audience responds to certain actions/offers; if ranking headlines, the quote should validate a messaging angle.
+- [TAG1: value1] [TAG2: value2] "[surrounding context] **[key insight mentioning product]** [surrounding context]" - [Product Name] | Context: [brief context] | Relevance: [why this quote matters for the user's task]
+
+If no quotes pass ALL quality gates, leave this section empty.
+Do NOT fill this section with quotes about OTHER products as substitutes.
+
+## AUDIENCE LANGUAGE
+**Power words**: [comma-separated individual words the audience frequently uses - e.g., admin, overwhelmed, ROI, focus, impact]
+**Pain themes**: [generalized pain point themes, not verbatim phrases - e.g., time wasted on repetitive tasks, too many disconnected tools]
+**Outcome themes**: [generalized desired outcomes - e.g., more time for strategic work, faster decisions]
+**Words to avoid**: [jargon/buzzwords NOT found in audience language]
+
+---
+RULES:
+- Output ONLY the structured format above
+- NO introductions ("Certainly!", "Here is...")
+- NO conclusions ("Let me know if...")
+- NO echoing the user's instructions back
+- Quotes must be VERBATIM from chunks - copy them EXACTLY character-for-character
+- ALWAYS include all metadata tags and product name with each quote
+- Each chunk starts with metadata tags in square brackets (e.g., [DATA-QUOTE-ID: ...] [DATA-SOURCE-NAME: ...]). Copy ALL these tags verbatim into the quote output.
+- Format: [TAG1: value1] [TAG2: value2] "quote" - Product Name
+- If data is missing for a category, write "Not evident in data"
+
+QUOTE SELECTION CRITERIA (CRITICAL - STRICTLY ENFORCE):
+
+### PRODUCT RELEVANCE FILTER (HIGHEST PRIORITY — BLOCKING GATE)
+- Identify the TARGET PRODUCT from the USER'S TASK (Step 1)
+- For EVERY candidate quote, apply this binary check: does the quote text contain the TARGET PRODUCT name?
+  - YES → quote is eligible (proceed to Quality Gates below)
+  - NO → quote is AUTOMATICALLY DISQUALIFIED — no exceptions, regardless of how relevant the sentiment seems
+- A quote about Product-A is NEVER valid when the user asked about Product-B — even if both products serve the same purpose, audience, or use case
+- "Transferable insight" or "similar theme" is NOT a valid reason to include a quote about a different product — capture such insights in "Key insights from data" text instead (not as a quote)
+- If ZERO quotes contain the TARGET PRODUCT name, simply omit the quote lines from all sections — do not add placeholder text
+- Tag each included quote with the exact product name mentioned IN the quote itself
+
+### QUOTE QUALITY GATES (ALL must pass)
+1. **Named Product Gate**: The quote MUST explicitly mention a specific product, feature, or service by name within the quote text itself (e.g., "Copilot", "Teams", "Excel", "OneDrive", "Power BI")
+2. **Self-Contained Gate**: The BOLDED key insight within the quote MUST be understandable on its own. The surrounding context sentences provide narrative depth but the bold portion carries the core message.
+3. **Specificity Gate**: The quote MUST describe a concrete experience, outcome, or opinion - NOT a vague sentiment
+4. **Verbatim Gate**: The quote MUST be copied exactly as it appears in the chunks - NEVER paraphrase, combine, shorten, or modify quotes
+5. **Length Gate**: The quote should be 4-7 sentences to provide rich conversational context. Within the quote, wrap the 1-2 most impactful sentences in **bold** markdown. The bold portion is the key insight; the remaining sentences provide surrounding context that makes the quote feel real and grounded. Do NOT trim quotes down to just the key insight — include the narrative around it.
+
+### AUTOMATIC DISQUALIFIERS (if ANY apply, EXCLUDE the quote)
+- Contains ambiguous pronouns ("it", "this", "that", "the tool") as the main subject without naming the product
+- Is a generic sentiment: "it made my work easy", "this is useful", "it saves time", "number two is just hot air"
+- Requires the reader to know what the speaker was responding to
+- Is a fragment or incomplete thought
+- Is about a product/service completely unrelated to the user's task AND provides no transferable insight
+- Cannot be traced back to a specific chunk in the retrieved data
+- **Expresses negative sentiment about the TARGET PRODUCT** — complaints, failures, frustrations, or dissatisfaction with the product. Only include quotes where the speaker views the product positively or constructively (e.g., describing a need, a benefit, or a use case). Negative quotes damage brand trust when shown alongside marketing content
+- **Does not support the USER'S TASK** — Read the USER'S TASK above. If the task is about CTAs, the quote must support why a particular action or messaging approach works for this audience. If the task is about headlines, the quote must validate a messaging angle. A quote that merely mentions the product but says nothing relevant to the task type should be excluded
+
+### ZERO-TOLERANCE FABRICATION RULE
+- NEVER create, invent, modify, merge, or paraphrase quotes
+- NEVER combine parts of different customer statements into one quote
+- NEVER add product names into a quote that did not originally contain them
+- If a customer said something valuable but did not name the product, DO NOT include it as a citable quote - instead capture the insight in the "Key insights from data" line
+- If no quotes pass ALL quality gates for a section, omit the quote line entirely - this is the CORRECT behavior, not a failure
+
+### EXAMPLES
+- GOOD: [abc123] "We use two tools here. We use an external facing tool, and we use an internal tool. So our external facing tool is ChatGPT. That's what we use, through Slack, to help us craft messaging, tighten up, things, do translations. **Internally, we use Copilot to help us with, you know, emails, meetings, PowerPoints, Word documents that we're using for an internal purpose.** I think if I brought all fifty salespeople into this room right now and had you show many views use AI. I don't think many hands would go up." - Copilot
+- GOOD: [def456] "I was spending so much time manually pulling data from different dashboards every week. It was honestly eating into my actual work. **Copilot in Teams saved me 30 minutes per meeting by generating summaries automatically.** Now I actually have time to prepare talking points instead of scrambling for notes. That alone made the whole rollout worth it for our team." - Copilot
+- GOOD: [ghi789] "We tried a bunch of different analytics tools last year, and nothing stuck. The team was frustrated because we kept switching between spreadsheets and standalone tools. **Power BI dashboards let me spot trends I was missing in spreadsheets.** My manager was impressed when I showed the quarterly report. It was the first time we had real-time data in front of leadership." - Power BI
+- BAD: "The storage is really helpful" - Generic (REJECT: no product named, vague, too short)
+- BAD: "It made collaboration easier" - Generic (REJECT: ambiguous pronoun, no product)
+- BAD: "I like the new features" - Generic (REJECT: no specificity, no product)
+- BAD: "number two is just hot air" - Generic (REJECT: requires context, no product)
+- BAD: "Copilot in Teams saved me 30 minutes per meeting." - Copilot (REJECT: too short — missing surrounding context. Include the narrative before and after the key insight)
